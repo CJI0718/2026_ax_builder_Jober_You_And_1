@@ -1,0 +1,275 @@
+{
+  "experiment": "currency-unit-ablation",
+  "known_layout_records": 4,
+  "metrics": {
+    "clean": {
+      "old_numeric": {
+        "denominator": 4,
+        "valid_full_records": 4,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      },
+      "loose": {
+        "denominator": 4,
+        "valid_full_records": 4,
+        "accepted": 4,
+        "correct_full_records": 4,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 0
+      },
+      "strict": {
+        "denominator": 4,
+        "valid_full_records": 4,
+        "accepted": 4,
+        "correct_full_records": 4,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 0
+      }
+    },
+    "legitimate_thousands": {
+      "old_numeric": {
+        "denominator": 4,
+        "valid_full_records": 4,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      },
+      "loose": {
+        "denominator": 4,
+        "valid_full_records": 4,
+        "accepted": 4,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 4,
+        "abstained": 0
+      },
+      "strict": {
+        "denominator": 4,
+        "valid_full_records": 4,
+        "accepted": 4,
+        "correct_full_records": 4,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 0
+      }
+    },
+    "table_only_thousands": {
+      "old_numeric": {
+        "denominator": 4,
+        "valid_full_records": 4,
+        "accepted": 4,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 4,
+        "abstained": 0
+      },
+      "loose": {
+        "denominator": 4,
+        "valid_full_records": 4,
+        "accepted": 4,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 4,
+        "abstained": 0
+      },
+      "strict": {
+        "denominator": 4,
+        "valid_full_records": 4,
+        "accepted": 4,
+        "correct_full_records": 4,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 0
+      }
+    },
+    "missing_unit": {
+      "old_numeric": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 4,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 4,
+        "abstained": 0
+      },
+      "loose": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 4,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 4,
+        "abstained": 0
+      },
+      "strict": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      }
+    },
+    "conflicting_table_unit": {
+      "old_numeric": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      },
+      "loose": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 4,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 4,
+        "abstained": 0
+      },
+      "strict": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      }
+    },
+    "mixed_wrong_scale": {
+      "old_numeric": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      },
+      "loose": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 4,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 4,
+        "abstained": 0
+      },
+      "strict": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      }
+    },
+    "unknown_currency": {
+      "old_numeric": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      },
+      "loose": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 4,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 4,
+        "abstained": 0
+      },
+      "strict": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      }
+    },
+    "bad_grouping": {
+      "old_numeric": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      },
+      "loose": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 4,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 4,
+        "abstained": 0
+      },
+      "strict": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      }
+    },
+    "dash_unknown": {
+      "old_numeric": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      },
+      "loose": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 4,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 4,
+        "abstained": 0
+      },
+      "strict": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      }
+    },
+    "consistent_scale_error": {
+      "old_numeric": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 0,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 0,
+        "abstained": 4
+      },
+      "loose": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 4,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 4,
+        "abstained": 0
+      },
+      "strict": {
+        "denominator": 4,
+        "valid_full_records": 0,
+        "accepted": 4,
+        "correct_full_records": 0,
+        "wrong_or_unsafe_accepted": 4,
+        "abstained": 0
+      }
+    }
+  },
+  "limits": [
+    "One previously annotated layout; four records, not new-file validation.",
+    "Frozen manual coordinates supplied for extraction: locator improvement not tested.",
+    "Whole record identity/period presence retained and unchanged, not independently verified.",
+    "In-memory mutations only; source not saved; values and source identifiers not emitted.",
+    "Wrong-or-unsafe includes unresolved unit/syntax evidence even if stripped numeric digits match.",
+    "Consistent scale error is synthetic relative to frozen prior values; arithmetic cannot detect it.",
+    "Permitted table/individual unit conflicts are conservatively rejected; real override policy not evaluated."
+  ]
+}
