@@ -1,0 +1,82 @@
+"""숫자 정규화.
+
+정책: 표기마다 결과를 따로 돌려주고, 애매하면 None + 사유. 빈칸·대시를 조용히 0으로 바꾸지 않는다.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+
+DASHES = {"-", "–", "—", "−"}
+_NUM_RE = re.compile(r"^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$|^[+-]?\d+(\.\d+)?$")
+
+
+@dataclass(frozen=True)
+class Parsed:
+    value: Decimal | None
+    kind: str  # number | blank | dash | text | invalid
+    note: str = ""
+
+
+def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -> Parsed:
+    """원본 셀 값 → Decimal.
+
+    - dash_is_zero: 표/범례에서 '-'가 0임을 확인했을 때만 True
+    - unit_multiplier: 천원 단위면 1000 (제목·각주 근거가 있을 때만)
+    """
+    if raw is None:
+        return Parsed(None, "blank", "빈칸")
+    if isinstance(raw, bool):
+        return Parsed(None, "invalid", "불리언")
+    if isinstance(raw, (int, float, Decimal)):
+        d = Decimal(str(raw))
+        return Parsed(_scale(d, unit_multiplier), "number")
+
+    s = str(raw).strip()
+    if s == "":
+        return Parsed(None, "blank", "빈칸")
+    if s in DASHES:
+        if dash_is_zero:
+            return Parsed(Decimal(0), "dash", "'-' → 0 (정책 근거 필요)")
+        return Parsed(None, "dash", "'-' 의미 미확정")
+
+    note = []
+    neg = False
+    if s.startswith("(") and s.endswith(")"):
+        neg, s = True, s[1:-1].strip()
+        note.append("괄호 음수")
+    if s.endswith("원"):
+        s = s[:-1].strip()
+        note.append("'원' 제거")
+    if s.startswith("₩"):
+        s = s[1:].strip()
+        note.append("'₩' 제거")
+    s = s.replace(" ", "")
+
+    if not _NUM_RE.match(s):
+        return Parsed(None, "text", f"숫자 아님: {raw!r}")
+    try:
+        d = Decimal(s.replace(",", ""))
+    except InvalidOperation:
+        return Parsed(None, "invalid", f"변환 실패: {raw!r}")
+    if neg:
+        d = -d
+    return Parsed(_scale(d, unit_multiplier), "number", ", ".join(note))
+
+
+def _scale(d: Decimal, m: int) -> Decimal:
+    return d * m if m != 1 else d
+
+
+def parse_hours(raw) -> Parsed:
+    """근로시간: 숫자, '209:00' 형식, '22일' 같은 접미사."""
+    if raw is None or str(raw).strip() == "":
+        return Parsed(None, "blank", "빈칸")
+    s = str(raw).strip()
+    m = re.fullmatch(r"(\d+):(\d{2})", s)
+    if m:
+        h, mi = int(m.group(1)), int(m.group(2))
+        return Parsed(Decimal(h) + Decimal(mi) / Decimal(60), "number", "h:mm")
+    s2 = re.sub(r"(시간|일|h)$", "", s)
+    return parse_amount(s2)

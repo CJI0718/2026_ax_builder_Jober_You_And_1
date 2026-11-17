@@ -1,0 +1,243 @@
+{
+  "experiment": "locator-v1",
+  "oracle_records": 20,
+  "oracle_sheet_counts": [
+    4,
+    4,
+    0,
+    3,
+    5,
+    4
+  ],
+  "protocol": "Frozen prior manual coordinate reference used only for evaluation. Locator scans all 21 sheets using headers and explicit earnings-period labels, no SPEC access. Synthetic source edits evaluated against immutable prior oracle.",
+  "clean": {
+    "header_first": {
+      "accepted": 20,
+      "correct": 20,
+      "wrong_accepted": 0,
+      "expected": 20,
+      "correct_coverage_numerator": 20,
+      "missing_expected_locations": 0,
+      "ambiguous_sheets": 0,
+      "exact_column_tuple_matches": 20,
+      "exact_amount_tuple_matches": 20
+    },
+    "constrained": {
+      "accepted": 20,
+      "correct": 20,
+      "wrong_accepted": 0,
+      "expected": 20,
+      "correct_coverage_numerator": 20,
+      "missing_expected_locations": 0,
+      "ambiguous_sheets": 0,
+      "exact_column_tuple_matches": 20,
+      "exact_amount_tuple_matches": 20
+    }
+  },
+  "legitimate_grid_transforms": {
+    "row_shift_2": {
+      "header_first": {
+        "accepted": 20,
+        "correct": 20,
+        "wrong_accepted": 0,
+        "expected": 20,
+        "correct_coverage_numerator": 20,
+        "missing_expected_locations": 0,
+        "ambiguous_sheets": 0,
+        "exact_column_tuple_matches": 20,
+        "exact_amount_tuple_matches": 20
+      },
+      "constrained": {
+        "accepted": 20,
+        "correct": 20,
+        "wrong_accepted": 0,
+        "expected": 20,
+        "correct_coverage_numerator": 20,
+        "missing_expected_locations": 0,
+        "ambiguous_sheets": 0,
+        "exact_column_tuple_matches": 20,
+        "exact_amount_tuple_matches": 20
+      }
+    },
+    "column_shift_1": {
+      "header_first": {
+        "accepted": 20,
+        "correct": 20,
+        "wrong_accepted": 0,
+        "expected": 20,
+        "correct_coverage_numerator": 20,
+        "missing_expected_locations": 0,
+        "ambiguous_sheets": 0,
+        "exact_column_tuple_matches": 20,
+        "exact_amount_tuple_matches": 20
+      },
+      "constrained": {
+        "accepted": 20,
+        "correct": 20,
+        "wrong_accepted": 0,
+        "expected": 20,
+        "correct_coverage_numerator": 20,
+        "missing_expected_locations": 0,
+        "ambiguous_sheets": 0,
+        "exact_column_tuple_matches": 20,
+        "exact_amount_tuple_matches": 20
+      }
+    },
+    "both_shifts": {
+      "header_first": {
+        "accepted": 20,
+        "correct": 20,
+        "wrong_accepted": 0,
+        "expected": 20,
+        "correct_coverage_numerator": 20,
+        "missing_expected_locations": 0,
+        "ambiguous_sheets": 0,
+        "exact_column_tuple_matches": 20,
+        "exact_amount_tuple_matches": 20
+      },
+      "constrained": {
+        "accepted": 20,
+        "correct": 20,
+        "wrong_accepted": 0,
+        "expected": 20,
+        "correct_coverage_numerator": 20,
+        "missing_expected_locations": 0,
+        "ambiguous_sheets": 0,
+        "exact_column_tuple_matches": 20,
+        "exact_amount_tuple_matches": 20
+      }
+    }
+  },
+  "altered": {
+    "net_plus_one": {
+      "synthetic_batches": 20,
+      "expected_records_per_batch": 20,
+      "methods": {
+        "header_first": {
+          "accepted": 400,
+          "correct": 380,
+          "wrong_accepted": 20,
+          "ambiguous_sheets": 0,
+          "batches_with_wrong_accepted": 20
+        },
+        "constrained": {
+          "accepted": 380,
+          "correct": 380,
+          "wrong_accepted": 0,
+          "ambiguous_sheets": 0,
+          "batches_with_wrong_accepted": 0
+        }
+      }
+    },
+    "whole_triple_times_ten": {
+      "synthetic_batches": 20,
+      "expected_records_per_batch": 20,
+      "methods": {
+        "header_first": {
+          "accepted": 400,
+          "correct": 380,
+          "wrong_accepted": 20,
+          "ambiguous_sheets": 0,
+          "batches_with_wrong_accepted": 20
+        },
+        "constrained": {
+          "accepted": 400,
+          "correct": 380,
+          "wrong_accepted": 20,
+          "ambiguous_sheets": 0,
+          "batches_with_wrong_accepted": 20
+        }
+      }
+    },
+    "gross_and_net_plus_one": {
+      "synthetic_batches": 20,
+      "expected_records_per_batch": 20,
+      "methods": {
+        "header_first": {
+          "accepted": 400,
+          "correct": 380,
+          "wrong_accepted": 20,
+          "ambiguous_sheets": 0,
+          "batches_with_wrong_accepted": 20
+        },
+        "constrained": {
+          "accepted": 400,
+          "correct": 380,
+          "wrong_accepted": 20,
+          "ambiguous_sheets": 0,
+          "batches_with_wrong_accepted": 20
+        }
+      }
+    },
+    "worker_pair_swap": {
+      "synthetic_batches": 20,
+      "expected_records_per_batch": 20,
+      "methods": {
+        "header_first": {
+          "accepted": 400,
+          "correct": 360,
+          "wrong_accepted": 40,
+          "ambiguous_sheets": 0,
+          "batches_with_wrong_accepted": 20
+        },
+        "constrained": {
+          "accepted": 400,
+          "correct": 360,
+          "wrong_accepted": 40,
+          "ambiguous_sheets": 0,
+          "batches_with_wrong_accepted": 20
+        }
+      }
+    },
+    "period_shift": {
+      "synthetic_batches": 5,
+      "expected_records_per_batch": 20,
+      "methods": {
+        "header_first": {
+          "accepted": 100,
+          "correct": 80,
+          "wrong_accepted": 20,
+          "ambiguous_sheets": 0,
+          "batches_with_wrong_accepted": 5
+        },
+        "constrained": {
+          "accepted": 100,
+          "correct": 80,
+          "wrong_accepted": 20,
+          "ambiguous_sheets": 0,
+          "batches_with_wrong_accepted": 5
+        }
+      }
+    },
+    "conflicting_period_annotation": {
+      "synthetic_batches": 5,
+      "expected_records_per_batch": 20,
+      "methods": {
+        "header_first": {
+          "accepted": 100,
+          "correct": 100,
+          "wrong_accepted": 0,
+          "ambiguous_sheets": 0,
+          "batches_with_wrong_accepted": 0
+        },
+        "constrained": {
+          "accepted": 80,
+          "correct": 80,
+          "wrong_accepted": 0,
+          "ambiguous_sheets": 5,
+          "batches_with_wrong_accepted": 0
+        }
+      }
+    }
+  },
+  "limits": [
+    "Development corpus previously inspected; this is not new-file generalization.",
+    "Denominator is 20 supported complete numeric-triple records in 5 sheets. Sixth annotated sheet has currency-suffixed strings excluded by frozen numeric normalizer; other layouts excluded.",
+    "Oracle frozen source is not independent business truth. Synthetic semantic errors are defined relative to this fixed reference only.",
+    "Same-source parser agreement cannot detect common-mode source edits. No second parser is claimed independent.",
+    "Arithmetic and unique structural fields do not prove worker, period, units or tax semantics.",
+    "Alternative-period injection keeps original data and adds conflicting evidence: abstention is desirable, not known wrong financial data.",
+    "Legitimate translations move cached grid cells; evaluator-only inverse coordinate transform maintains stable keys. No formula rebasing tested.",
+    "No personal values or identifiers emitted; in-memory edits never saved to source."
+  ]
+}

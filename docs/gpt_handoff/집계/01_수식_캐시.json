@@ -1,0 +1,25 @@
+{
+  "files": 11,
+  "files_with_formulas": 5,
+  "counts": {
+    "formula_cells": 129,
+    "missing_cache": 0,
+    "unsupported_formula_or_reference": 0,
+    "evaluated": 129,
+    "nonnumeric_existing_cache": 0,
+    "exact": 128,
+    "tiny_difference": 1,
+    "outside_diagnostic_tolerance": 0
+  },
+  "single_cell_injections_delta": {
+    "stale": {
+      "missing_cache": 0,
+      "outside_diagnostic_tolerance": 1
+    },
+    "missing": {
+      "missing_cache": 1,
+      "outside_diagnostic_tolerance": 0
+    }
+  },
+  "limits": "Same-sheet SUM of simple ranges and +/- of same-sheet references only; independent arithmetic, not external reconciliation, Excel recalculation or payroll accuracy. Diagnostic tolerance is not rounding policy."
+}

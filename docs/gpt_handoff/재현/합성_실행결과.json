@@ -1,0 +1,142 @@
+{
+  "clean": {
+    "arithmetic": {
+      "accepted": 3,
+      "incorrect_or_duplicate_accepted": 0,
+      "correct_reference_records": 3,
+      "reference_denominator": 3
+    },
+    "same_source_agreement": {
+      "accepted": 3,
+      "incorrect_or_duplicate_accepted": 0,
+      "correct_reference_records": 3,
+      "reference_denominator": 3
+    },
+    "frozen_reference_with_coverage": {
+      "accepted": 3,
+      "incorrect_or_duplicate_accepted": 0,
+      "correct_reference_records": 3,
+      "reference_denominator": 3
+    }
+  },
+  "numeric_ocr": {
+    "arithmetic": {
+      "accepted": 2,
+      "incorrect_or_duplicate_accepted": 0,
+      "correct_reference_records": 2,
+      "reference_denominator": 3
+    },
+    "same_source_agreement": {
+      "accepted": 2,
+      "incorrect_or_duplicate_accepted": 0,
+      "correct_reference_records": 2,
+      "reference_denominator": 3
+    },
+    "frozen_reference_with_coverage": {
+      "accepted": 2,
+      "incorrect_or_duplicate_accepted": 0,
+      "correct_reference_records": 2,
+      "reference_denominator": 3
+    }
+  },
+  "compensated_gross_net": {
+    "arithmetic": {
+      "accepted": 3,
+      "incorrect_or_duplicate_accepted": 1,
+      "correct_reference_records": 2,
+      "reference_denominator": 3
+    },
+    "same_source_agreement": {
+      "accepted": 2,
+      "incorrect_or_duplicate_accepted": 0,
+      "correct_reference_records": 2,
+      "reference_denominator": 3
+    },
+    "frozen_reference_with_coverage": {
+      "accepted": 2,
+      "incorrect_or_duplicate_accepted": 0,
+      "correct_reference_records": 2,
+      "reference_denominator": 3
+    }
+  },
+  "same_month_misread_both_parsers": {
+    "arithmetic": {
+      "accepted": 3,
+      "incorrect_or_duplicate_accepted": 3,
+      "correct_reference_records": 0,
+      "reference_denominator": 3
+    },
+    "same_source_agreement": {
+      "accepted": 3,
+      "incorrect_or_duplicate_accepted": 3,
+      "correct_reference_records": 0,
+      "reference_denominator": 3
+    },
+    "frozen_reference_with_coverage": {
+      "accepted": 0,
+      "incorrect_or_duplicate_accepted": 0,
+      "correct_reference_records": 0,
+      "reference_denominator": 3
+    }
+  },
+  "same_10x_units_both_parsers": {
+    "arithmetic": {
+      "accepted": 3,
+      "incorrect_or_duplicate_accepted": 3,
+      "correct_reference_records": 0,
+      "reference_denominator": 3
+    },
+    "same_source_agreement": {
+      "accepted": 3,
+      "incorrect_or_duplicate_accepted": 3,
+      "correct_reference_records": 0,
+      "reference_denominator": 3
+    },
+    "frozen_reference_with_coverage": {
+      "accepted": 0,
+      "incorrect_or_duplicate_accepted": 0,
+      "correct_reference_records": 0,
+      "reference_denominator": 3
+    }
+  },
+  "worker_swap": {
+    "arithmetic": {
+      "accepted": 3,
+      "incorrect_or_duplicate_accepted": 2,
+      "correct_reference_records": 1,
+      "reference_denominator": 3
+    },
+    "same_source_agreement": {
+      "accepted": 1,
+      "incorrect_or_duplicate_accepted": 0,
+      "correct_reference_records": 1,
+      "reference_denominator": 3
+    },
+    "frozen_reference_with_coverage": {
+      "accepted": 1,
+      "incorrect_or_duplicate_accepted": 0,
+      "correct_reference_records": 1,
+      "reference_denominator": 3
+    }
+  },
+  "drop_and_duplicate_equal_count": {
+    "arithmetic": {
+      "accepted": 3,
+      "incorrect_or_duplicate_accepted": 1,
+      "correct_reference_records": 2,
+      "reference_denominator": 3
+    },
+    "same_source_agreement": {
+      "accepted": 3,
+      "incorrect_or_duplicate_accepted": 1,
+      "correct_reference_records": 2,
+      "reference_denominator": 3
+    },
+    "frozen_reference_with_coverage": {
+      "accepted": 0,
+      "incorrect_or_duplicate_accepted": 0,
+      "correct_reference_records": 0,
+      "reference_denominator": 3
+    }
+  }
+}

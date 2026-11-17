@@ -1,0 +1,10 @@
+[project]
+name = "jober-payroll"
+version = "0.1.0"
+description = "급여대장 데이터화 및 임금명세서 생성 (AX Builder 2026 자버 트랙, 팀 유&일)"
+requires-python = ">=3.11"
+dependencies = ["openpyxl>=3.1", "pdfplumber>=0.11"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

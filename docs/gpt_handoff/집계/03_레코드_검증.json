@@ -1,0 +1,301 @@
+{
+  "baseline_n": 20,
+  "tested_sheets": 6,
+  "tested_books": 4,
+  "rows_per_sheet": [
+    4,
+    4,
+    0,
+    3,
+    5,
+    4
+  ],
+  "normal": {
+    "arithmetic": {
+      "accepted": 20,
+      "wrong_accepted": 0,
+      "approved_batch": true,
+      "missing_expected_count": 0
+    },
+    "arithmetic_source": {
+      "accepted": 20,
+      "wrong_accepted": 0,
+      "approved_batch": true,
+      "missing_expected_count": 0
+    },
+    "arithmetic_source_batch": {
+      "accepted": 20,
+      "wrong_accepted": 0,
+      "approved_batch": true,
+      "missing_expected_count": 0
+    }
+  },
+  "mutations": {
+    "worker_swap": {
+      "injected_batches": 20,
+      "results": {
+        "arithmetic": {
+          "batches_with_wrong_approval": 20,
+          "all_records_accepted": 400,
+          "wrong_records_accepted": 20,
+          "batches_naively_approved_by_count": 20,
+          "missing_abstained_records_total": 0
+        },
+        "arithmetic_source": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        },
+        "arithmetic_source_batch": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        }
+      }
+    },
+    "earnings_month_shift": {
+      "injected_batches": 20,
+      "results": {
+        "arithmetic": {
+          "batches_with_wrong_approval": 20,
+          "all_records_accepted": 400,
+          "wrong_records_accepted": 20,
+          "batches_naively_approved_by_count": 20,
+          "missing_abstained_records_total": 0
+        },
+        "arithmetic_source": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        },
+        "arithmetic_source_batch": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        }
+      }
+    },
+    "single_digit": {
+      "injected_batches": 20,
+      "results": {
+        "arithmetic": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        },
+        "arithmetic_source": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        },
+        "arithmetic_source_batch": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        }
+      }
+    },
+    "whole_scale_x10": {
+      "injected_batches": 20,
+      "results": {
+        "arithmetic": {
+          "batches_with_wrong_approval": 20,
+          "all_records_accepted": 400,
+          "wrong_records_accepted": 20,
+          "batches_naively_approved_by_count": 20,
+          "missing_abstained_records_total": 0
+        },
+        "arithmetic_source": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        },
+        "arithmetic_source_batch": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        }
+      }
+    },
+    "compensated_gross_net": {
+      "injected_batches": 20,
+      "results": {
+        "arithmetic": {
+          "batches_with_wrong_approval": 20,
+          "all_records_accepted": 400,
+          "wrong_records_accepted": 20,
+          "batches_naively_approved_by_count": 20,
+          "missing_abstained_records_total": 0
+        },
+        "arithmetic_source": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        },
+        "arithmetic_source_batch": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        }
+      }
+    },
+    "gross_net_swapped": {
+      "injected_batches": 18,
+      "results": {
+        "arithmetic": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 342,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 18
+        },
+        "arithmetic_source": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 342,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 18
+        },
+        "arithmetic_source_batch": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 342,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 18
+        }
+      }
+    },
+    "nonnegative_reverse_binding": {
+      "injected_batches": 20,
+      "results": {
+        "arithmetic": {
+          "batches_with_wrong_approval": 20,
+          "all_records_accepted": 400,
+          "wrong_records_accepted": 20,
+          "batches_naively_approved_by_count": 20,
+          "missing_abstained_records_total": 0
+        },
+        "arithmetic_source": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        },
+        "arithmetic_source_batch": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        }
+      }
+    },
+    "record_duplicate": {
+      "injected_batches": 20,
+      "results": {
+        "arithmetic": {
+          "batches_with_wrong_approval": 20,
+          "all_records_accepted": 420,
+          "wrong_records_accepted": 20,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 0
+        },
+        "arithmetic_source": {
+          "batches_with_wrong_approval": 20,
+          "all_records_accepted": 420,
+          "wrong_records_accepted": 20,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 0
+        },
+        "arithmetic_source_batch": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 0,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 400
+        }
+      }
+    },
+    "record_missing": {
+      "injected_batches": 20,
+      "results": {
+        "arithmetic": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        },
+        "arithmetic_source": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 380,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 20
+        },
+        "arithmetic_source_batch": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 0,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 400
+        }
+      }
+    },
+    "drop_plus_duplicate": {
+      "injected_batches": 20,
+      "results": {
+        "arithmetic": {
+          "batches_with_wrong_approval": 20,
+          "all_records_accepted": 400,
+          "wrong_records_accepted": 20,
+          "batches_naively_approved_by_count": 20,
+          "missing_abstained_records_total": 20
+        },
+        "arithmetic_source": {
+          "batches_with_wrong_approval": 20,
+          "all_records_accepted": 400,
+          "wrong_records_accepted": 20,
+          "batches_naively_approved_by_count": 20,
+          "missing_abstained_records_total": 20
+        },
+        "arithmetic_source_batch": {
+          "batches_with_wrong_approval": 0,
+          "all_records_accepted": 0,
+          "wrong_records_accepted": 0,
+          "batches_naively_approved_by_count": 0,
+          "missing_abstained_records_total": 400
+        }
+      }
+    }
+  },
+  "limits": [
+    "Controlled downstream output edits only. Same original source, prechosen coordinates and shared normalization; two libraries not independent business evidence.",
+    "Excludes other XLSX layouts, CSV/PDF, nonmatching or unannotated rows; coverage denominator only selected triple/name/period candidates.",
+    "Batches simulate one edit at a time. Reused rows are not independent employees or formats. Missing item is a batch omission, not a wrong emitted record.",
+    "No independent ledger, bank payments or expected amounts: if source itself is wrong consistently, binding proves prior source fidelity only."
+  ]
+}
