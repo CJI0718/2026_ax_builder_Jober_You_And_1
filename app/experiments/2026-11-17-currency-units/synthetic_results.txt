@@ -1,0 +1,28 @@
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.000s
+
+OK
+{
+  "old_numeric": {
+    "cases": 10,
+    "valid_cases": 3,
+    "accepted": 2,
+    "correct_valid": 0,
+    "wrong_or_unsafe_accepted": 2
+  },
+  "loose": {
+    "cases": 10,
+    "valid_cases": 3,
+    "accepted": 10,
+    "correct_valid": 1,
+    "wrong_or_unsafe_accepted": 9
+  },
+  "strict": {
+    "cases": 10,
+    "valid_cases": 3,
+    "accepted": 3,
+    "correct_valid": 3,
+    "wrong_or_unsafe_accepted": 0
+  }
+}
