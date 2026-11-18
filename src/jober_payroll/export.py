@@ -1,0 +1,208 @@
+"""처리 결과 보관: 사업장/귀속월 폴더에 명세서 PDF · 표준 데이터 xlsx · JSON 을 남긴다.
+
+outputs/결과/<사업장>/<YYYY-MM>/
+  명세서/<성명>_<생년월일 또는 사번>.pdf    ← 확정 건만 (보류·제외는 발급하지 않음)
+  급여데이터__<원본파일>.xlsx              ← 요약 · 항목상세(원본 위치) · 확인필요 · 처리정보
+  급여데이터__<원본파일>.json              ← 같은 내용, 다른 시스템 연동용
+
+같은 사업장·귀속월이 두 원본(예: xlsx와 pdf)에서 나오면 데이터 파일은 원본별로 따로,
+명세서는 먼저 저장된 것을 두고 다음 것은 이름 뒤에 원본 파일명을 붙인다.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import io
+import json
+import os
+import re
+from collections import defaultdict
+
+from jinja2 import Environment, FileSystemLoader
+
+from .pipeline import record_to_dict, summarize
+from .schema import PayrollRecord, Status
+from .verify import legal_checklist, won
+
+_TPL = Environment(loader=FileSystemLoader(os.path.join(os.path.dirname(__file__), "templates")), autoescape=True)
+_TPL.filters["won"] = won
+
+_FONT_DIRS = ["C:/Windows/Fonts", "/usr/share/fonts/truetype/nanum", "/Library/Fonts", os.path.expanduser("~/Library/Fonts")]
+_FONT_PAIRS = [("NanumGothic.ttf", "NanumGothicBold.ttf"), ("malgun.ttf", "malgunbd.ttf")]  # 나눔이 작아 빠름
+
+_PDF_CSS = """
+@font-face {{font-family: kr; src: url({reg});}}
+@font-face {{font-family: kr; src: url({bold}); font-weight: bold;}}
+* {{font-family: kr; font-size: 9.5pt;}}
+h1 {{text-align: center; font-size: 17pt; margin: 0 0 6pt 0;}}
+h2 {{font-size: 11pt; margin: 12pt 0 4pt 0;}}
+table.meta {{width: 100%; color: #555; margin-bottom: 6pt;}}
+table.t {{width: 100%; border-collapse: collapse;}}
+table.t th, table.t td {{border: 0.6pt solid #999; padding: 3pt 5pt;}}
+table.t th {{background-color: #eef1f6; text-align: left;}}
+.r {{text-align: right;}} .c {{text-align: center;}}
+.s {{font-size: 8.5pt;}} .net b {{font-size: 12pt;}}
+.note {{color: #666; font-size: 8pt; margin-top: 10pt;}}
+"""
+
+
+def _font():
+    for d in _FONT_DIRS:
+        for reg, bold in _FONT_PAIRS:
+            if os.path.exists(os.path.join(d, reg)):
+                return d, reg, bold if os.path.exists(os.path.join(d, bold)) else reg
+    return None
+
+
+def _safe(name: str) -> str:
+    s = re.sub(r'[\\/:*?"<>|]+', "_", str(name)).strip(" .")
+    return s or "이름없음"
+
+
+def statement_html(rec: PayrollRecord) -> str:
+    pays = [i for i in rec.pay_items() if i.amount.value]
+    deds = [i for i in rec.deduction_items() if i.amount.value]
+    return _TPL.get_template("statement_pdf.html").render(
+        rec=rec, pays=pays, deds=deds, rows=max(len(pays), len(deds)),
+        calc_rows=[i for i in pays if i.calc_basis])
+
+
+def write_statement_pdf(rec: PayrollRecord, path: str) -> bool:
+    """한글 글꼴이 없으면 False (HTML로 대신 저장)."""
+    font = _font()
+    html = statement_html(rec)
+    if font is None:
+        with open(os.path.splitext(path)[0] + ".html", "w", encoding="utf-8") as f:
+            f.write(f"<meta charset='utf-8'>{html}")
+        return False
+    import fitz  # PyMuPDF
+    d, reg, bold = font
+    story = fitz.Story(html=html, user_css=_PDF_CSS.format(reg=reg, bold=bold), archive=fitz.Archive(d))
+    buf = io.BytesIO()
+    writer = fitz.DocumentWriter(buf)
+    page = fitz.paper_rect("a4")
+    area = page + (42, 42, -42, -42)
+    more = 1
+    while more:
+        dev = writer.begin_page(page)
+        more, _ = story.place(area)
+        story.draw(dev)
+        writer.end_page()
+    writer.close()
+    doc = fitz.open("pdf", buf.getvalue())
+    doc.subset_fonts()          # 쓰인 글자만 남김 (26MB → 수십 KB)
+    doc.set_metadata({"title": f"임금명세서 {rec.employee.name} {rec.period or ''}", "creator": "jober_payroll ver0"})
+    doc.save(path, garbage=4, deflate=True)
+    doc.close()
+    return True
+
+
+def _who(rec):
+    e = rec.employee
+    return _safe(f"{e.name}_{e.birth or e.emp_no or '식별정보없음'}")
+
+
+def write_xlsx(recs: list[PayrollRecord], res, path: str, pdf_names: dict):
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    wb = openpyxl.Workbook()
+    head = Font(bold=True)
+    fill = PatternFill("solid", fgColor="EEF1F6")
+
+    def sheet(ws, header, rows, widths):
+        ws.append(header)
+        for c in ws[1]:
+            c.font, c.fill = head, fill
+        for r in rows:
+            ws.append(r)
+        for i, w in enumerate(widths, 1):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
+        ws.freeze_panes = "A2"
+
+    def num(a):
+        return None if a is None or a.value is None else (int(a.value) if a.value == int(a.value) else float(a.value))
+
+    ws = wb.active
+    ws.title = "요약"
+    sheet(ws, ["상태", "성명", "생년월일", "사번", "부서·구역", "소득구분", "귀속월", "지급일", "지급총액", "공제총액", "실지급액",
+               "법정기재사항", "확인할 것", "명세서 파일"],
+          [[r.status.value, r.employee.name, r.employee.birth, r.employee.emp_no, r.employee.dept or r.section,
+            r.income_type.value, r.period, r.pay_date, num(r.gross), num(r.deduction_total), num(r.net),
+            f"{sum(1 for x in legal_checklist(r) if x[2] == 'ok')}/6", "\n".join(r.questions), pdf_names.get(r.record_id, "")]
+           for r in recs],
+          [7, 10, 12, 10, 12, 12, 9, 12, 12, 12, 12, 10, 60, 30])
+    for row in ws.iter_rows(min_row=2):
+        for c in row[8:11]:
+            c.number_format = "#,##0"
+        row[12].alignment = Alignment(wrap_text=True, vertical="top")
+
+    ws = wb.create_sheet("항목상세")
+    sheet(ws, ["성명", "생년월일", "구분", "원본 항목명", "표준 항목명", "금액(원)", "원본 위치", "정규화 메모", "계산방법", "계산방법 근거"],
+          [[r.employee.name, r.employee.birth, i.kind.value, i.name_raw, i.name_std, num(i.amount),
+            i.amount.source.label(), i.amount.note, i.calc_basis, i.basis_evidence] for r in recs for i in r.items]
+          + [[r.employee.name, r.employee.birth, t, "", t, num(a), a.source.label() if a else "", a.note if a else "", ""]
+             for r in recs for t, a in (("지급총액", r.gross), ("공제총액", r.deduction_total), ("실지급액", r.net)) if a],
+          [10, 12, 7, 16, 14, 12, 26, 26, 60, 45])
+    for row in ws.iter_rows(min_row=2):
+        row[5].number_format = "#,##0"
+
+    ws = wb.create_sheet("확인필요")
+    sheet(ws, ["성명", "생년월일", "상태", "확인할 것", "참고"],
+          [[r.employee.name, r.employee.birth, r.status.value, q, ""] for r in recs for q in r.questions]
+          + [[r.employee.name, r.employee.birth, r.status.value, "", n] for r in recs for n in r.notes],
+          [10, 12, 7, 80, 80])
+
+    ws = wb.create_sheet("처리정보")
+    s = summarize(res)
+    first = recs[0]
+    info = [("원본 파일", res.file), ("처리 시각", dt.datetime.now().isoformat(timespec="seconds")),
+            ("사업장", first.workplace), ("사업장 근거", first.workplace_source),
+            ("귀속월", first.period), ("귀속월 근거", first.period_source),
+            ("지급일 근거", first.pay_date_source), ("배치", ", ".join(s["layouts"])),
+            ("이 폴더 인원", len(recs)),
+            ("확정/보류/제외", "/".join(str(sum(1 for r in recs if r.status == st)) for st in
+                                    (Status.CONFIRMED, Status.REVIEW, Status.EXCLUDED))),
+            ("원칙", "금액은 코드가 원본 셀에서 읽음. 계산방법은 산식으로 원본 금액을 재현한 경우만 기재. 명세서는 확정 건만 발급.")]
+    sheet(ws, ["항목", "내용"], info, [16, 90])
+    wb.save(path)
+
+
+def save_results(results, out_root: str) -> dict:
+    """results: FileResult 목록. 반환: 저장 요약."""
+    base = os.path.join(out_root, "결과")
+    groups = defaultdict(list)
+    for res in results:
+        for r in res.records:
+            groups[(r.workplace, r.period or "귀속월미상", res.file)].append(r)
+    by_file = {res.file: res for res in results}
+    summary = {"root": base, "folders": [], "pdf": 0, "xlsx": 0, "json": 0, "html_fallback": 0}
+    used = set()
+    for (wp, period, fname), recs in sorted(groups.items()):
+        folder = os.path.join(base, _safe(wp), period)
+        os.makedirs(os.path.join(folder, "명세서"), exist_ok=True)
+        stem = _safe(os.path.splitext(fname)[0])
+        pdf_names = {}
+        for r in recs:
+            if r.status != Status.CONFIRMED:
+                continue
+            name = _who(r)
+            rel = os.path.join(folder, "명세서", name)
+            if rel in used:
+                name = f"{name}__{stem}"
+                rel = os.path.join(folder, "명세서", name)
+            used.add(rel)
+            ok = write_statement_pdf(r, rel + ".pdf")
+            pdf_names[r.record_id] = f"명세서/{name}.{'pdf' if ok else 'html'}"
+            summary["pdf" if ok else "html_fallback"] += 1
+        res = by_file[fname]
+        write_xlsx(recs, res, os.path.join(folder, f"급여데이터__{stem}.xlsx"), pdf_names)
+        with open(os.path.join(folder, f"급여데이터__{stem}.json"), "w", encoding="utf-8") as f:
+            json.dump({"source_file": fname, "workplace": wp, "period": period,
+                       "saved_at": dt.datetime.now().isoformat(timespec="seconds"),
+                       "records": [dict(record_to_dict(r), statement_file=pdf_names.get(r.record_id)) for r in recs]},
+                      f, ensure_ascii=False, indent=2, default=str)
+        summary["xlsx"] += 1
+        summary["json"] += 1
+        summary["folders"].append({"path": folder, "workplace": wp, "period": period, "file": fname,
+                                   "n": len(recs), "pdf": len(pdf_names)})
+    return summary

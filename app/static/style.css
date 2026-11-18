@@ -1,0 +1,94 @@
+:root {
+  --bg: #f6f7fb; --card: #fff; --ink: #1d2433; --muted: #6b7385; --line: #e3e6ee;
+  --brand: #4f46e5; --brand-soft: #eef0ff;
+  --ok: #0f8a5f; --ok-soft: #e5f6ef; --hold: #b45309; --hold-soft: #fff4e0; --ex: #6b7385; --ex-soft: #eef0f4;
+  --bad: #c62828;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.55 "Pretendard", "Malgun Gothic", system-ui, sans-serif; }
+a { color: var(--brand); text-decoration: none; }
+a:hover { text-decoration: underline; }
+main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
+h1 { font-size: 22px; margin: 6px 0 6px; }
+h3 { font-size: 15px; margin: 18px 0 8px; }
+h4 { margin: 0 0 8px; font-size: 14px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.r { text-align: right; font-variant-numeric: tabular-nums; }
+.top { display: flex; align-items: center; gap: 24px; padding: 12px 24px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.brand { font-weight: 700; color: var(--ink); font-size: 16px; }
+.ver { background: var(--brand); color: #fff; border-radius: 6px; padding: 1px 6px; font-size: 11px; margin-left: 4px; }
+.top nav a { margin-right: 16px; color: var(--muted); }
+.foot { text-align: center; color: var(--muted); font-size: 12px; padding: 16px; }
+
+.hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap; margin-bottom: 14px; }
+.hero p { max-width: 620px; margin: 0; }
+.kpis { display: flex; gap: 10px; }
+.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 16px; text-align: center; color: var(--muted); font-size: 12px; min-width: 74px; }
+.kpi span { display: block; font-size: 22px; font-weight: 700; color: var(--ink); }
+.kpi.ok span { color: var(--ok); } .kpi.hold span { color: var(--hold); } .kpi.ex span { color: var(--ex); }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin: 12px 0; }
+.actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.inline { display: inline-flex; align-items: center; gap: 10px; margin: 0; }
+details summary { cursor: pointer; font-weight: 600; }
+.btn { display: inline-block; background: var(--brand); color: #fff; border: 1px solid var(--brand); border-radius: 8px; padding: 7px 14px; cursor: pointer; font: inherit; }
+.btn:hover { filter: brightness(1.08); text-decoration: none; }
+.btn.ghost { background: #fff; color: var(--brand); }
+.btn.small { padding: 4px 10px; font-size: 12px; }
+select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); }
+.filters { display: flex; gap: 16px; margin: 10px 0; }
+
+table.grid { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.grid th, .grid td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; }
+.grid th.r, .grid td.r { text-align: right; }
+.grid td, .grid th { white-space: nowrap; }
+.grid td.qcol, .grid td:first-child { white-space: normal; }
+.grid td.qcol { min-width: 260px; }
+.grid thead th { background: #fafbfe; font-size: 12px; color: var(--muted); font-weight: 600; }
+.grid.compact td, .grid.compact th { padding: 4px 8px; }
+td.ok { color: var(--ok); font-weight: 700; } td.hold { color: var(--hold); font-weight: 700; } td.ex { color: var(--ex); }
+tr.st-보류 { background: #fffaf2; } tr.st-제외 { background: #f8f9fb; color: var(--muted); }
+.tag { display: inline-block; background: var(--ex-soft); color: var(--muted); border-radius: 5px; padding: 0 6px; font-size: 11px; }
+.badge { display: inline-block; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.b-확정 { background: var(--ok-soft); color: var(--ok); } .b-보류 { background: var(--hold-soft); color: var(--hold); } .b-제외, .b-미지원 { background: var(--ex-soft); color: var(--ex); }
+.q { color: var(--hold); margin: 2px 0; }
+.err { color: var(--bad); font-size: 12px; }
+.ck { display: inline-block; width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: 4px; font-size: 12px; font-weight: 700; margin-right: 2px; }
+.ck.y { background: var(--ok-soft); color: var(--ok); } .ck.n { background: #fde8e8; color: var(--bad); } .ck.q { background: var(--ex-soft); color: var(--muted); }
+.checks { white-space: nowrap; }
+.ckrow { margin: 6px 0; }
+
+/* 명세서 */
+.toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.spacer { flex: 1; }
+.layout { display: grid; grid-template-columns: minmax(0, 820px); gap: 16px; justify-content: center; }
+.layout.with-side { grid-template-columns: minmax(0, 800px) 360px; }
+.paper { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 32px 36px; box-shadow: 0 2px 10px rgba(20,30,60,.05); }
+.ptitle { text-align: center; font-size: 22px; letter-spacing: 2px; margin: 0 0 10px; }
+.pmeta { display: flex; justify-content: space-between; color: var(--muted); border-bottom: 2px solid var(--ink); padding-bottom: 6px; margin-bottom: 10px; }
+.ptable { width: 100%; border-collapse: collapse; }
+.ptable th, .ptable td { border: 1px solid #cfd4df; padding: 6px 8px; text-align: left; }
+.ptable th { background: #f3f5fa; font-weight: 600; font-size: 13px; }
+.ptable.info th { width: 18%; } .ptable.info td { width: 32%; }
+.ptable td.r, .ptable th.r { text-align: right; }
+.ptable tfoot th, .ptable tfoot td { background: #f3f5fa; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+.netbox { display: flex; justify-content: space-between; align-items: center; border: 2px solid var(--ink); padding: 10px 14px; margin-top: 10px; font-size: 15px; }
+.netbox b { font-size: 20px; }
+.ptable.calc td:nth-child(2) { font-size: 12.5px; }
+tr.missing td { color: var(--hold); }
+.neg { color: var(--bad); }
+.src { font-size: 11px; color: var(--brand); font-weight: 400; }
+.pnote { color: var(--muted); font-size: 11px; margin-top: 14px; }
+.side .card { margin-top: 0; }
+
+@media (max-width: 1100px) { .layout.with-side { grid-template-columns: 1fr; } }
+@media print {
+  .no-print { display: none !important; }
+  body { background: #fff; }
+  main { padding: 0; }
+  .layout, .layout.with-side { display: block; }
+  .paper { border: 0; box-shadow: none; padding: 0; }
+  @page { size: A4; margin: 14mm; }
+}

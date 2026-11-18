@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}발송 이력{% endblock %}
+{% block body %}
+<h1>발송 이력 <span class="muted small">(모의)</span></h1>
+<p class="muted">실제 알림톡·메일·문자는 보내지 않습니다. 실서비스에서는 직원 연락처 명부 매칭 → 알림톡 템플릿(사전 승인) → 결과 수신까지 이 표에 쌓입니다.</p>
+<table class="grid">
+<thead><tr><th>시각</th><th>사업장</th><th>귀속월</th><th>직원</th><th>채널</th><th class="r">실지급액</th><th>결과</th><th>연락처</th></tr></thead>
+<tbody>
+{% for x in log %}
+<tr><td class="small">{{ x.at }}</td><td>{{ x.workplace }}</td><td>{{ x.period }}</td>
+<td><a href="{{ url_for('statement', rid=x.record_id) }}">{{ x.name }}</a> <span class="muted small">{{ x.birth or '' }}</span></td>
+<td>{{ x.channel }}</td><td class="r">{{ x.net|won if x.net else '—' }}</td>
+<td>{% if x.result.startswith('차단') %}<span class="badge b-보류">{{ x.result }}</span>{% else %}<span class="badge b-확정">{{ x.result }}</span>{% endif %}</td>
+<td class="small muted">{{ x.contact }}</td></tr>
+{% else %}
+<tr><td colspan="8" class="muted">아직 발송 이력이 없어요.</td></tr>
+{% endfor %}
+</tbody></table>
+{% endblock %}

@@ -1,0 +1,32 @@
+{% set e = rec.employee %}{% set a = rec.attendance %}
+<h1>{{ rec.period[:4] if rec.period else '' }}년 {{ rec.period[5:]|int if rec.period else '' }}월 임금명세서</h1>
+<table class="meta"><tr><td>{{ rec.workplace }}</td><td class="r">지급일 {{ rec.pay_date or '—' }}</td></tr></table>
+
+<table class="t">
+<tr><th>성명</th><td>{{ e.name }}</td><th>생년월일{% if e.emp_no %}(사원번호){% endif %}</th><td>{{ e.birth or '' }}{% if e.emp_no %} ({{ e.emp_no }}){% endif %}</td></tr>
+<tr><th>부서</th><td>{{ e.dept or rec.section or '' }}</td><th>직급·직무</th><td>{{ e.position or e.pay_type or '' }}</td></tr>
+<tr><th>근로일수</th><td>{{ a['근무일수'].value|won ~ '일' if a.get('근무일수') else '' }}</td><th>총 근로시간수</th><td>{{ a['근로시간'].value|won ~ '시간' if a.get('근로시간') else (a['소정근로시간'].value|won ~ '시간(소정)' if a.get('소정근로시간') else '') }}</td></tr>
+<tr><th>연장근로시간수</th><td>{{ a['연장시간'].value|won ~ '시간' if a.get('연장시간') else '' }}</td><th>야간 / 휴일근로시간수</th><td>{{ a['야간시간'].value|won ~ '시간' if a.get('야간시간') else '' }} / {{ a['휴일시간'].value|won ~ '시간' if a.get('휴일시간') else '' }}</td></tr>
+</table>
+
+<h2>세부 내역</h2>
+<table class="t">
+<tr><th colspan="2" class="c">지급</th><th colspan="2" class="c">공제</th></tr>
+<tr><th>임금 항목</th><th class="r">지급 금액(원)</th><th>공제 항목</th><th class="r">공제 금액(원)</th></tr>
+{% for i in range(rows) %}
+<tr>
+  {% if i < pays|length %}<td>{{ pays[i].name_std or pays[i].name_raw }}</td><td class="r">{{ pays[i].amount.value|won }}</td>{% else %}<td></td><td></td>{% endif %}
+  {% if i < deds|length %}<td>{{ deds[i].name_std or deds[i].name_raw }}</td><td class="r">{{ deds[i].amount.value|won }}</td>{% else %}<td></td><td></td>{% endif %}
+</tr>
+{% endfor %}
+<tr><th>지급액 계</th><td class="r"><b>{{ rec.gross.value|won if rec.gross else '—' }}</b></td><th>공제액 계</th><td class="r"><b>{{ rec.deduction_total.value|won if rec.deduction_total else '—' }}</b></td></tr>
+<tr><th colspan="2">실수령액(원)</th><td colspan="2" class="r net"><b>{{ rec.net.value|won if rec.net else '—' }}</b></td></tr>
+</table>
+
+<h2>계산 방법</h2>
+<table class="t">
+<tr><th>구분</th><th>산출식 또는 산출방법</th><th class="r">지급액(원)</th></tr>
+{% for i in calc_rows %}<tr><td>{{ i.name_std or i.name_raw }}</td><td class="s">{{ i.calc_basis }}</td><td class="r">{{ i.amount.value|won }}</td></tr>{% endfor %}
+{% if not calc_rows %}<tr><td colspan="3">출근일수·근로시간에 따라 달라지는 항목 없음</td></tr>{% endif %}
+</table>
+<p class="note">※ 근로기준법 제48조 제2항, 같은 법 시행령 제27조의2에 따른 임금명세서입니다. 귀속 {{ rec.period or '—' }}.</p>

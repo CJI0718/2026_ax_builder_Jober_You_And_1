@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}급여명세서 도우미{% endblock %} · ver0</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="top no-print">
+  <a class="brand" href="{{ url_for('dashboard') }}">급여대장 → 임금명세서 <span class="ver">ver0</span></a>
+  <nav>
+    <a href="{{ url_for('dashboard') }}">대시보드</a>
+    <a href="{{ url_for('sent') }}">발송 이력</a>
+  </nav>
+</header>
+<main>
+{% block body %}{% endblock %}
+</main>
+<footer class="foot no-print">시제품 ver0 · 가상 데이터 · 금액은 코드가 원본 셀에서 읽음(AI 생성 아님) · 발송은 모의</footer>
+</body>
+</html>

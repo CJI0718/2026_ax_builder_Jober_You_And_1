@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}결과 저장{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('dashboard') }}">← 대시보드</a></p>
+<h1>결과를 저장했어요</h1>
+<section class="card">
+  <div>보관 위치 <code>{{ s.root|replace('\\', '/') }}</code></div>
+  <div class="muted small">폴더 구조: 결과 / 사업장 / 귀속월 / (명세서/·급여데이터 xlsx·json) · 같은 위치에 다시 저장하면 덮어씁니다 · git에는 올라가지 않습니다(outputs/ 제외)</div>
+  <div class="kpis" style="margin-top:10px">
+    <div class="kpi"><span>{{ s.folders|length }}</span>폴더</div>
+    <div class="kpi ok"><span>{{ s.pdf }}</span>명세서 PDF</div>
+    <div class="kpi"><span>{{ s.xlsx }}</span>xlsx</div>
+    <div class="kpi"><span>{{ s.json }}</span>json</div>
+    {% if s.html_fallback %}<div class="kpi hold"><span>{{ s.html_fallback }}</span>HTML(글꼴 없음)</div>{% endif %}
+  </div>
+</section>
+<table class="grid">
+<thead><tr><th>사업장</th><th>귀속월</th><th>원본 파일</th><th class="r">인원</th><th class="r">명세서</th><th>저장된 파일</th></tr></thead>
+<tbody>
+{% for f in s.folders %}
+<tr>
+  <td>{{ f.workplace }}</td><td>{{ f.period }}</td><td class="small">{{ f.file }}</td>
+  <td class="r">{{ f.n }}</td><td class="r ok">{{ f.pdf }}</td>
+  <td class="small qcol"><code>{{ f.rel|replace('\\', '/') }}</code>
+    {% for x in f.files if x != '명세서' %}<div>📄 {{ x }}</div>{% endfor %}
+    <div>📁 명세서/ {{ f.pdfs|length }}개{% if f.pdfs %} <span class="muted">({{ f.pdfs[:3]|join(', ') }}{% if f.pdfs|length > 3 %} …{% endif %})</span>{% endif %}</div>
+    {% if f.pdf < f.n %}<div class="muted">보류·제외 {{ f.n - f.pdf }}명은 명세서를 만들지 않음 → xlsx '확인필요' 시트</div>{% endif %}
+  </td>
+</tr>
+{% endfor %}
+</tbody></table>
+{% endblock %}
