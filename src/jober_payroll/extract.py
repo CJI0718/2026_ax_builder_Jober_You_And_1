@@ -1,0 +1,608 @@
+"""Grid → 표 찾기 → PayrollRecord.
+
+지원 배치(layout)
+- 가로표: 헤더 1줄 (csv·단순 xlsx·pdf)
+- 2단헤더: 윗줄에 근태/지급/공제 그룹, 아랫줄에 항목
+- 2행1인: 직원 한 명이 두 줄 (나하고 출력형). 아랫줄에 근무일수·시간
+- 전치형: 직원이 열 → 격자를 뒤집어 가로표로 읽는다
+- 카드형: 시트 하나 = 직원 한 명, 라벨-값 쌍
+
+금액은 모두 원본 셀에서 읽고 SourceRef를 붙인다.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import os
+import re
+from dataclasses import dataclass, field
+from decimal import Decimal, ROUND_HALF_UP
+
+from . import headers as H
+from .context import (DEFAULT_YEAR, find_pay_date, find_period, find_unit,
+                      find_workplace, parse_date)
+from .grid import Grid, load
+from .normalize import parse_amount, parse_hours
+from .schema import (Amount, Employee, IncomeType, ItemKind, LineItem,
+                     PayrollRecord, SourceRef, Status)
+
+
+@dataclass
+class TableInfo:
+    sheet: str
+    layout: str
+    header_row: int
+    n_records: int
+    period: str | None
+    note: str = ""
+
+
+@dataclass
+class FileResult:
+    file: str
+    kind: str
+    records: list[PayrollRecord] = field(default_factory=list)
+    tables: list[TableInfo] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)   # 읽지 않은 시트·표와 이유
+    aux: list[dict] = field(default_factory=list)       # 근태 보조 시트
+
+
+# ───────────────────────── 공통 도우미
+
+def _row_text(g: Grid, r: int) -> str:
+    parts = []
+    for _, v in g.row_values(r):
+        if isinstance(v, (dt.date, dt.datetime)):
+            parts.append(v.strftime("%Y-%m-%d"))
+        else:
+            parts.append(str(v).strip())
+    return " ".join(parts)
+
+
+def _norm_birth(v) -> str | None:
+    if v is None:
+        return None
+    if isinstance(v, (dt.date, dt.datetime)):
+        return v.strftime("%Y-%m-%d")
+    s = str(v).strip()
+    m = re.fullmatch(r"(19\d{2}|20\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})\.?", s)
+    if m:
+        return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", s)
+    if m:
+        return f"{int(m.group(3)):04d}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
+    m = re.fullmatch(r"(\d{2})[.\-](\d{2})[.\-](\d{2})", s)
+    if m:
+        yy = int(m.group(1))
+        cent = 2000 if yy <= DEFAULT_YEAR % 100 else 1900
+        return f"{cent + yy:04d}-{m.group(2)}-{m.group(3)}"
+    return s
+
+
+def _norm_date(v) -> str | None:
+    if v is None:
+        return None
+    d, _, _ = parse_date(v)
+    return d or str(v)
+
+
+def _money(cell, unit) -> Amount | None:
+    if cell is None:
+        return None
+    p = parse_amount(cell.value, unit_multiplier=unit)
+    if p.value is None:
+        return Amount(None, cell.ref, note=p.note)
+    v, note = p.value, [p.note] if p.note else []
+    if unit != 1:
+        note.append(f"천원×{unit}")
+        q = v.quantize(Decimal(1), rounding=ROUND_HALF_UP)
+        if q != v:
+            note.append(f"부동소수 오차 보정 {v}→{q}")
+            v = q
+    return Amount(v, cell.ref, unit="천원" if unit == 1000 else "원",
+                  note=", ".join(n for n in note if n) or None)
+
+
+def _hours(cell) -> Amount | None:
+    if cell is None:
+        return None
+    p = parse_hours(cell.value)
+    return Amount(p.value, cell.ref, unit="", note=p.note or None)
+
+
+def _rid(*parts) -> str:
+    return hashlib.sha1("|".join(str(p) for p in parts).encode()).hexdigest()[:10]
+
+
+def _is_total(text) -> bool:
+    return bool(H.TOTAL_ROW_RE.search(re.sub(r"\s", "", str(text or ""))))
+
+
+def _is_name(v) -> bool:
+    if not isinstance(v, str):
+        return False
+    s = v.strip()
+    if not s or _is_total(s) or s.startswith("※"):
+        return False
+    if re.fullmatch(r"[\d,.\-:]+(일|시간)?", s):
+        return False
+    return True
+
+
+def _income_type(ctx_text: str, sheet: str, col_raws: list[str]) -> IncomeType:
+    t = f"{ctx_text} {sheet} {' '.join(col_raws)}"
+    if re.search(r"강사료|사업소득|3\.3%|\(3%\)", t):
+        return IncomeType.BUSINESS
+    if re.search(r"일용", t):
+        return IncomeType.DAILY
+    return IncomeType.WAGE
+
+
+# ───────────────────────── 진입점
+
+def extract_file(path: str, default_year=DEFAULT_YEAR) -> FileResult:
+    fname = os.path.basename(path)
+    res = FileResult(fname, fname.lower().rsplit(".", 1)[-1])
+    try:
+        grids = load(path)
+    except Exception as e:  # NF-5: 죽지 않고 미지원 표시
+        res.errors.append(f"파일 열기 실패: {e}")
+        return res
+    file_texts = []  # 다른 시트에서 볼 맥락 (예: 거래처 목록)
+    for g in grids:
+        try:
+            _extract_grid(g, res, default_year, file_texts)
+        except Exception as e:
+            res.errors.append(f"시트 '{g.sheet}' 처리 실패: {type(e).__name__}: {e}")
+    _fill_workplace(res)
+    _join_aux(res)
+    return res
+
+
+def _fill_workplace(res: FileResult):
+    """사업장명이 없는 시트(예: 일용직 시트)는 같은 파일의 다른 시트 사업장명을 쓴다 — 하나뿐일 때만."""
+    known = {r.workplace for r in res.records if r.workplace_source}
+    if len(known) != 1:
+        return
+    wp = known.pop()
+    src = next(r.workplace_source for r in res.records if r.workplace == wp)
+    for r in res.records:
+        if not r.workplace_source:
+            r.workplace, r.workplace_source = wp, f"같은 파일 다른 시트 ({src})"
+            r.notes.append(f"사업장명은 같은 파일의 다른 시트에서 가져옴: {wp}")
+
+
+def _aux_attendance(g: Grid):
+    """성명 + 근태 열 2개 이상인 보조 시트 (금액 열 없음)."""
+    for r in range(1, min(g.nrows, 10) + 1):
+        lk = _row_lookups(g, r)
+        if any(std == "성명" for _, std in lk.values()) and sum(1 for role, _ in lk.values() if role == H.ATT) >= 2:
+            month_col = next((c for c, v in g.row_values(r) if H.norm(v) == "월"), None)
+            title = " ".join(_row_text(g, x) for x in range(1, r))
+            tm = re.search(r"(\d{1,2})\s*월", title)
+            rows = []
+            for rr in range(r + 1, g.nrows + 1):
+                name = g.get(rr, next(c for c, d in lk.items() if d[1] == "성명"))
+                if not _is_name(name):
+                    continue
+                month = None
+                if month_col and g.get(rr, month_col):
+                    mm = re.search(r"(\d{1,2})", str(g.get(rr, month_col)))
+                    month = int(mm.group(1)) if mm else None
+                elif tm:
+                    month = int(tm.group(1))
+                att = {}
+                for c, (role, std) in lk.items():
+                    if role == H.ATT and g.cell(rr, c) is not None:
+                        a = _money(g.cell(rr, c), 1) if std == "시급" else _hours(g.cell(rr, c))
+                        if a and a.value is not None:
+                            att[std] = a
+                rows.append({"name": str(name).strip(), "month": month, "att": att})
+            return {"sheet": g.sheet, "rows": rows}
+    return None
+
+
+def _join_aux(res: FileResult):
+    for aux in res.aux:
+        for rec in res.records:
+            m = int(rec.period[5:]) if rec.period else None
+            same = [x for x in aux["rows"] if x["name"] == rec.employee.name and (x["month"] in (None, m))]
+            dup = sum(1 for r in res.records if r.employee.name == rec.employee.name and r.period == rec.period)
+            if len(same) != 1 or dup != 1:
+                continue  # 같은 이름이 둘 이상이면 붙이지 않는다
+            added = []
+            for k, a in same[0]["att"].items():
+                if k not in rec.attendance:
+                    rec.attendance[k] = a
+                    added.append(k)
+            if added:
+                rec.notes.append(f"근태 보조 시트 '{aux['sheet']}'에서 이름으로 붙임: {', '.join(added)}")
+
+
+def _extract_grid(g: Grid, res: FileResult, year, file_texts):
+    if g.nrows == 0:
+        return
+    if _looks_card(g):
+        _parse_card(g, res, year)
+        return
+    orig = g
+    hdr_rows = _header_rows(g)
+    if not hdr_rows and _looks_transposed(g):
+        g = g.transpose()
+        hdr_rows = _header_rows(g, allow_item_name=True)
+    if not hdr_rows:
+        aux = _aux_attendance(g)
+        if aux:
+            res.aux.append(aux)
+            res.skipped.append(f"'{g.sheet}': 근태 보조 시트 → 이름으로 시간 붙이기에 사용 ({len(aux['rows'])}행)")
+        else:
+            res.skipped.append(f"'{g.sheet}': 직원 표 헤더(성명·금액 열)를 못 찾음 — 목록/보조 시트로 보고 건너뜀")
+        return
+    # 표 바깥 글자 (전치형은 뒤집기 전 격자 기준)
+    if g.transposed:
+        first = next(r for r in range(1, orig.nrows + 1) if H.lookup(orig.get(r, 1)))
+    else:
+        first = hdr_rows[0]
+    top = [(f"제목({orig.sheet} {r}행)", _row_text(orig, r)) for r in range(1, first) if _row_text(orig, r)]
+    foot = []
+    for r in range(1, orig.nrows + 1):
+        t = _row_text(orig, r)
+        if t.startswith("※"):
+            foot.append((f"각주({orig.sheet} {r}행)", t))
+    for i, h in enumerate(hdr_rows):
+        end = (hdr_rows[i + 1] - 1) if i + 1 < len(hdr_rows) else g.nrows
+        block = [] if g.transposed else _block_title(g, h, hdr_rows[i - 1] if i else 0)
+        _parse_table(g, h, end, block, top, foot, res, year)
+
+
+# ───────────────────────── 표 찾기
+
+def _row_lookups(g, r):
+    out = {}
+    for c, v in g.row_values(r):
+        if isinstance(v, str):
+            hit = H.lookup(v)
+            if hit:
+                out[c] = hit
+    return out
+
+
+def _header_rows(g, allow_item_name=False):
+    rows = []
+    for r in range(1, g.nrows + 1):
+        lk = _row_lookups(g, r)
+        has_name = any(std == "성명" for _, std in lk.values())
+        if not has_name and allow_item_name:
+            has_name = any(isinstance(v, str) and H.norm(v) in ("항목", "구분") for _, v in g.row_values(r))
+        money = sum(1 for role, _ in lk.values() if role in (H.PAY, H.DED, H.GROSS, H.NET, H.DEDTOT))
+        groups = sum(1 for _, v in g.row_values(r) if isinstance(v, str) and H.group_role(v))
+        if has_name and (money >= 2 or (groups >= 2 and len(lk) >= 3)):
+            rows.append(r)
+    return rows
+
+
+def _looks_transposed(g):
+    col1 = sum(1 for r in range(1, g.nrows + 1)
+               if isinstance(g.get(r, 1), str) and H.lookup(g.get(r, 1))
+               and H.lookup(g.get(r, 1))[0] in (H.PAY, H.DED, H.GROSS, H.NET, H.DEDTOT))
+    return col1 >= 4
+
+
+def _looks_card(g):
+    norms = {H.norm(v) for r in range(1, min(g.nrows, 30) + 1) for _, v in g.row_values(r) if isinstance(v, str)}
+    return "지급항목" in norms and "공제항목" in norms
+
+
+def _block_title(g, h, prev_h):
+    """헤더 바로 위의 한 칸짜리 글자 줄 (예: '[2] 시간강사 강사료', '11월분 (2026. 12. 10 지급)').
+    빈 줄을 만나면 멈춘다 (빈 줄 위는 시트 제목)."""
+    out = []
+    r = h - 1
+    while r > prev_h:
+        vals = g.row_values(r)
+        if not vals:
+            break
+        if len(vals) == 1 and isinstance(vals[0][1], str) and not _is_total(vals[0][1]):
+            out.insert(0, (f"블록 제목({g.sheet} {r}행)", vals[0][1].strip()))
+            r -= 1
+            continue
+        break
+    return out
+
+
+def _columns(g, h):
+    """열 정의와 배치를 정한다. 반환: (cols, data_start, layout, cont_cols)"""
+    lk_h = _row_lookups(g, h)
+    lk_n = _row_lookups(g, h + 1) if h + 1 <= g.nrows else {}
+    groups_in_h = sum(1 for _, v in g.row_values(h) if isinstance(v, str) and H.group_role(v))
+    has_name_next = any(std == "성명" for _, std in lk_n.values())
+
+    def group_map(row):
+        gm, cur = {}, None
+        for c in range(1, g.ncols + 1):
+            v = g.get(row, c)
+            if isinstance(v, str) and v.strip():
+                cur = H.group_role(v)  # 그룹 라벨이 아니면 None으로 끊김
+            gm[c] = cur
+        return gm
+
+    cols, cont = {}, {}
+    if groups_in_h >= 2 and len(lk_n) >= 3:
+        layout, start = "2단헤더", h + 2
+        gm = group_map(h)
+        for c in range(1, g.ncols + 1):
+            raw = g.get(h + 1, c)
+            if raw is None:
+                raw = g.get(h, c)
+                if isinstance(raw, str) and H.group_role(raw):
+                    continue
+            if raw is None:
+                continue
+            cols[c] = _coldef(raw, gm.get(c))
+    else:
+        gm = group_map(h - 1) if h > 1 else {}
+        for c, v in g.row_values(h):
+            cols[c] = _coldef(v, gm.get(c))
+        if len(lk_n) >= 2 and not has_name_next and not _row_has_money(g, h + 1):
+            layout, start = "2행1인", h + 2
+            for c, v in g.row_values(h + 1):
+                cont[c] = _coldef(v, None)
+        else:
+            layout, start = "가로표", h + 1
+    if g.transposed:
+        layout = "전치형"
+        for c, d in cols.items():
+            if d[1] is None and H.norm(d[2]) in ("항목", "구분"):
+                cols[c] = (H.ID, "성명", d[2])
+    elif g.kind == "pdf":
+        layout = "PDF " + layout
+    return cols, start, layout, cont
+
+
+def _row_has_money(g, r):
+    return sum(1 for _, v in g.row_values(r) if parse_amount(v).value is not None and parse_amount(v).value > 1000) >= 2
+
+
+def _coldef(raw, group):
+    hit = H.lookup(raw)
+    if hit:
+        role, std = hit
+        if group == H.DED and role == H.PAY:  # 그룹이 공제인데 지급 이름이면 그룹을 믿는다
+            role = H.DED
+        return (role, std, str(raw))
+    if group in (H.PAY, H.DED, H.ATT):
+        return (group, None, str(raw))
+    return (None, None, str(raw))
+
+
+# ───────────────────────── 표 → 레코드
+
+def _parse_table(g, h, end, block, top, foot, res: FileResult, year):
+    cols, start, layout, cont = _columns(g, h)
+    name_col = next((c for c, d in cols.items() if d[1] == "성명"), None)
+    if name_col is None:
+        res.skipped.append(f"'{g.sheet}' {h}행 표: 성명 열 없음")
+        return
+    sheet_label = [(f"시트명", g.sheet)] if g.kind == "xlsx" else []
+    texts = block + sheet_label + top + foot + [("파일명", g.file)]
+    raw_names = [d[2] for d in cols.values()]
+    income = _income_type(" ".join(t for _, t in (block or top)), g.sheet, raw_names)
+    period, period_src, period_assumed = find_period(texts, year)
+    pay_date, pay_src = find_pay_date(block + top + foot, year)
+    unit, unit_src = find_unit(texts)
+    workplace, wp_src = find_workplace(top + texts, g.file)
+    provisional = [t for _, t in foot if re.search(r"임시|확인\s*전|가집계", t)]
+
+    recs = []
+    section = None
+    r = start
+    while r <= end:
+        vals = g.row_values(r)
+        if not vals:
+            r += 1
+            continue
+        name_v = g.get(r, name_col)
+        if len(vals) == 1 and isinstance(vals[0][1], str):
+            t = vals[0][1].strip()
+            if not _is_total(t) and not t.startswith("※") and not _row_text(g, r + 1 if r + 1 <= g.nrows else r).startswith("No"):
+                section = t
+            r += 1
+            continue
+        if _is_total(name_v) or (name_v is None and any(_is_total(v) for _, v in vals if isinstance(v, str))):
+            r += 1
+            continue
+        if layout == "2행1인" and recs and not _is_name(name_v):
+            _apply_cont(g, r, cont, recs[-1])
+            r += 1
+            continue
+        if not _is_name(name_v):
+            if _row_has_money(g, r):
+                res.skipped.append(f"'{g.sheet}' {r}행: 금액은 있으나 성명 칸이 비어 있음")
+            r += 1
+            continue
+        rec = _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
+                            workplace, wp_src, period, period_src, period_assumed, pay_date, pay_src, year)
+        if provisional:
+            rec.questions.append(f"원본 각주가 임시값이라고 밝힘: '{provisional[0][:40]}'")
+        recs.append(rec)
+        r += 1
+    res.records.extend(recs)
+    res.tables.append(TableInfo(g.sheet, layout, h, len(recs), period,
+                                note=("단위 천원" if unit == 1000 else "") + (f" · {income.value}" if income != IncomeType.WAGE else "")))
+
+
+def _apply_cont(g, r, cont, rec):
+    for c, (role, std, raw) in cont.items():
+        cell = g.cell(r, c)
+        if cell is None:
+            continue
+        a = _hours(cell)
+        if a and a.value is not None and std:
+            rec.attendance[std] = a
+
+
+def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
+                  workplace, wp_src, period, period_src, period_assumed, pay_date, pay_src, year):
+    emp = Employee(name=str(g.get(r, name_col)).strip())
+    rec = PayrollRecord(record_id="", file=g.file, layout=layout, workplace=workplace,
+                        workplace_source=wp_src or "", period=period, period_source=period_src,
+                        pay_date=pay_date, pay_date_source=pay_src, employee=emp,
+                        income_type=income, section=section,
+                        row_source=g.cell(r, name_col).ref)
+    if unit_src:
+        rec.notes.append(f"금액 단위 천원 → 원 환산 (근거 {unit_src})")
+    if period_assumed:
+        rec.notes.append(f"귀속연도 가정: {period_src}")
+    for c, (role, std, raw) in cols.items():
+        cell = g.cell(r, c)
+        if cell is None or c == name_col:
+            continue
+        v = cell.value
+        if role == H.ID:
+            if std == "생년월일":
+                emp.birth = _norm_birth(v)
+            elif std == "사번":
+                emp.emp_no = str(v).strip()
+            elif std == "직위":
+                emp.position = str(v).strip()
+            elif std == "부서":
+                emp.dept = str(v).strip()
+            elif std == "입사일":
+                emp.join_date = _norm_date(v)
+            elif std == "퇴사일":
+                emp.leave_date = _norm_date(v)
+            elif std == "급여형태":
+                emp.pay_type = str(v).strip()
+            elif std == "메모":
+                rec.memo = str(v).strip()
+        elif role == H.ATT:
+            if std in ("시급", "일당", "시간당강사료"):
+                a = _money(cell, unit)
+            elif std == "근무일자":
+                rec.notes.append(f"근무일자: {v}")
+                continue
+            else:
+                a = _hours(cell)
+            if a and a.value is not None:
+                rec.attendance[std or raw] = a
+        elif role in (H.PAY, H.DED):
+            a = _money(cell, unit)
+            if a is None:
+                continue
+            if a.value is None:
+                if parse_amount(v).kind == "text":
+                    rec.questions.append(f"'{raw}' 칸이 숫자가 아님: {v!r} ({cell.ref.label()})")
+                continue  # '-'·빈칸은 항목 없음 (0으로 만들지 않음)
+            rec.items.append(LineItem(ItemKind.PAY if role == H.PAY else ItemKind.DEDUCTION, raw, std, a))
+        elif role == H.GROSS:
+            rec.gross = _money(cell, unit)
+        elif role == H.DEDTOT:
+            rec.deduction_total = _money(cell, unit)
+        elif role == H.NET:
+            rec.net = _money(cell, unit)
+        elif role == H.CTX:
+            if std == "귀속기간":
+                m = re.fullmatch(r"(20\d{2})-?(\d{2})", str(v).strip())
+                if m:
+                    rec.period, rec.period_source = f"{m.group(1)}-{m.group(2)}", f"행의 '{raw}' 값 {v} ({cell.ref.label()})"
+            elif std == "지급일":
+                d, _, _ = parse_date(v, year)
+                if d:
+                    rec.pay_date, rec.pay_date_source = d, f"행의 '{raw}' 값 ({cell.ref.label()})"
+        elif role == H.INFO:
+            rec.notes.append(f"{raw}: {v}")
+        else:
+            p = parse_amount(v)
+            if p.value is not None and p.value != 0:
+                rec.questions.append(f"분류 못 한 열 '{raw}' = {v} ({cell.ref.label()}) — 지급/공제 어느 쪽인지 확인 필요")
+    # 일용: 항목 열 없이 지급총액만 있는 경우 → 일급 항목을 합계 셀에서 만든다
+    if income == IncomeType.DAILY and not rec.pay_items() and rec.gross and rec.gross.value is not None:
+        rec.items.insert(0, LineItem(ItemKind.PAY, "지급총액(일급)", "일급", rec.gross, synthetic=True))
+    rec.record_id = _rid(g.file, g.sheet, rec.row_source.label(), rec.period)
+    return rec
+
+
+# ───────────────────────── 카드형 (시트 = 직원 1명)
+
+def _parse_card(g: Grid, res: FileResult, year):
+    pos = {}
+    for (r, c), cell in g.cells.items():
+        if isinstance(cell.value, str):
+            pos.setdefault(H.norm(cell.value), (r, c))
+    title = [(f"제목({g.sheet} 1행)", _row_text(g, 1))]
+    texts = title + [("파일명", g.file)]
+    period, psrc, passumed = find_period(texts, year)
+    workplace, wsrc = find_workplace(texts, g.file)
+
+    def right(label):
+        p = pos.get(H.norm(label))
+        if not p:
+            return None
+        return g.cell(p[0], p[1] + 1)
+
+    name_cell = right("성명")
+    if name_cell is None:
+        res.skipped.append(f"'{g.sheet}': 카드형이나 성명 없음")
+        return
+    emp = Employee(name=str(name_cell.value).strip())
+    b = right("생년월일")
+    emp.birth = _norm_birth(b.value) if b else None
+    s = right("사번")
+    if s is not None and not (isinstance(s.value, str) and H.lookup(s.value)):
+        emp.emp_no = str(s.value)
+    p = right("직위")
+    emp.position = str(p.value) if p else None
+    j = right("입사일")
+    emp.join_date = _norm_date(j.value) if j else None
+    pd_cell = right("지급일")
+    pay_date = parse_date(pd_cell.value, year)[0] if pd_cell else None
+
+    rec = PayrollRecord(record_id=_rid(g.file, g.sheet, period), file=g.file, layout="카드형",
+                        workplace=workplace, workplace_source=wsrc or "", period=period,
+                        period_source=psrc, pay_date=pay_date,
+                        pay_date_source=f"'{g.sheet}'!{pd_cell.ref.cell}" if pd_cell else None,
+                        employee=emp, row_source=name_cell.ref)
+    for label, std in (("근무일수", "근무일수"), ("연장근로시간", "연장시간"), ("야간·휴일", "야간·휴일시간")):
+        c = right(label)
+        if c is not None:
+            a = _hours(c)
+            if a and a.value is not None:
+                rec.attendance[std] = a
+
+    for head, kind in (("지급항목", ItemKind.PAY), ("공제항목", ItemKind.DEDUCTION)):
+        hr, hc = pos[head]
+        basis_col = hc + 2 if H.norm(g.get(hr, hc + 2)) == "산출근거" else None
+        r = hr + 1
+        while r <= g.nrows:
+            lab = g.get(r, hc)
+            if lab is None:
+                r += 1
+                continue
+            hit = H.lookup(lab)
+            amt = _money(g.cell(r, hc + 1), 1)
+            if hit and hit[0] in (H.GROSS, H.DEDTOT, H.NET):
+                if hit[0] == H.GROSS:
+                    rec.gross = amt
+                elif hit[0] == H.DEDTOT:
+                    rec.deduction_total = amt
+                else:
+                    rec.net = amt
+                r += 1
+                continue
+            if isinstance(lab, str) and lab.startswith("위 금액"):
+                break
+            if amt is not None and amt.value is not None:
+                std = hit[1] if hit else None
+                li = LineItem(kind, str(lab), std, amt)
+                if basis_col and g.get(r, basis_col):
+                    li.calc_basis = str(g.get(r, basis_col)).strip()
+                    li.basis_evidence = f"원본 '산출근거' 열 그대로 ({g.cell(r, basis_col).ref.label()})"
+                rec.items.append(li)
+            r += 1
+    # 실지급액이 공제 쪽 열에 있음
+    if rec.net is None:
+        c = right("실지급액")
+        rec.net = _money(c, 1) if c else None
+    res.records.append(rec)
+    res.tables.append(TableInfo(g.sheet, "카드형", 1, 1, period))

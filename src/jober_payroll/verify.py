@@ -1,0 +1,258 @@
+"""검산 · 계산방법 재현 · 상태 판정.
+
+원칙: 검산이 맞는 것만으로 확정하지 않는다. 식별·귀속월·지급일 근거가 있고 보류 사유가 없을 때만 확정.
+계산방법은 코드가 산식으로 원본 금액을 **정확히 재현**했을 때만 적는다. 재현 못 하면 "확인 필요".
+"""
+from __future__ import annotations
+
+from decimal import Decimal, ROUND_FLOOR
+from itertools import combinations
+
+from .headers import FIXED_ALLOWANCES
+from .schema import Check, IncomeType, ItemKind, PayrollRecord, Status
+
+_EVID = "코드 재현 일치 — 산식 결과가 원본 금액({src})과 같음"
+MONTHLY_HOURS = Decimal(209)   # 주 40시간 + 주휴 8시간 기준 월 소정근로시간 (통상임금 산정 관행)
+
+
+def won(v) -> str:
+    if v is None:
+        return "—"
+    v = Decimal(v)
+    if v == v.to_integral_value():
+        return f"{int(v):,}"
+    return f"{v:,.2f}"
+
+
+def _floor(d: Decimal) -> Decimal:
+    return d.to_integral_value(rounding=ROUND_FLOOR)
+
+
+def _att(rec, *keys):
+    for k in keys:
+        a = rec.attendance.get(k)
+        if a is not None and a.value is not None:
+            return a.value
+    return None
+
+
+def _item(rec, std):
+    for i in rec.items:
+        if i.name_std == std and i.amount.value is not None:
+            return i
+    return None
+
+
+# ───────────────────────── 검산
+
+def _sum_check(rec, kind, total, label):
+    items = [i for i in rec.items if i.kind == kind and i.amount.value is not None]
+    if total is None or total.value is None:
+        return Check(label, None, "원본에 합계 열 없음"), None
+    s = sum((i.amount.value for i in items), Decimal(0))
+    diff = total.value - s
+    ok = abs(diff) < Decimal("0.5")
+    return Check(label, ok, f"항목합 {won(s)} / 원본 {won(total.value)}" + ("" if ok else f" → 차이 {won(diff)}")), diff
+
+
+def run_checks(rec: PayrollRecord):
+    rec.checks = []
+    c1, d1 = _sum_check(rec, ItemKind.PAY, rec.gross, "지급 항목합 = 지급총액")
+    c2, d2 = _sum_check(rec, ItemKind.DEDUCTION, rec.deduction_total, "공제 항목합 = 공제총액")
+    rec.checks += [c1, c2]
+    if rec.gross and rec.net and rec.gross.value is not None and rec.net.value is not None:
+        ded = rec.deduction_total.value if rec.deduction_total and rec.deduction_total.value is not None else \
+            sum((i.amount.value for i in rec.deduction_items()), Decimal(0))
+        diff = rec.gross.value - ded - rec.net.value
+        ok = abs(diff) < Decimal("0.5")
+        rec.checks.append(Check("지급총액 − 공제총액 = 실지급액", ok,
+                                f"{won(rec.gross.value)} − {won(ded)} = {won(rec.gross.value - ded)} / 원본 {won(rec.net.value)}"
+                                + ("" if ok else f" → 차이 {won(diff)}")))
+    else:
+        rec.checks.append(Check("지급총액 − 공제총액 = 실지급액", None, "실지급액 또는 지급총액 열 없음"))
+
+    # 불일치 사유를 질문으로
+    if c1.ok is False:
+        q = f"지급 항목합과 지급총액이 {won(d1)}원 다름"
+        cand = _memo_candidate(rec, d1)
+        if cand:
+            q += f" — 메모 '{rec.memo}'에 근거한 후보: {cand}"
+        rec.questions.append(q)
+    if c2.ok is False:
+        rec.questions.append(f"공제 항목합과 공제총액이 {won(d2)}원 다름 — 원본 합계 수식이 일부 항목을 빠뜨렸는지 확인")
+    if rec.checks[2].ok is False:
+        rec.questions.append("지급총액 − 공제총액이 실지급액과 다름")
+    if c1.ok is None and rec.income_type != IncomeType.BUSINESS:
+        rec.questions.append("지급총액 열이 없어 임금총액을 확정할 수 없음")
+
+
+def _memo_candidate(rec, diff):
+    import re
+    if not rec.memo or diff is None:
+        return None
+    for m in re.finditer(r"(\D*?)(\d+(?:\.\d+)?)\s*(만)?", rec.memo):
+        n = Decimal(m.group(2))
+        for mult in ((10000,) if m.group(3) else (1, 10000)):
+            if n * mult == diff:
+                word = re.sub(r"\s", "", m.group(1)) or "메모 항목"
+                return f"'{word}' {won(n * mult)}원 항목 누락 (자동 추가하지 않음)"
+    return None
+
+
+# ───────────────────────── 계산방법 재현
+
+def _hourly_candidates(rec):
+    """(통상시급, 설명) 후보. 시급제는 시급 하나, 월급제는 기본급+고정수당 조합 ÷ 209."""
+    rate = _att(rec, "시급")
+    if rate:
+        return [(rate, f"시급 {won(rate)}원")]
+    base = _item(rec, "기본급")
+    if base is None:
+        return []
+    fixed = [i for i in rec.pay_items() if i.name_std in FIXED_ALLOWANCES and i.amount.value]
+    out = []
+    for k in range(0, len(fixed) + 1):
+        for combo in combinations(fixed, k):
+            tot = base.amount.value + sum((i.amount.value for i in combo), Decimal(0))
+            hr = _floor(tot / MONTHLY_HOURS)
+            parts = " + ".join([f"기본급 {won(base.amount.value)}"] + [f"{i.name_raw} {won(i.amount.value)}" for i in combo])
+            desc = f"통상시급 {won(hr)}원 [({parts}) ÷ 209, 원 미만 버림]" if combo else \
+                f"통상시급 {won(hr)}원 [기본급 {won(base.amount.value)} ÷ 209, 원 미만 버림]"
+            out.append((hr, desc))
+    return out
+
+
+_TARGETS = [
+    # (표준 항목, 시간 키, [(배율 설명, 함수)])
+    ("연장근로수당", ("연장시간",), [("1.5", lambda h: h * Decimal("1.5")), ("1.0 (가산 없음)", lambda h: h)]),
+    ("야간근로수당", ("야간시간",), [("0.5 (야간 가산분)", lambda h: h * Decimal("0.5")),
+                               ("1.5", lambda h: h * Decimal("1.5")), ("1.0 (가산 없음)", lambda h: h)]),
+    ("휴일근로수당", ("휴일시간",), [("1.5 (8시간 이내) / 2.0 (8시간 초과)",
+                                lambda h: min(h, Decimal(8)) * Decimal("1.5") + max(h - 8, Decimal(0)) * 2),
+                               ("1.0 (가산 없음)", lambda h: h)]),
+]
+
+
+def derive_calc_basis(rec: PayrollRecord):
+    cands = _hourly_candidates(rec)
+    for std, hkeys, mults in _TARGETS:
+        item = _item(rec, std)
+        if item is None or item.amount.value in (None, 0) or item.calc_basis:
+            continue
+        h = _att(rec, *hkeys)
+        if not h:
+            rec.questions.append(f"{item.name_raw} {won(item.amount.value)}원의 계산방법 근거(시간)가 원본에 없음")
+            continue
+        hit = None
+        for hr, desc in cands:
+            for mdesc, f in mults:
+                if _floor(hr * f(h)) == item.amount.value:
+                    hit = (hr, desc, mdesc)
+                    break
+            if hit:
+                break
+        if hit:
+            hr, desc, mdesc = hit
+            item.calc_basis = f"{desc} × {won(h)}시간 × {mdesc} = {won(item.amount.value)}원"
+            item.basis_evidence = _EVID.format(src=item.amount.source.label())
+            if mdesc.startswith("1.0"):
+                rec.notes.append(f"{item.name_raw}: 가산율 없이(1.0) 재현됨 — 상시 5인 미만 사업장이면 가산 의무 없음(근로기준법 제11조), 사업장 규모 확인")
+        else:
+            rec.questions.append(f"{item.name_raw} {won(item.amount.value)}원을 시간 {won(h)}h로 재현하지 못함 — 계산방법 확인 필요")
+
+    rate = _att(rec, "시급")
+    base = _item(rec, "기본급")
+    hours = _att(rec, "근로시간")
+    if rate and base and hours and not base.calc_basis:
+        if _floor(rate * hours) == base.amount.value:
+            base.calc_basis = f"시급 {won(rate)}원 × {won(hours)}시간 = {won(base.amount.value)}원"
+            base.basis_evidence = _EVID.format(src=base.amount.source.label())
+    wk = _item(rec, "주휴수당")
+    wkh = _att(rec, "주휴시간")
+    if rate and wk and wkh and wk.amount.value and not wk.calc_basis:
+        if _floor(rate * wkh) == wk.amount.value:
+            wk.calc_basis = f"시급 {won(rate)}원 × 주휴 {won(wkh)}시간 = {won(wk.amount.value)}원"
+            wk.basis_evidence = _EVID.format(src=wk.amount.source.label())
+    daily = _item(rec, "일급")
+    dr, dd = _att(rec, "일당"), _att(rec, "근무일수")
+    if daily and dr and dd:
+        if dr * dd == daily.amount.value:
+            daily.calc_basis = f"일당 {won(dr)}원 × {won(dd)}일 = {won(daily.amount.value)}원"
+            daily.basis_evidence = _EVID.format(src=daily.amount.source.label())
+    lec = _item(rec, "강사료")
+    lr, lh = _att(rec, "시간당강사료"), _att(rec, "강의시간")
+    if lec and lr and lh and lr * lh == lec.amount.value:
+        lec.calc_basis = f"시간당 {won(lr)}원 × {won(lh)}시간"
+        lec.basis_evidence = _EVID.format(src=lec.amount.source.label())
+
+
+# ───────────────────────── 법정 기재사항 (근로기준법 시행령 제27조의2)
+
+VARIABLE_ITEMS = {"연장근로수당", "야간근로수당", "휴일근로수당", "주휴수당", "일급"}
+
+
+def legal_checklist(rec: PayrollRecord):
+    """[(번호, 항목, 상태 ok|partial|missing, 설명)]"""
+    e = rec.employee
+    out = []
+    ident = [x for x in (e.birth and "생년월일", e.emp_no and "사번") if x]
+    out.append((1, "근로자를 특정할 수 있는 정보", "ok" if ident else "partial",
+                f"성명 {e.name}" + (" + " + "·".join(ident) if ident else " (생년월일·사번 원본에 없음)")))
+    out.append((2, "임금지급일", "ok" if rec.pay_date else "missing", rec.pay_date or "원본에 없음 — 확인 필요"))
+    out.append((3, "임금 총액", "ok" if rec.gross and rec.gross.value is not None else "missing",
+                won(rec.gross.value) + "원" if rec.gross and rec.gross.value is not None else "원본에 없음"))
+    pays = [i for i in rec.pay_items() if i.amount.value]
+    out.append((4, "임금 구성항목별 금액", "ok" if pays else "missing", f"{len(pays)}개 항목"))
+    var = [i for i in pays if i.name_std in VARIABLE_ITEMS or i.calc_basis]
+    done = [i for i in var if i.calc_basis]
+    att_known = [k for k in ("근무일수", "근로시간", "연장시간", "야간시간", "휴일시간") if k in rec.attendance]
+    if not var:
+        st, msg = "ok", "근로일수·시간에 따라 달라지는 항목 없음" + (f" (근태: {', '.join(att_known)})" if att_known else "")
+    elif len(done) == len(var):
+        st, msg = "ok", f"{len(done)}개 항목 계산방법 기재"
+    else:
+        st, msg = "partial", f"{len(var)}개 중 {len(done)}개만 계산방법 확인: 미확인 " + ", ".join(i.name_raw for i in var if not i.calc_basis)
+    out.append((5, "계산방법 (연장·야간·휴일 시간 수 포함)", st, msg))
+    deds = [i for i in rec.deduction_items() if i.amount.value]
+    out.append((6, "공제 항목별 금액과 총액", "ok" if rec.deduction_total and rec.deduction_total.value is not None else
+                ("partial" if deds else "ok"), f"{len(deds)}개 항목, 총액 " +
+                (won(rec.deduction_total.value) if rec.deduction_total and rec.deduction_total.value is not None else "원본에 없음")))
+    return out
+
+
+# ───────────────────────── 상태 판정
+
+def judge(rec: PayrollRecord, same_name_count: int = 1):
+    if rec.income_type == IncomeType.BUSINESS:
+        rec.status = Status.EXCLUDED
+        rec.notes.append("사업소득(3.3% 원천징수) — 근로자가 아니므로 임금명세서 대상 아님. 별도 지급명세로 처리")
+        return
+    e = rec.employee
+    if not e.birth and not e.emp_no:
+        if same_name_count > 1:
+            rec.questions.append("같은 이름이 둘 이상인데 생년월일·사번이 없어 구분 불가")
+        else:
+            rec.notes.append("생년월일·사번 없음 — 사업장 내 동명이인이 없어 성명으로 식별")
+    elif same_name_count > 1:
+        rec.notes.append(f"동명이인 {same_name_count}명 — 생년월일/사번으로 구분 ({e.birth or e.emp_no})")
+    if not rec.period:
+        rec.questions.append("귀속월 근거가 원본에 없음")
+    if not rec.pay_date:
+        rec.questions.append("임금지급일 근거가 원본에 없음 (법정 기재사항 2)")
+    if rec.workplace_source == "" or rec.workplace.startswith("("):
+        rec.questions.append("사업장명 근거가 원본에 없음 — 담당자가 지정 필요")
+    for i in rec.deduction_items():
+        if i.amount.value is not None and i.amount.value < 0:
+            rec.questions.append(f"{i.name_raw}이(가) 음수({won(i.amount.value)}) — 연말정산·중도정산 환급인지 확인")
+    rec.questions = list(dict.fromkeys(rec.questions))
+    rec.notes = list(dict.fromkeys(rec.notes))
+    rec.status = Status.REVIEW if rec.questions else Status.CONFIRMED
+
+
+def verify_all(records: list[PayrollRecord]):
+    from collections import Counter
+    cnt = Counter((r.file, r.workplace, r.period, r.employee.name) for r in records)
+    for rec in records:
+        run_checks(rec)
+        derive_calc_basis(rec)
+        judge(rec, cnt[(rec.file, rec.workplace, rec.period, rec.employee.name)])
