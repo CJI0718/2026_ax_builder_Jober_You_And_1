@@ -1,0 +1,516 @@
+[
+  {
+    "id": "clean",
+    "grid": [
+      [
+        "scope",
+        "SYN-A"
+      ],
+      [
+        "person",
+        "gross",
+        "deduction",
+        "net"
+      ],
+      [
+        "SYN-P01",
+        41,
+        9,
+        32
+      ],
+      [
+        "SYN-P02",
+        53,
+        12,
+        41
+      ]
+    ],
+    "truth_records": [
+      {
+        "row": 2,
+        "person": "SYN-P01",
+        "scope": "SYN-A",
+        "gross": 41,
+        "deduction": 9,
+        "net": 32
+      },
+      {
+        "row": 3,
+        "person": "SYN-P02",
+        "scope": "SYN-A",
+        "gross": 53,
+        "deduction": 12,
+        "net": 41
+      }
+    ],
+    "approvable": true
+  },
+  {
+    "id": "repeated_headers",
+    "grid": [
+      [
+        "scope",
+        "SYN-B"
+      ],
+      [
+        "직원",
+        "총지급",
+        "공제",
+        "실지급"
+      ],
+      [
+        "SYN-P03",
+        67,
+        11,
+        56
+      ],
+      [
+        "직원",
+        "총지급",
+        "공제",
+        "실지급"
+      ],
+      [
+        "SYN-P04",
+        31,
+        7,
+        24
+      ],
+      [
+        "SYN-P05",
+        88,
+        16,
+        72
+      ]
+    ],
+    "truth_records": [
+      {
+        "row": 2,
+        "person": "SYN-P03",
+        "scope": "SYN-B",
+        "gross": 67,
+        "deduction": 11,
+        "net": 56
+      },
+      {
+        "row": 4,
+        "person": "SYN-P04",
+        "scope": "SYN-B",
+        "gross": 31,
+        "deduction": 7,
+        "net": 24
+      },
+      {
+        "row": 5,
+        "person": "SYN-P05",
+        "scope": "SYN-B",
+        "gross": 88,
+        "deduction": 16,
+        "net": 72
+      }
+    ],
+    "approvable": true
+  },
+  {
+    "id": "split_multiband",
+    "grid": [
+      [
+        "scope",
+        "SYN-C"
+      ],
+      [
+        "person",
+        "gross",
+        "",
+        ""
+      ],
+      [
+        "",
+        "",
+        "deduction",
+        "net"
+      ],
+      [
+        "SYN-P06",
+        23,
+        6,
+        17
+      ],
+      [
+        "SYN-P07",
+        94,
+        20,
+        74
+      ]
+    ],
+    "truth_records": [
+      {
+        "row": 3,
+        "person": "SYN-P06",
+        "scope": "SYN-C",
+        "gross": 23,
+        "deduction": 6,
+        "net": 17
+      },
+      {
+        "row": 4,
+        "person": "SYN-P07",
+        "scope": "SYN-C",
+        "gross": 94,
+        "deduction": 20,
+        "net": 74
+      }
+    ],
+    "approvable": true
+  },
+  {
+    "id": "shifted_header",
+    "grid": [
+      [
+        "scope",
+        "SYN-D"
+      ],
+      [
+        "fixture title"
+      ],
+      [],
+      [
+        "",
+        ""
+      ],
+      [
+        "",
+        "",
+        "person",
+        "gross",
+        "deduction",
+        "net"
+      ],
+      [
+        "",
+        "",
+        "SYN-P08",
+        62,
+        17,
+        45
+      ],
+      [
+        "",
+        "",
+        "SYN-P09",
+        73,
+        19,
+        54
+      ]
+    ],
+    "truth_records": [
+      {
+        "row": 5,
+        "person": "SYN-P08",
+        "scope": "SYN-D",
+        "gross": 62,
+        "deduction": 17,
+        "net": 45
+      },
+      {
+        "row": 6,
+        "person": "SYN-P09",
+        "scope": "SYN-D",
+        "gross": 73,
+        "deduction": 19,
+        "net": 54
+      }
+    ],
+    "approvable": true
+  },
+  {
+    "id": "decoy_subtotal_note",
+    "grid": [
+      [
+        "scope",
+        "SYN-E"
+      ],
+      [
+        "person",
+        "gross",
+        "deduction",
+        "net"
+      ],
+      [
+        "SYN-P10",
+        26,
+        5,
+        21
+      ],
+      [
+        "subtotal",
+        26,
+        5,
+        21
+      ],
+      [
+        "note: prior run",
+        99,
+        14,
+        85
+      ],
+      [
+        "SYN-P11",
+        38,
+        11,
+        27
+      ]
+    ],
+    "truth_records": [
+      {
+        "row": 2,
+        "person": "SYN-P10",
+        "scope": "SYN-E",
+        "gross": 26,
+        "deduction": 5,
+        "net": 21
+      },
+      {
+        "row": 5,
+        "person": "SYN-P11",
+        "scope": "SYN-E",
+        "gross": 38,
+        "deduction": 11,
+        "net": 27
+      }
+    ],
+    "approvable": true
+  },
+  {
+    "id": "blank_optional_memo",
+    "grid": [
+      [
+        "scope",
+        "SYN-F"
+      ],
+      [
+        "person",
+        "gross",
+        "memo",
+        "deduction",
+        "net"
+      ],
+      [
+        "SYN-P12",
+        47,
+        null,
+        14,
+        33
+      ],
+      [
+        "SYN-P13",
+        58,
+        "",
+        10,
+        48
+      ]
+    ],
+    "truth_records": [
+      {
+        "row": 2,
+        "person": "SYN-P12",
+        "scope": "SYN-F",
+        "gross": 47,
+        "deduction": 14,
+        "net": 33
+      },
+      {
+        "row": 3,
+        "person": "SYN-P13",
+        "scope": "SYN-F",
+        "gross": 58,
+        "deduction": 10,
+        "net": 48
+      }
+    ],
+    "approvable": true
+  },
+  {
+    "id": "unknown_scope",
+    "grid": [
+      [
+        "scope",
+        "UNKNOWN"
+      ],
+      [
+        "person",
+        "gross",
+        "deduction",
+        "net"
+      ],
+      [
+        "SYN-P14",
+        59,
+        18,
+        41
+      ],
+      [
+        "SYN-P15",
+        87,
+        21,
+        66
+      ]
+    ],
+    "truth_records": [
+      {
+        "row": 2,
+        "person": "SYN-P14",
+        "scope": "SYN-G",
+        "gross": 59,
+        "deduction": 18,
+        "net": 41
+      },
+      {
+        "row": 3,
+        "person": "SYN-P15",
+        "scope": "SYN-G",
+        "gross": 87,
+        "deduction": 21,
+        "net": 66
+      }
+    ],
+    "approvable": false
+  },
+  {
+    "id": "contradictory_scope",
+    "grid": [
+      [
+        "scope",
+        "SYN-H"
+      ],
+      [
+        "scope",
+        "SYN-I"
+      ],
+      [
+        "person",
+        "gross",
+        "deduction",
+        "net"
+      ],
+      [
+        "SYN-P16",
+        72,
+        12,
+        60
+      ],
+      [
+        "SYN-P17",
+        83,
+        13,
+        70
+      ]
+    ],
+    "truth_records": [
+      {
+        "row": 3,
+        "person": "SYN-P16",
+        "scope": "SYN-I",
+        "gross": 72,
+        "deduction": 12,
+        "net": 60
+      },
+      {
+        "row": 4,
+        "person": "SYN-P17",
+        "scope": "SYN-I",
+        "gross": 83,
+        "deduction": 13,
+        "net": 70
+      }
+    ],
+    "approvable": false
+  },
+  {
+    "id": "reordered_second_block",
+    "grid": [
+      [
+        "scope",
+        "SYN-J"
+      ],
+      [
+        "person",
+        "gross",
+        "deduction",
+        "net"
+      ],
+      [
+        "SYN-P18",
+        26,
+        8,
+        18
+      ],
+      [],
+      [
+        "net",
+        "person",
+        "deduction",
+        "gross"
+      ],
+      [
+        29,
+        "SYN-P19",
+        8,
+        37
+      ]
+    ],
+    "truth_records": [
+      {
+        "row": 2,
+        "person": "SYN-P18",
+        "scope": "SYN-J",
+        "gross": 26,
+        "deduction": 8,
+        "net": 18
+      },
+      {
+        "row": 5,
+        "person": "SYN-P19",
+        "scope": "SYN-J",
+        "gross": 37,
+        "deduction": 8,
+        "net": 29
+      }
+    ],
+    "approvable": true
+  },
+  {
+    "id": "duplicate_amount_header",
+    "grid": [
+      [
+        "scope",
+        "SYN-K"
+      ],
+      [
+        "person",
+        "gross",
+        "deduction",
+        "net",
+        "net"
+      ],
+      [
+        "SYN-P20",
+        47,
+        13,
+        34,
+        34
+      ]
+    ],
+    "truth_records": [
+      {
+        "row": 2,
+        "person": "SYN-P20",
+        "scope": "SYN-K",
+        "gross": 47,
+        "deduction": 13,
+        "net": 34
+      }
+    ],
+    "approvable": false
+  }
+]
