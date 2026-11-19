@@ -173,6 +173,18 @@ def derive_calc_basis(rec: PayrollRecord):
         if _floor(rate * wkh) == wk.amount.value:
             wk.calc_basis = f"시급 {won(rate)}원 × 주휴 {won(wkh)}시간 = {won(wk.amount.value)}원"
             wk.basis_evidence = _EVID.format(src=wk.amount.source.label())
+    # 주휴수당: 주휴시간 열이 없으면 주 소정근로시간(열 또는 '시급(주18h)' 같은 급여형태 표기)으로 재현 시도
+    #   1주 주휴시간 = 주 소정근로시간 ÷ 40 × 8 (주 15시간 미만은 주휴 없음), 주 수 후보 4·5
+    if rate and wk and wk.amount.value and not wk.calc_basis:
+        wh, wh_src = _weekly_hours(rec)
+        if wh and wh >= 15:
+            per_week = min(wh, Decimal(40)) / 40 * 8
+            for weeks in (Decimal(4), Decimal(5)):
+                if _floor(rate * per_week * weeks) == wk.amount.value:
+                    wk.calc_basis = (f"시급 {won(rate)}원 × 주휴 {won(per_week)}시간(주 {won(wh)}시간 ÷ 40 × 8) × {won(weeks)}주"
+                                     f" = {won(wk.amount.value)}원")
+                    wk.basis_evidence = _EVID.format(src=wk.amount.source.label()) + f" · 주 소정근로시간 근거: {wh_src}"
+                    break
     daily = _item(rec, "일급")
     dr, dd = _att(rec, "일당"), _att(rec, "근무일수")
     if daily and dr and dd:
@@ -186,6 +198,29 @@ def derive_calc_basis(rec: PayrollRecord):
         lec.basis_evidence = _EVID.format(src=lec.amount.source.label())
 
 
+def _weekly_hours(rec):
+    import re
+    a = rec.attendance.get("주근무시간")
+    if a is not None and a.value:
+        return a.value, f"주 근무시간 열 {a.source.label()}"
+    pt = rec.employee.pay_type or ""
+    m = re.search(r"주\s*(\d+(?:\.\d+)?)\s*(?:h|시간)", pt)
+    if m:
+        return Decimal(m.group(1)), f"급여형태 '{pt}'"
+    return None, None
+
+
+def _mid_period_change(rec):
+    """귀속월 안에 입사·퇴사가 있으면 그 날짜 (월급 일할 계산 가능성)."""
+    e = rec.employee
+    if not rec.period:
+        return None
+    for label, d in (("입사", e.join_date), ("퇴사", e.leave_date)):
+        if d and str(d)[:7] == rec.period and not str(d).endswith("-01"):
+            return f"{label}일 {d}"
+    return None
+
+
 # ───────────────────────── 법정 기재사항 (근로기준법 시행령 제27조의2)
 
 VARIABLE_ITEMS = {"연장근로수당", "야간근로수당", "휴일근로수당", "주휴수당", "일급"}
@@ -196,8 +231,11 @@ def legal_checklist(rec: PayrollRecord):
     e = rec.employee
     out = []
     ident = [x for x in (e.birth and "생년월일", e.emp_no and "사번") if x]
-    out.append((1, "근로자를 특정할 수 있는 정보", "ok" if ident else "partial",
-                f"성명 {e.name}" + (" + " + "·".join(ident) if ident else " (생년월일·사번 원본에 없음)")))
+    # 고용노동부 FAQ 1: 성명만으로 특정 가능하면 성명만도 가능 (동명이인이면 judge에서 보류)
+    dup = any("같은 이름이 둘" in q for q in rec.questions)
+    out.append((1, "근로자를 특정할 수 있는 정보", "ok" if ident or not dup else "partial",
+                f"성명 {e.name}" + (" + " + "·".join(ident) if ident else
+                                  (" (동명이인 구분 불가)" if dup else " (사업장 내 동명이인 없음 — 성명으로 특정)"))))
     out.append((2, "임금지급일", "ok" if rec.pay_date else "missing", rec.pay_date or "원본에 없음 — 확인 필요"))
     out.append((3, "임금 총액", "ok" if rec.gross and rec.gross.value is not None else "missing",
                 won(rec.gross.value) + "원" if rec.gross and rec.gross.value is not None else "원본에 없음"))
@@ -244,6 +282,22 @@ def judge(rec: PayrollRecord, same_name_count: int = 1):
     for i in rec.deduction_items():
         if i.amount.value is not None and i.amount.value < 0:
             rec.questions.append(f"{i.name_raw}이(가) 음수({won(i.amount.value)}) — 연말정산·중도정산 환급인지 확인")
+        if i.name_std == "가불금" and i.amount.value:
+            rec.notes.append("가불금 공제: 법령·단체협약 외 공제(근로기준법 제43조제1항 단서) — 근로자 동의 등 공제 근거 보관 권장")
+    # 고용노동부 설명자료 FAQ 9: 입사·퇴사·결근 등으로 월 기본급이 달라지면 계산방법 기재 필요
+    base = next((i for i in rec.pay_items() if i.name_std == "기본급" and i.amount.value), None)
+    change = _mid_period_change(rec)
+    if base and change and not base.calc_basis:
+        rec.questions.append(f"귀속월 중 {change} — 기본급 {won(base.amount.value)}원이 일할 계산된 것으로 보이나 "
+                             "계산방법(근로일수 등)이 원본에 없음 (고용노동부 FAQ: 기본급이 달라지면 계산방법 기재)")
+    # 법정 기재사항 5(계산방법)가 빠진 근태 연동 항목이 있으면 확정하지 않는다 (2026-11-19 팀 결정, docs/12)
+    missing = [i for i in rec.pay_items() if i.amount.value and i.name_std in VARIABLE_ITEMS and not i.calc_basis]
+    for i in missing:
+        if i.name_std == "주휴수당":
+            rec.questions.append(f"{i.name_raw} {won(i.amount.value)}원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 "
+                                 "— 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)")
+    if any(i.name_std == "상여금" and i.amount.value for i in rec.pay_items()):
+        rec.notes.append("상여금 등 부정기 지급 항목은 매월 지급 항목과 구분해 적는 것이 바람직 (고용노동부 작성례 4-1)")
     rec.questions = list(dict.fromkeys(rec.questions))
     rec.notes = list(dict.fromkeys(rec.notes))
     rec.status = Status.REVIEW if rec.questions else Status.CONFIRMED

@@ -32,19 +32,19 @@ def _rec(results, file_part, name, period="2026-11", birth=None):
 EXPECTED = {
     "들꽃여울": (3, 3, 0, 0),
     "payroll_export": (10, 0, 10, 0),      # 사업장명 근거 없음
-    "급여대장_2026-11.xlsx": (6, 4, 2, 0),  # 일용직 2명: 지급일 근거 없음
+    "급여대장_2026-11.xlsx": (6, 3, 3, 0),  # 일용직 2명 지급일 없음 + 한태영 주휴시간 없음
     "급여대장출력": (4, 4, 0, 0),
-    "말랑솔분식_급여대장_2026-11.pdf": (4, 3, 1, 0),   # 강채훈 연장 시간 근거 없음(PDF엔 근태 없음)
+    "말랑솔분식_급여대장_2026-11.pdf": (4, 1, 3, 0),   # PDF엔 근태가 없어 연장·주휴 시간 근거 없음
     "말랑솔분식_급여대장_2026-11.xlsx": (4, 4, 0, 0),  # 근태집계 시트로 시간 보완
     "바로늘편의점": (12, 12, 0, 0),
     "벼리솔학원": (7, 3, 0, 4),             # 시간강사 4명 사업소득 제외
-    "새하얀결세탁소": (4, 3, 1, 0),         # 방서솔 공제총액 수식 누락
-    "손맛여울": (7, 7, 0, 0),
-    "여울담세무회계": (12, 11, 1, 0),       # 김나람 소득세 음수
+    "새하얀결세탁소": (4, 2, 2, 0),         # 방서솔 공제총액 수식 누락 + 전영민 중도입사 일할 계산방법 없음
+    "손맛여울": (7, 2, 5, 0),               # 시급제 주휴 산정 시간 없음
+    "여울담세무회계": (12, 10, 2, 0),       # 김나람 소득세 음수 + 국다석 주휴시간 없음
     "책여울스터디카페": (6, 4, 2, 0),       # 식대 메모만 있음
     "카페소라결": (5, 5, 0, 0),
     "핏담짐": (3, 0, 3, 0),                 # 갑근세 임시 각주
-    "해솔빛약국": (4, 4, 0, 0),
+    "해솔빛약국": (4, 3, 1, 0),             # 장민아 주휴시간 없음
 }
 
 
@@ -148,3 +148,35 @@ def test_statement_has_no_internal_markers(results):
             html = statement_html(r)
             for bad in ("코드 재현", "원본 산출근거", r.file, "원본:"):
                 assert bad not in html, (r.employee.name, bad)
+
+
+def test_weekly_holiday_pay_from_weekly_hours(results):
+    """주휴시간 열이 없어도 주 소정근로시간(열·급여형태 표기)으로 재현되면 계산방법 기재 (고용노동부 작성례 1-2)."""
+    r = _rec(results, "책여울", "김시희")
+    it = next(i for i in r.items if i.name_std == "주휴수당")
+    assert "주 16시간" in it.calc_basis and it.amount.value == 132096
+    r = _rec(results, "바로늘", "박민훈")
+    it = next(i for i in r.items if i.name_std == "주휴수당")
+    assert "주 18시간" in it.calc_basis
+
+
+def test_hourly_weekly_pay_without_hours_is_held(results):
+    """시급제 주휴수당에 산정 시간이 없으면 법정 기재사항 5 누락 → 보류 (2026-11-19 팀 결정)."""
+    r = _rec(results, "해솔빛", "장민아")
+    assert r.status == Status.REVIEW and any("주휴" in q for q in r.questions)
+
+
+def test_mid_month_hire_monthly_pay_is_held(results):
+    """귀속월 중 입사로 월급이 일할 계산되면 계산방법 필요 (고용노동부 설명자료 FAQ 9)."""
+    r = _rec(results, "새하얀결", "전영민")
+    assert r.status == Status.REVIEW and any("일할" in q for q in r.questions)
+
+
+def test_every_confirmed_record_meets_all_six_legal_items(results):
+    """확정 = 시행령 제27조의2 1~6호를 모두 충족 (docs/12 §4)."""
+    from jober_payroll.verify import legal_checklist
+    for res in results.values():
+        for r in res.records:
+            if r.status == Status.CONFIRMED:
+                bad = [x for x in legal_checklist(r) if x[2] != "ok"]
+                assert not bad, (r.file, r.employee.name, bad)
