@@ -92,3 +92,5 @@ tr.missing td { color: var(--hold); }
   .paper { border: 0; box-shadow: none; padding: 0; }
   @page { size: A4; margin: 14mm; }
 }
+.empty { text-align: left; padding: 28px; }
+.empty h2 { margin: 0 0 6px; font-size: 18px; }

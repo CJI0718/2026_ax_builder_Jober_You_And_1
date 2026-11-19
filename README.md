@@ -41,7 +41,8 @@
 ## 실행
 ```bash
 pip install -r requirements.txt
-python app/run.py            # → http://127.0.0.1:5000
+python app/run.py            # → http://127.0.0.1:5000 (빈 상태로 시작, 급여대장 여러 개 한 번에 올리기)
+python app/run.py --samples  # data/raw 시험 급여대장 15개를 미리 불러온 상태로 시작
 pytest                       # 회귀 테스트 (15개 시험 데이터)
 python -m jober_payroll.pipeline data/raw   # 화면 없이 처리 결과 요약
 ```

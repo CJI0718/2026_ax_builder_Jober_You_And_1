@@ -1,8 +1,10 @@
 """ver0 시연 웹 (Flask, 로컬 전용).
 
 실행: python app/run.py  →  http://127.0.0.1:5000
-- data/raw 의 시험 급여대장을 시작할 때 일괄 처리한다.
+- 빈 상태로 시작한다. 급여대장을 올리면(여러 개 한 번에 가능) 처리한다.
+  `python app/run.py --samples` 로 켜면 data/raw 시험 급여대장 15개를 미리 불러온다.
 - 업로드 파일은 outputs/uploads/ 에만 저장한다 (git 제외).
+- "처음 상태로" → 업로드·발송 이력·저장 결과를 지우고 빈 화면으로.
 - 발송은 모의(실제 전송 없음). 이력은 outputs/send_log.jsonl.
 - "결과 저장" → outputs/결과/<사업장>/<귀속월>/ 에 명세서 PDF(확정 건) · 급여데이터 xlsx · json.
 """
@@ -11,6 +13,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import shutil
 import sys
 from decimal import Decimal
 
@@ -38,6 +41,7 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.jinja_env.filters["won"] = won
 
 STATE = {"results": {}, "index": {}, "processed_at": None}
+PRELOAD_SAMPLES = "--samples" in sys.argv
 
 
 def _key(source, fname):
@@ -46,9 +50,10 @@ def _key(source, fname):
 
 def load_all():
     results = {}
-    for f in sorted(os.listdir(RAW)):
-        if f.lower().endswith(SUPPORTED) and not f.startswith("~$"):
-            results[_key("sample", f)] = process_file(os.path.join(RAW, f))
+    if PRELOAD_SAMPLES:
+        for f in sorted(os.listdir(RAW)):
+            if f.lower().endswith(SUPPORTED) and not f.startswith("~$"):
+                results[_key("sample", f)] = process_file(os.path.join(RAW, f))
     if os.path.isdir(UPLOADS):
         for f in sorted(os.listdir(UPLOADS)):
             if f.lower().endswith(SUPPORTED):
@@ -60,7 +65,7 @@ def load_all():
 
 
 def _ensure():
-    if not STATE["results"]:
+    if STATE["processed_at"] is None:
         load_all()
 
 
@@ -90,20 +95,41 @@ def reload():
     return redirect(url_for("dashboard"))
 
 
+@app.post("/reset")
+def reset():
+    """시연용: 올린 파일·발송 이력·저장 결과를 지우고 빈 상태로."""
+    shutil.rmtree(UPLOADS, ignore_errors=True)
+    shutil.rmtree(os.path.join(OUT, "결과"), ignore_errors=True)
+    if os.path.exists(SEND_LOG):
+        os.remove(SEND_LOG)
+    load_all()
+    return redirect(url_for("dashboard"))
+
+
 @app.post("/upload")
 def upload():
-    f = request.files.get("file")
-    if not f or not f.filename:
+    """여러 파일을 한 번에 받을 수 있다. 하나면 그 파일 화면, 여러 개면 대시보드로."""
+    files = [f for f in request.files.getlist("file") if f and f.filename]
+    if not files:
         return redirect(url_for("dashboard"))
-    name = secure_filename(f.filename) if not any(ord(ch) > 127 for ch in f.filename) else os.path.basename(f.filename)
-    if not name.lower().endswith(SUPPORTED):
+    def safe(fn):
+        base = os.path.basename(fn.replace("\\", "/"))
+        return secure_filename(base) if not any(ord(ch) > 127 for ch in base) else base
+
+    pairs = [(f, safe(f.filename)) for f in files]
+    names = [n for _, n in pairs if n.lower().endswith(SUPPORTED)]
+    bad = [n for _, n in pairs if not n.lower().endswith(SUPPORTED)]
+    if not names:
         return render_template("message.html", title="지원하지 않는 형식",
-                               body=f"xlsx·csv·pdf만 올릴 수 있어요: {name}"), 400
+                               body=f"xlsx·csv·pdf만 올릴 수 있어요: {', '.join(bad)}"), 400
     os.makedirs(UPLOADS, exist_ok=True)
-    path = os.path.join(UPLOADS, name)
-    f.save(path)
+    for f, n in pairs:
+        if n in names:
+            f.save(os.path.join(UPLOADS, n))
     load_all()
-    return redirect(url_for("file_view", key=_key("upload", name)))
+    if len(names) == 1 and not bad:
+        return redirect(url_for("file_view", key=_key("upload", names[0])))
+    return redirect(url_for("dashboard", uploaded=len(names), skipped=len(bad)))
 
 
 @app.route("/file/<path:key>")
@@ -179,6 +205,8 @@ def save():
     """선택한 파일(key) 또는 전체를 outputs/결과/<사업장>/<귀속월>/ 에 보관."""
     _ensure()
     key = request.form.get("key")
+    if not STATE["results"]:
+        return redirect(url_for("dashboard"))
     targets = [STATE["results"][key]] if key else list(STATE["results"].values())
     s = save_results(targets, OUT)
     s["root"] = os.path.abspath(s["root"])
