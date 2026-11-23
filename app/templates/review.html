@@ -145,7 +145,7 @@
         {% for c in e.cands %}
         <label class="cand"><input type="radio" name="std" value="{{ c.code }}" required {% if loop.first and c.number %}checked{% endif %}>
           <b>{{ c.code }}</b> {% if c.number %}<span class="tag">숫자로 확인됨</span>{% endif %}
-          {% for t, r in c.reasons %}<div class="small {{ 'q' if t == '숫자' else 'muted' }}">{{ '🔢' if t == '숫자' else '🔤' }} {{ r }}</div>{% endfor %}
+          {% for t, r in c.reasons %}<div class="small {{ 'q' if t == '숫자' else 'muted' }}">{{ {'숫자': '🔢', '글자': '🔤', 'AI': '🤖'}[t] }} {{ r }}</div>{% endfor %}
           {% for x in c.consequences %}<div class="small muted">→ {{ x }}</div>{% endfor %}
           {% if c.calc_missing %}<div class="small q">이 파일에서는 산식으로 확인되지 않았어요. 고르면 계산방법을 따로 적어야 확정돼요.</div>{% endif %}
         </label>
