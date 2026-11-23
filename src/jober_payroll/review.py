@@ -24,7 +24,7 @@ import uuid
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
-from .headers import lookup
+from .headers import lookup, norm
 from .schema import Amount, IncomeType, ItemKind, LineItem, PayrollRecord, SourceRef, Status
 from .verify import legal_checklist, memo_candidates, won
 
@@ -63,10 +63,9 @@ KINDS = [
          "사무소에서 받은 계산방법(예: 월급 ÷ 30 × 근무일수)을 적으면 풀립니다."),
     Kind("memo", r"메모 .*후보", OWNER_STAFF, "memo", "메모에 적힌 누락 항목",
          "후보 항목을 승인하면 항목이 추가되고 다시 검산합니다. 같은 사업장의 같은 유형을 위임 규칙으로 저장할 수 있어요."),
-    Kind("inferred_pay", r"열 역할 추론: .*지급 항목", OWNER_STAFF, "ack", "처음 보는 지급 항목",
-         "이름이 사전에 없는 열을 합계가 맞아서 지급 항목으로 읽었어요. 어떤 수당인지 확인하세요. "
-         "연장·야간·휴일·주휴처럼 시간에 따라 달라지는 수당이면 사무소에 계산방법을 받아야 하고, "
-         "고정 지급(성과급·상여 등)이면 근거를 적고 '확인 처리'로 닫으세요."),
+    Kind("inferred_pay", r"열 역할 추론: .*지급 항목", OWNER_STAFF, "item_std", "처음 보는 지급 항목",
+         "이름이 사전에 없는 열을 합계가 맞아서 지급 항목으로 읽었어요. 아래 후보 중 어떤 항목인지 골라 주세요. "
+         "고른 항목에 따라 계산방법 필요 여부 등 이후 검사가 달라져요. 모르겠으면 사무소에 물어보세요."),
     Kind("pay_sum", r"지급 항목합과 지급총액", OWNER_OFFICE, "amount", "지급 합계 차이",
          "틀린 금액을 고쳐 검산이 맞아야 풀립니다."),
     Kind("ded_sum", r"공제 항목합과 공제총액", OWNER_OFFICE, "amount", "공제총액 합계 수식",
@@ -336,6 +335,11 @@ def _apply_op(rec: PayrollRecord, a: dict) -> bool:
             return False
         item.calc_basis = args["text"]
         item.basis_evidence = f"담당자 기재 — {tag}"
+    elif op == "set_item_std":
+        item = _find_item(rec, args["item"])
+        if item is None or item.name_std is not None:
+            return False
+        _set_std(rec, item, args["std"])
     elif op == "ack":
         return True   # verify 뒤에 처리
     else:
@@ -392,12 +396,33 @@ def _rule_weekly(rec, rule) -> bool:
     return True
 
 
-_RULES = {"memo_item": _rule_memo, "weekly_hours": _rule_weekly}
+def _set_std(rec, item, std):
+    """처음 보는 지급 항목에 표준 항목을 연결하고, '성격 확인' 보류 사유를 닫는다 (이후 검사는 다시 돈다)."""
+    item.name_std = std
+    rec.questions = [q for q in rec.questions if not ("열 역할 추론" in q and f"'{item.name_raw}'" in q)]
+
+
+def _rule_column(rec, rule) -> bool:
+    """같은 사업장에서 같은 헤더(정규화)의 처음 보는 지급 항목 → 담당자가 고른 표준 항목.
+    산술 추론이 이번 달에도 '지급 항목'이라고 확인한 열에만 적용한다 (숫자가 안 맞으면 규칙이 붙지 않음)."""
+    p = rule["params"]
+    if rec.workplace != p["workplace"]:
+        return False
+    hit = False
+    for i in rec.items:
+        if i.kind.value == p["kind"] and i.name_std is None and not i.synthetic and norm(i.name_raw) == p["header"]:
+            _set_std(rec, i, p["std"])
+            rec.delegated.append(f"{rule['id']}: 열 '{i.name_raw}' → {p['std']} ({rule['by']} 승인 {rule['at'][:10]})")
+            hit = True
+    return hit
+
+
+_RULES = {"memo_item": _rule_memo, "weekly_hours": _rule_weekly, "column_std": _rule_column}
 
 OP_LABELS = {
     "set_workplace": "사업장명 지정", "set_pay_date": "지급일 입력", "set_period": "귀속월 입력",
     "set_birth": "생년월일 입력", "set_att": "근태 입력", "set_amount": "금액 수정", "add_item": "항목 추가(메모 승인)",
-    "set_calc_basis": "계산방법 기재", "ack": "확인 처리", "escalate": "사무소에 묻기", "confirm_final": "세무사 확정본 확인",
+    "set_calc_basis": "계산방법 기재", "set_item_std": "지급 항목 지정", "ack": "확인 처리", "escalate": "사무소에 묻기", "confirm_final": "세무사 확정본 확인",
 }
 
 def describe(op: str, args: dict | None) -> str:
@@ -417,6 +442,8 @@ def describe(op: str, args: dict | None) -> str:
         return f"'{k.label}'을 사무소 확인 요청문에 넣음"
     if op == "set_calc_basis":
         return f"{a.get('item', '').partition(':')[2]}: {a.get('text')}"
+    if op == "set_item_std":
+        return f"'{a.get('item', '').partition(':')[2]}' → {a.get('std')}"
     if op == "ack":
         k = next((x for x in KINDS if x.code == a.get("code")), _OTHER)
         return f"'{k.label}' 사유 닫음"
@@ -428,6 +455,7 @@ def describe(op: str, args: dict | None) -> str:
 RULE_LABELS = {
     "memo_item": "메모에 적힌 누락 항목 자동 추가",
     "weekly_hours": "직원 주 소정근로시간 기억",
+    "column_std": "처음 보는 열을 표준 항목으로 연결",
 }
 
 

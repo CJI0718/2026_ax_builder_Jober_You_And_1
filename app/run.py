@@ -35,6 +35,9 @@ from flask import (Flask, Response, abort, redirect, render_template, request,  
 from werkzeug.utils import secure_filename  # noqa: E402
 
 from jober_payroll import review as RV  # noqa: E402
+from jober_payroll import suggest as SG  # noqa: E402
+from jober_payroll.headers import norm as hnorm  # noqa: E402
+from jober_payroll.std_items import BY_CODE as STD_ITEMS  # noqa: E402
 from jober_payroll.export import save_results, write_statement_pdf  # noqa: E402
 from jober_payroll.pipeline import (SUPPORTED, finish, process_file,  # noqa: E402
                                     record_to_dict, summarize)
@@ -666,6 +669,7 @@ def review_view(rid):
                                                  ("net", "실지급액", rec.net))]
     return render_template("review.html", rec=rec, key=key, res=res, win=win, qs=qs, amounts=amounts,
                            legal=legal_checklist(rec), Status=Status, cands=_memo_cands(rec),
+                           std_cands=SG.candidates_for(rec),
                            calc_items=[i for i in rec.pay_items() if i.amount.value],
                            msg=request.args.get("msg"), msgkind=request.args.get("k", ""),
                            linked=RV.linked_candidates(rec), ledger=RV.same_ledger(STATE["results"]).get(key),
@@ -758,6 +762,21 @@ def review_act(rid):
             if len(text) < 4:
                 raise ValueError("계산방법을 적어 주세요 (예: 월 기본급 ÷ 30일 × 근무일수).")
             STORE.add_action(op, one, {"item": f["item"], "text": text}, by, reason, ctx)
+        elif op == "set_item_std":
+            std, key = f.get("std"), f.get("item", "")
+            if std not in STD_ITEMS or STD_ITEMS[std].kind != "지급":
+                raise ValueError("표준 항목을 하나 골라 주세요.")
+            entry = next((e for e in SG.candidates_for(rec).values() if e["item_key"] == key), None)
+            if entry is None:
+                raise ValueError("이 항목을 찾지 못했어요. 화면을 새로 고쳐 주세요.")
+            why = reason or f"후보 선택: '{entry['raw']}' → {std}"
+            if f.get("rule") == "on":
+                params = {"workplace": rec.workplace, "kind": "지급", "header": hnorm(entry["raw"]),
+                          "raw": entry["raw"], "std": std}
+                r = STORE.add_rule("column_std", params, by, why, ctx)
+                extra = f" · 위임 규칙 {r['id']} 저장 ({rec.workplace}의 '{entry['raw']}' 열은 다음부터 {std}, 합계 검산은 매달 다시 함)"
+            else:
+                STORE.add_action("set_item_std", one, {"item": key, "std": std}, by, why, ctx)
         elif op == "approve_memo":
             c = next((x for x in _memo_cands(rec) if x["word"] == f.get("word")), None)
             if c is None:

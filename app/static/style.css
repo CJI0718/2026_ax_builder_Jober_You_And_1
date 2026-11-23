@@ -187,3 +187,7 @@ span.ok { color: var(--ok); font-weight: 600; } span.hold, b.hold { color: var(-
 .tablebox { overflow-x: auto; }
 @media (max-width: 800px) { .steps, .kpis5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .btn:disabled { opacity: .45; cursor: not-allowed; filter: none; }
+
+/* 처음 보는 지급 항목 후보 */
+.stdpick .cand { display: block; border: 1px solid #e3e3e3; border-radius: 6px; padding: 6px 8px; margin: 4px 0; }
+.stdpick .cand:hover { background: #fafafa; }

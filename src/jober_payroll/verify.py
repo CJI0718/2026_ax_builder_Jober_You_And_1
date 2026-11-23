@@ -232,7 +232,7 @@ def _mid_period_change(rec):
 
 # ───────────────────────── 법정 기재사항 (근로기준법 시행령 제27조의2)
 
-VARIABLE_ITEMS = {"연장근로수당", "야간근로수당", "휴일근로수당", "주휴수당", "일급"}
+from .std_items import CALC_NEEDED as VARIABLE_ITEMS  # noqa: E402 — 계산방법이 필요한 항목 (schema의 calc_needed)
 
 
 def legal_checklist(rec: PayrollRecord):

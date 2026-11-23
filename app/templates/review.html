@@ -138,6 +138,24 @@
         <label class="small"><input type="checkbox" name="rule" checked> 위임 규칙으로 저장 — {{ rec.workplace }}에서 메모에 적힌 {{ c.std }}가 차이 금액과 정확히 같으면 다음부터 자동 반영</label>
         <button class="btn small">승인</button></form>
       {% endfor %}
+    {% elif k.form == 'item_std' and q in std_cands %}
+      {% set e = std_cands[q] %}
+      <form action="{{ act }}" method="post" class="mini stdpick"><input type="hidden" name="op" value="set_item_std"><input type="hidden" name="item" value="{{ e.item_key }}">
+        <div class="small">원본 열 <b>'{{ e.raw }}'</b> {{ e.value|won }}원은 어떤 항목인가요?</div>
+        {% for c in e.cands %}
+        <label class="cand"><input type="radio" name="std" value="{{ c.code }}" required {% if loop.first and c.number %}checked{% endif %}>
+          <b>{{ c.code }}</b> {% if c.number %}<span class="tag">숫자로 확인됨</span>{% endif %}
+          {% for t, r in c.reasons %}<div class="small {{ 'q' if t == '숫자' else 'muted' }}">{{ '🔢' if t == '숫자' else '🔤' }} {{ r }}</div>{% endfor %}
+          {% for x in c.consequences %}<div class="small muted">→ {{ x }}</div>{% endfor %}
+          {% if c.calc_missing %}<div class="small q">이 파일에서는 산식으로 확인되지 않았어요. 고르면 계산방법을 따로 적어야 확정돼요.</div>{% endif %}
+        </label>
+        {% endfor %}
+        {% if not e.cands %}<div class="small muted">글자·숫자 근거가 있는 후보가 없어요.</div>{% endif %}
+        <label class="cand"><input type="radio" name="std" value="{{ e.other.code }}"> <b>기타 지급</b> <span class="small muted">{{ e.other.desc }}</span>
+          {% for x in e.other.consequences %}<div class="small muted">→ {{ x }}</div>{% endfor %}</label>
+        <input name="reason" placeholder="근거 (예: 근로계약서, 사무소 회신)" size="24">
+        <label class="small"><input type="checkbox" name="rule" checked> 위임 규칙으로 저장 — {{ rec.workplace }}의 '{{ e.raw }}' 열은 다음부터 이 항목으로 (합계 검산은 매달 다시 함)</label>
+        <button class="btn small">이 항목으로 정하기</button></form>
     {% elif k.form == 'amount' %}
       <div class="small">→ 위 <b>읽은 값</b>에서 틀린 금액을 눌러 고치세요. 금액 차이는 '확인 처리'로 넘길 수 없어요.
         {% if k.owner == '사무소' %} 사무소에 물어봐야 하면 <a href="{{ url_for('inquiry', key=key) }}">확인 요청문</a>을 쓰세요.{% endif %}</div>
