@@ -396,42 +396,195 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year):
     workplace, wp_src = find_workplace(top + texts, g.file)
     provisional = [t for _, t in foot if re.search(r"임시|확인\s*전|가집계", t)]
 
-    recs = []
-    section = None
-    r = start
-    while r <= end:
-        vals = g.row_values(r)
-        if not vals:
+    def build(cols):
+        """표의 데이터 행 → [(격자 행, 레코드)], 건너뛴 행 메모."""
+        out, skipped = [], []
+        section = None
+        r = start
+        while r <= end:
+            vals = g.row_values(r)
+            if not vals:
+                r += 1
+                continue
+            name_v = g.get(r, name_col)
+            if len(vals) == 1 and isinstance(vals[0][1], str):
+                t = vals[0][1].strip()
+                if not _is_total(t) and not t.startswith("※") and not _row_text(g, r + 1 if r + 1 <= g.nrows else r).startswith("No"):
+                    section = t
+                r += 1
+                continue
+            if _is_total(name_v) or (name_v is None and any(_is_total(v) for _, v in vals if isinstance(v, str))):
+                r += 1
+                continue
+            if layout == "2행1인" and out and not _is_name(name_v):
+                _apply_cont(g, r, cont, out[-1][1])
+                r += 1
+                continue
+            if not _is_name(name_v):
+                if _row_has_money(g, r):
+                    skipped.append(f"'{g.sheet}' {r}행: 금액은 있으나 성명 칸이 비어 있음")
+                r += 1
+                continue
+            rec = _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
+                                workplace, wp_src, period, period_src, period_assumed, pay_date, pay_src, year)
+            if provisional:
+                rec.questions.append(f"원본 각주가 임시값이라고 밝힘: '{provisional[0][:40]}'")
+            out.append((r, rec))
             r += 1
-            continue
-        name_v = g.get(r, name_col)
-        if len(vals) == 1 and isinstance(vals[0][1], str):
-            t = vals[0][1].strip()
-            if not _is_total(t) and not t.startswith("※") and not _row_text(g, r + 1 if r + 1 <= g.nrows else r).startswith("No"):
-                section = t
-            r += 1
-            continue
-        if _is_total(name_v) or (name_v is None and any(_is_total(v) for _, v in vals if isinstance(v, str))):
-            r += 1
-            continue
-        if layout == "2행1인" and recs and not _is_name(name_v):
-            _apply_cont(g, r, cont, recs[-1])
-            r += 1
-            continue
-        if not _is_name(name_v):
-            if _row_has_money(g, r):
-                res.skipped.append(f"'{g.sheet}' {r}행: 금액은 있으나 성명 칸이 비어 있음")
-            r += 1
-            continue
-        rec = _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
-                            workplace, wp_src, period, period_src, period_assumed, pay_date, pay_src, year)
-        if provisional:
-            rec.questions.append(f"원본 각주가 임시값이라고 밝힘: '{provisional[0][:40]}'")
-        recs.append(rec)
-        r += 1
+        return out, skipped
+
+    built, skipped = build(cols)
+    # 사전에 없는 금액 열 → 모든 행의 산술 관계로 역할을 추론해 다시 읽는다 (금액은 그대로 원본 셀)
+    inferred = infer_columns(g, cols, [r for r, _ in built], name_col, unit)
+    if inferred:
+        cols = dict(cols)
+        for c, (role, std, raw, why) in inferred.items():
+            cols[c] = (role, std, raw)
+        built, skipped = build(cols)
+        for r, rec in built:
+            _mark_inferred(g, r, rec, inferred, unit)
+    res.skipped.extend(skipped)
+    recs = [rec for _, rec in built]
     res.records.extend(recs)
     res.tables.append(TableInfo(g.sheet, layout, h, len(recs), period,
-                                note=("단위 천원" if unit == 1000 else "") + (f" · {income.value}" if income != IncomeType.WAGE else "")))
+                                note=("단위 천원" if unit == 1000 else "") + (f" · {income.value}" if income != IncomeType.WAGE else "")
+                                + (f" · 열 역할 추론 {len(inferred)}개" if inferred else "")))
+
+
+# ───────────────────────── 처음 보는 금액 열의 역할 추론 (산술 제약)
+#
+# 헤더 사전에 없는 열을 문자 유사도로 맞추지 않는다 (GPT 실험: '금액'→'입금액' 오채택).
+# 대신 표의 **모든 직원 행**에서 합계 관계가 정확히 맞는 역할이 **하나뿐**일 때만 받아들인다.
+# 금액은 여전히 원본 셀에서 읽고, 바뀌는 것은 "이 열이 무엇인가"뿐이다.
+
+_ROLE_LABEL = {H.GROSS: "지급총액", H.DEDTOT: "공제총액", H.NET: "실지급액", H.PAY: "지급 항목", H.DED: "공제 항목"}
+
+
+def _cell_won(g, r, c, unit):
+    a = _money(g.cell(r, c), unit)
+    return a.value if a else None
+
+
+def _column_hypotheses(g, rows, cols, c, unit):
+    """열 c가 될 수 있는 역할 목록 [(role, 근거 문장)]. 모든 비교 행에서 정확히 일치해야 한다."""
+    by_role = {}
+    for cc, (role, _, _) in cols.items():
+        by_role.setdefault(role, []).append(cc)
+
+    def total(r, role):
+        vals = [_cell_won(g, r, cc, unit) for cc in by_role.get(role, [])]
+        return sum((v for v in vals if v is not None), Decimal(0)), any(v is not None for v in vals)
+
+    def one(r, role):
+        cs = by_role.get(role, [])
+        return _cell_won(g, r, cs[0], unit) if len(cs) == 1 else None
+
+    has = {role: len(by_role.get(role, [])) == 1 for role in (H.GROSS, H.DEDTOT, H.NET)}
+    u = {r: (_cell_won(g, r, c, unit) or Decimal(0)) for r in rows}
+    nonzero = sum(1 for v in u.values() if v != 0)
+    need = min(2, len(rows))  # 합계 열은 우연 일치를 막으려고 2행 이상 근거
+    out = []
+
+    def all_rows(f):
+        n = 0
+        for r in rows:
+            exp = f(r)
+            if exp is None:
+                continue
+            if exp != u[r]:
+                return 0
+            n += 1
+        return n
+
+    if not has[H.GROSS] and by_role.get(H.PAY):
+        n = all_rows(lambda r: total(r, H.PAY)[0] if total(r, H.PAY)[1] else None)
+        if n >= need and nonzero >= need:
+            out.append((H.GROSS, f"지급 항목합과 {n}/{len(rows)}행 일치"))
+    if not has[H.DEDTOT] and by_role.get(H.DED):
+        n = all_rows(lambda r: total(r, H.DED)[0] if total(r, H.DED)[1] else None)
+        if n >= need and nonzero >= 1:
+            out.append((H.DEDTOT, f"공제 항목합과 {n}/{len(rows)}행 일치"))
+    if not has[H.NET]:
+        def net_exp(r):
+            gv = one(r, H.GROSS) if has[H.GROSS] else (total(r, H.PAY)[0] if total(r, H.PAY)[1] else None)
+            tv = one(r, H.DEDTOT) if has[H.DEDTOT] else total(r, H.DED)[0]
+            return None if gv is None or tv is None else gv - tv
+        n = all_rows(net_exp)
+        if n >= need and nonzero >= need:
+            out.append((H.NET, f"{'지급총액' if has[H.GROSS] else '지급 항목합'} − "
+                               f"{'공제총액' if has[H.DEDTOT] else '공제 항목합'}과 {n}/{len(rows)}행 일치"))
+    for item_role, tot_role, word in ((H.PAY, H.GROSS, "지급"), (H.DED, H.DEDTOT, "공제")):
+        if not has[tot_role]:
+            continue
+        # 이 열을 더하기 전엔 안 맞던 행이 더한 뒤 모두 맞아야 한다
+        ok, fixed = True, 0
+        for r in rows:
+            t = one(r, tot_role)
+            if t is None:
+                continue
+            s, _ = total(r, item_role)
+            if s + u[r] != t:
+                ok = False
+                break
+            if u[r] != 0:
+                fixed += 1
+        if ok and fixed >= 1:
+            out.append((item_role, f"이 열을 더하면 {word} 항목합 = {word}총액 ({fixed}행에서 차이가 정확히 메워짐)"))
+    return out
+
+
+def infer_columns(g, cols, rows, name_col, unit):
+    """역할을 모르는 금액 열 → {열: (role, std, raw, 근거)}. 확정된 역할을 반영해 다시 시도한다 (합계 열 → 항목 순)."""
+    if not rows:
+        return {}
+    cols = dict(cols)
+
+    def numeric_unknown(c, d):
+        if d[0] is not None or c == name_col:
+            return False
+        vals = [g.cell(r, c) for r in rows]
+        if any(cell is not None and parse_amount(cell.value).kind == "text" for cell in vals):
+            return False  # 글자가 섞인 열(비고 등)은 금액 열로 보지 않는다
+        return any((_cell_won(g, r, c, unit) or 0) != 0 for r in rows)
+
+    unknown = [c for c, d in cols.items() if numeric_unknown(c, d)]
+    found = {}
+    progress = True
+    while progress and unknown:
+        progress = False
+        single = {}
+        for c in unknown:
+            hyps = _column_hypotheses(g, rows, cols, c, unit)
+            if len(hyps) == 1:  # 후보 0개 = 모름, 2개 이상 = 해석 충돌 → 사람에게
+                single[c] = hyps[0]
+        claims = {}
+        for c, (role, _) in single.items():
+            claims.setdefault(role, []).append(c)
+        for c in unknown:
+            if c not in single or len(claims[single[c][0]]) > 1:
+                continue  # 같은 역할을 두 열이 동시에 주장하면 (예: 같은 값의 열 둘) 어느 쪽도 고르지 않는다
+            role, why = single[c]
+            std = {H.GROSS: "지급총액", H.DEDTOT: "공제총액", H.NET: "실지급액"}.get(role)
+            raw = cols[c][2]
+            cols[c] = (role, std, raw)
+            found[c] = (role, std, raw, f"'{raw}' → {_ROLE_LABEL[role]} ({why})")
+            unknown.remove(c)
+            progress = True
+            break
+    return found
+
+
+def _mark_inferred(g, r, rec, inferred, unit):
+    for c, (role, std, raw, why) in inferred.items():
+        v = _cell_won(g, r, c, unit)
+        if v is None:
+            continue
+        if role == H.PAY and v != 0:
+            # 지급 항목은 이름을 모르면 계산방법이 필요한 수당(연장·주휴 등)인지 판단할 수 없다 → 사람 확인
+            rec.questions.append(f"열 역할 추론: {why} — 처음 보는 지급 항목이라 성격 확인 필요 "
+                                 "(연장·야간·휴일·주휴처럼 시간에 따라 달라지는 수당이면 계산방법 기재 필요)")
+        else:
+            rec.notes.append(f"열 역할 추론: {why}")
 
 
 def _apply_cont(g, r, cont, rec):
