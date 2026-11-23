@@ -86,17 +86,26 @@ def run_checks(rec: PayrollRecord):
         rec.questions.append("지급총액 열이 없어 임금총액을 확정할 수 없음")
 
 
-def _memo_candidate(rec, diff):
+def memo_candidates(memo, diff):
+    """메모에서 차이 금액과 정확히 같은 '항목명 + 금액'을 찾는다. [(항목명, 금액)] — 자동 추가는 하지 않는다."""
     import re
-    if not rec.memo or diff is None:
-        return None
-    for m in re.finditer(r"(\D*?)(\d+(?:\.\d+)?)\s*(만)?", rec.memo):
+    if not memo or diff is None:
+        return []
+    out = []
+    for m in re.finditer(r"(\D*?)(\d+(?:\.\d+)?)\s*(만)?", memo):
         n = Decimal(m.group(2))
         for mult in ((10000,) if m.group(3) else (1, 10000)):
             if n * mult == diff:
-                word = re.sub(r"\s", "", m.group(1)) or "메모 항목"
-                return f"'{word}' {won(n * mult)}원 항목 누락 (자동 추가하지 않음)"
-    return None
+                out.append((re.sub(r"\s", "", m.group(1)) or "메모 항목", n * mult))
+    return out
+
+
+def _memo_candidate(rec, diff):
+    c = memo_candidates(rec.memo, diff)
+    if not c:
+        return None
+    word, v = c[0]
+    return f"'{word}' {won(v)}원 항목 누락 (자동 추가하지 않음)"
 
 
 # ───────────────────────── 계산방법 재현

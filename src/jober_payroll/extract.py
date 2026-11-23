@@ -46,6 +46,8 @@ class FileResult:
     errors: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)   # 읽지 않은 시트·표와 이유
     aux: list[dict] = field(default_factory=list)       # 근태 보조 시트
+    sha: str = ""                                       # 파일 내용 지문 (ver1)
+    signals: list[dict] = field(default_factory=list)   # 검토 요청본 문구 (ver1): [{text, loc}]
 
 
 # ───────────────────────── 공통 도우미

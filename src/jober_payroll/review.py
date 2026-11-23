@@ -1,0 +1,733 @@
+"""ver1 검토 계층: 담당자 수정·입력·확인 → 처음부터 다시 검산 → 확정.
+
+자동화가 아니라 위임(human-on-the-loop):
+- 프로그램이 근거가 있는 건은 확정하고, 근거가 없는 건은 보류 사유를 문장으로 남긴다 (ver0).
+- 담당자는 보류 사유에 맞는 조치(값 입력·금액 수정·확인 처리)를 한다. 조치는 원본 데이터 위에 덧씌우는 기록이고,
+  적용 후에는 항상 extract → 조치 적용 → verify 를 처음부터 다시 돌린다. 조치가 검산을 통과시키지 못하면 보류가 남는다.
+- 같은 판단을 반복하지 않도록, 승인 한 번을 '위임 규칙'으로 저장할 수 있다 (같은 사업장·같은 유형은 다음부터 자동 반영).
+- 모든 조치·규칙·확인 요청은 approval_log.jsonl 에 남는다 (내부통제: 누가·언제·무엇을·어떤 근거로).
+
+지키는 선:
+- 원본 금액은 코드가 읽은 값을 지우지 않는다. 수정하면 원본 값·원본 위치·사유·수정자를 함께 남긴다.
+- '확인 처리'는 담당자가 판단으로 닫을 수 있는 사유(음수 세액, 임시값 각주, 교차 대조 등)에만 허용한다.
+  지급일·사업장명·주휴 산정 시간처럼 값이 있어야 하는 사유는 값을 넣어야만 풀린다.
+- 금액 차이는 '확인 처리'로 덮을 수 없다. 금액을 고쳐 검산이 맞아야만 풀린다.
+- 법정 기재사항(근로기준법 시행령 제27조의2) 6/6을 못 채우면 어떤 조치로도 확정하지 않는다.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import uuid
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+
+from .headers import lookup
+from .schema import Amount, IncomeType, ItemKind, LineItem, PayrollRecord, SourceRef, Status
+from .verify import legal_checklist, memo_candidates, won
+
+# ───────────────────────── 보류 사유 분류
+
+OWNER_STAFF = "담당자"     # 회사 담당자가 알고 있거나 정할 수 있는 것
+OWNER_OFFICE = "사무소"    # 급여대장을 만든 세무사·노무사 사무소가 답해야 하는 것
+
+
+@dataclass(frozen=True)
+class Kind:
+    code: str
+    pattern: str
+    owner: str
+    form: str        # 화면에서 보여 줄 조치 양식
+    label: str       # 짧은 이름 (사무소 확인 요청 제목에도 씀)
+    hint: str        # 담당자에게 보여 줄 '어떻게 풀리나'
+
+
+KINDS = [
+    Kind("workplace", r"사업장명 근거", OWNER_STAFF, "workplace", "사업장명",
+         "사업장명을 지정하면 풀립니다. 이 파일 전체에 한 번에 적용할 수 있어요."),
+    Kind("pay_date", r"임금지급일 근거", OWNER_STAFF, "pay_date", "임금지급일",
+         "지급일을 넣으면 풀립니다 (법정 기재사항 2)."),
+    Kind("period", r"귀속월 근거", OWNER_STAFF, "period", "귀속월", "귀속월을 넣으면 풀립니다."),
+    Kind("dup_name", r"같은 이름이 둘", OWNER_STAFF, "identity", "동명이인 구분",
+         "생년월일을 넣어 같은 이름의 직원을 구분하면 풀립니다."),
+    Kind("weekly_hours", r"산정 시간\(주휴시간", OWNER_STAFF, "weekly_hours", "주휴 산정 시간",
+         "근로계약서의 주 소정근로시간(원본에 시급이 없으면 시급도)을 넣으면 프로그램이 주휴수당을 다시 계산해 원본 금액과 맞을 때만 확정합니다. "
+         "계약서로 계산이 안 맞으면 '사무소에 묻기'로 확인 요청문에 넣으세요."),
+    Kind("hours", r"계산방법 근거\(시간\)가 원본에 없음", OWNER_OFFICE, "hours", "연장·야간·휴일 근로시간",
+         "근로시간을 넣으면 프로그램이 수당을 다시 계산해 원본 금액과 맞을 때만 확정합니다."),
+    Kind("reproduce", r"재현하지 못함", OWNER_OFFICE, "calc_basis", "수당 계산방법",
+         "사무소에서 받은 계산방법을 적으면 풀립니다."),
+    Kind("prorate", r"일할 계산", OWNER_OFFICE, "calc_basis", "기본급 일할 계산방법",
+         "사무소에서 받은 계산방법(예: 월급 ÷ 30 × 근무일수)을 적으면 풀립니다."),
+    Kind("memo", r"메모 .*후보", OWNER_STAFF, "memo", "메모에 적힌 누락 항목",
+         "후보 항목을 승인하면 항목이 추가되고 다시 검산합니다. 같은 사업장의 같은 유형을 위임 규칙으로 저장할 수 있어요."),
+    Kind("pay_sum", r"지급 항목합과 지급총액", OWNER_OFFICE, "amount", "지급 합계 차이",
+         "틀린 금액을 고쳐 검산이 맞아야 풀립니다."),
+    Kind("ded_sum", r"공제 항목합과 공제총액", OWNER_OFFICE, "amount", "공제총액 합계 수식",
+         "틀린 금액(공제총액 또는 항목)을 고쳐 검산이 맞아야 풀립니다."),
+    Kind("net", r"실지급액과 다름", OWNER_OFFICE, "amount", "실지급액 차이", "틀린 금액을 고쳐 검산이 맞아야 풀립니다."),
+    Kind("no_gross", r"지급총액 열이 없어", OWNER_OFFICE, "amount", "지급총액 없음", "지급총액을 넣어야 풀립니다."),
+    Kind("nonnumeric", r"칸이 숫자가 아님", OWNER_OFFICE, "amount", "숫자가 아닌 금액 칸", "금액을 넣어야 풀립니다."),
+    Kind("negative", r"음수", OWNER_OFFICE, "ack", "음수 세액(환급 여부)",
+         "사무소에 환급·정산인지 확인한 뒤 '확인 처리'로 닫을 수 있어요."),
+    Kind("provisional", r"임시값", OWNER_OFFICE, "ack", "임시 금액 확정 여부",
+         "① 고친 급여대장 파일을 받으면 파일 화면에서 '새 버전으로 교체' ② 금액만 받으면 위 읽은 값에서 소득세를 고치세요 "
+         "(지방소득세·공제총액·실지급액 후보가 같이 나와요) ③ 지금 금액이 확정이라는 회신이면 근거를 적고 '확인 처리'."),
+    Kind("cross", r"다른 금액으로 있음", OWNER_OFFICE, "ack", "같은 직원 금액 불일치",
+         "어느 파일이 맞는지 확인한 뒤 '확인 처리'로 닫을 수 있어요."),
+    Kind("unclassified", r"분류 못 한 열", OWNER_STAFF, "ack", "분류 못 한 열",
+         "지급·공제 어디에도 넣지 않은 열입니다. 명세서에 넣지 않아도 되면 '확인 처리'로 닫으세요."),
+    Kind("legal", r"법정 기재사항 6/6 미충족", OWNER_STAFF, "none", "법정 기재사항",
+         "비어 있는 기재사항을 채워야 확정됩니다."),
+]
+_OTHER = Kind("other", "", OWNER_STAFF, "ack", "기타", "내용을 확인한 뒤 '확인 처리'로 닫을 수 있어요.")
+ACKABLE = {k.code for k in KINDS if k.form == "ack"} | {"other"}
+
+
+def classify(question: str) -> Kind:
+    for k in KINDS:
+        if re.search(k.pattern, question):
+            return k
+    return _OTHER
+
+
+# ───────────────────────── 저장소
+
+def _now():
+    return dt.datetime.now().isoformat(timespec="seconds")
+
+
+def file_sha(path: str) -> str:
+    """파일 내용 지문. 같은 이름으로 고친 급여대장을 다시 올리면 값이 바뀐다."""
+    import hashlib
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()[:12]
+
+
+def parse_won(text) -> Decimal:
+    """담당자 입력 금액: 쉼표·'원'·공백 제거. 숫자가 아니면 ValueError (조용히 0으로 바꾸지 않음)."""
+    s = re.sub(r"[,\s원]", "", str(text or ""))
+    if not re.fullmatch(r"-?\d+(\.\d+)?", s):
+        raise ValueError(f"금액으로 읽을 수 없어요: {text!r}")
+    return Decimal(s)
+
+
+def parse_hours(text) -> Decimal:
+    s = re.sub(r"[,\s시간h]", "", str(text or ""))
+    try:
+        v = Decimal(s)
+    except InvalidOperation:
+        raise ValueError(f"시간으로 읽을 수 없어요: {text!r}")
+    if v < 0 or v > 400:
+        raise ValueError(f"시간 범위를 벗어났어요: {text!r}")
+    return v
+
+
+DEFAULT_SETTINGS = {
+    "display_name": "",          # 명세서에 보일 회사명 (비우면 원본 사업장명)
+    "color": "#1d2433",          # 제목·선 색
+    "logo": "",                  # outputs/review/logos/ 안 파일명
+    "footer": "",                # 하단 안내 문구 (예: 문의처)
+    "show_dept": True,           # 부서·직급 줄
+    "show_pay_date_top": True,   # 상단에 지급일 크게
+    "show_attendance_always": False,  # 근태 칸이 비어도 표시
+}
+
+# 법정 기재사항 — 회사별 설정과 상관없이 항상 표시 (끌 수 없음)
+LEGAL_LOCKED = [
+    "근로자를 특정할 수 있는 정보 (성명·생년월일 또는 사원번호)",
+    "임금지급일",
+    "임금 총액",
+    "임금 구성항목별 금액",
+    "구성항목별 계산방법 (연장·야간·휴일 근로시간 수 포함)",
+    "공제 항목별 금액과 총액",
+]
+
+
+class Store:
+    """outputs/review/ 아래 state.json(현재 조치·규칙·설정) + approval_log.jsonl(모든 이력, 추가만)."""
+
+    def __init__(self, root: str):
+        self.root = root
+        self.state_path = os.path.join(root, "state.json")
+        self.log_path = os.path.join(root, "approval_log.jsonl")
+        self.logo_dir = os.path.join(root, "logos")
+        self.data = {"actions": [], "rules": [], "settings": {}, "inquiries": [], "hidden_files": []}
+        if os.path.exists(self.state_path):
+            with open(self.state_path, encoding="utf-8") as f:
+                self.data.update(json.load(f))
+
+    # 저장
+    def _save(self):
+        os.makedirs(self.root, exist_ok=True)
+        tmp = self.state_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, self.state_path)
+
+    def log(self, event: dict):
+        os.makedirs(self.root, exist_ok=True)
+        with open(self.log_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(dict(at=_now(), **event), ensure_ascii=False, default=str) + "\n")
+
+    def read_log(self):
+        if not os.path.exists(self.log_path):
+            return []
+        with open(self.log_path, encoding="utf-8") as f:
+            return [json.loads(x) for x in f if x.strip()]
+
+    # 조치
+    @property
+    def actions(self):
+        return self.data["actions"]
+
+    @property
+    def rules(self):
+        return self.data["rules"]
+
+    def add_action(self, op: str, target: dict, args: dict, by: str, reason: str, context: dict | None = None) -> dict:
+        a = {"id": uuid.uuid4().hex[:8], "at": _now(), "by": by or "담당자", "reason": reason or "",
+             "op": op, "target": target, "args": args, "ctx": context or {}}
+        self.actions.append(a)
+        self._save()
+        self.log({"event": "조치", "action_id": a["id"], "by": a["by"], "op": op, "target": target, "args": args,
+                  "reason": a["reason"], **(context or {})})
+        return a
+
+    def undo_action(self, aid: str, by: str):
+        a = next((x for x in self.actions if x["id"] == aid), None)
+        if a is None:
+            return None
+        self.data["actions"] = [x for x in self.actions if x["id"] != aid]
+        self._save()
+        self.log({**a.get("ctx", {}), "event": "조치 취소", "action_id": aid, "by": by or "담당자", "op": a["op"],
+                  "target": a["target"], "args": a["args"], "reason": f"취소한 조치의 사유: {a['reason']}" if a["reason"] else ""})
+        return a
+
+    def add_rule(self, rtype: str, params: dict, by: str, reason: str, origin: dict) -> dict:
+        r = {"id": "R" + uuid.uuid4().hex[:5], "at": _now(), "by": by or "담당자", "reason": reason or "",
+             "type": rtype, "params": params, "origin": origin}
+        self.rules.append(r)
+        self._save()
+        self.log({"event": "위임 규칙 저장", "rule_id": r["id"], "by": r["by"], "type": rtype, "params": params,
+                  "reason": r["reason"], "origin": origin})
+        return r
+
+    def remove_rule(self, rid: str, by: str):
+        r = next((x for x in self.rules if x["id"] == rid), None)
+        if r is None:
+            return None
+        self.data["rules"] = [x for x in self.rules if x["id"] != rid]
+        self._save()
+        self.log({"event": "위임 규칙 삭제", "rule_id": rid, "by": by or "담당자", "type": r["type"], "params": r["params"]})
+        return r
+
+    # 파일 빼기·교체 (미리 불러온 시험 파일은 지우지 않고 목록에서만 뺀다)
+    @property
+    def hidden_files(self):
+        return self.data.setdefault("hidden_files", [])
+
+    def hide_file(self, file: str):
+        if file not in self.hidden_files:
+            self.hidden_files.append(file)
+            self._save()
+
+    def unhide_file(self, file: str):
+        if file in self.hidden_files:
+            self.hidden_files.remove(file)
+            self._save()
+
+    # 회사별 명세서 설정
+    def settings(self, workplace: str) -> dict:
+        return {**DEFAULT_SETTINGS, **self.data["settings"].get(workplace, {})}
+
+    def save_settings(self, workplace: str, values: dict, by: str):
+        before = self.settings(workplace)
+        self.data["settings"][workplace] = {k: values.get(k, before[k]) for k in DEFAULT_SETTINGS}
+        self._save()
+        changed = {k: v for k, v in self.data["settings"][workplace].items() if before.get(k) != v}
+        if changed:
+            self.log({"event": "명세서 설정 변경", "by": by or "담당자", "workplace": workplace, "changed": changed})
+
+    # 사무소 확인 요청
+    def record_inquiry(self, file: str, workplace: str, channel: str, n: int, by: str, text: str, kind: str = "보류 사유"):
+        self.data["inquiries"].append({"at": _now(), "file": file, "workplace": workplace, "channel": channel,
+                                       "n": n, "by": by or "담당자", "kind": kind})
+        self._save()
+        self.log({"event": "사무소 확인 요청 (모의)", "by": by or "담당자", "file": file, "workplace": workplace,
+                  "channel": channel, "n": n, "text": text})
+
+    def inquiries_for(self, file: str):
+        return [x for x in self.data["inquiries"] if x["file"] == file]
+
+
+# ───────────────────────── 조치 적용 (extract 직후, verify 전)
+
+def _human_ref(rec, by):
+    return SourceRef(rec.file, cell=f"담당자 입력({by})")
+
+
+def _find_item(rec, key: str):
+    """key = '지급:원본항목명' / '공제:원본항목명'."""
+    kind, _, raw = key.partition(":")
+    for i in rec.items:
+        if i.kind.value == kind and i.name_raw == raw:
+            return i
+    return None
+
+
+def _set_amount(rec, target: str, value: Decimal, a: dict):
+    edit = {"orig": None, "by": a["by"], "at": a["at"], "reason": a["reason"], "action_id": a["id"]}
+    if target in ("gross", "deduction_total", "net"):
+        old = getattr(rec, target)
+        edit["orig"] = None if old is None or old.value is None else str(old.value)
+        src = old.source if old is not None else _human_ref(rec, a["by"])
+        setattr(rec, target, Amount(value, src, unit="원", note=f"담당자 수정 (원본 {won(edit['orig'])})", edit=edit))
+        return True
+    item = _find_item(rec, target)
+    if item is None:
+        return False
+    edit["orig"] = None if item.amount.value is None else str(item.amount.value)
+    item.amount = Amount(value, item.amount.source, unit="원", note=f"담당자 수정 (원본 {won(edit['orig'])})", edit=edit)
+    return True
+
+
+def _apply_op(rec: PayrollRecord, a: dict) -> bool:
+    op, args, by = a["op"], a["args"], a["by"]
+    tag = f"담당자 {by} · {a['at'][:16].replace('T', ' ')}" + (f" · {a['reason']}" if a["reason"] else "")
+    if op == "set_workplace":
+        if rec.workplace_source and not rec.workplace.startswith("("):
+            return False
+        rec.workplace, rec.workplace_source = args["value"], f"담당자 지정 ({tag})"
+    elif op == "set_pay_date":
+        if rec.pay_date and a["target"].get("only_missing"):
+            return False
+        rec.pay_date, rec.pay_date_source = args["value"], f"담당자 입력 ({tag})"
+    elif op == "set_period":
+        rec.period, rec.period_source = args["value"], f"담당자 입력 ({tag})"
+    elif op == "set_birth":
+        rec.employee.birth = args["value"]
+    elif op == "set_att":
+        unit = "원" if args["key"] == "시급" else ("일" if args["key"] == "근무일수" else "시간")
+        rec.attendance[args["key"]] = Amount(Decimal(args["value"]), _human_ref(rec, by), unit=unit, note=tag)
+    elif op == "escalate":
+        rec.escalated.append(args["code"])
+    elif op == "set_amount":
+        return _set_amount(rec, args["target"], Decimal(args["value"]), a)
+    elif op == "add_item":
+        kind = ItemKind(args["kind"])
+        rec.items.append(LineItem(kind, args["name"], args.get("std") or args["name"],
+                                  Amount(Decimal(args["value"]), SourceRef(rec.file, cell=f"메모 근거 '{args.get('basis', '')}'"),
+                                         note=f"담당자 승인 ({tag})",
+                                         edit={"orig": None, "by": by, "at": a["at"], "reason": a["reason"], "action_id": a["id"]}),
+                                  synthetic=True))
+    elif op == "set_calc_basis":
+        item = _find_item(rec, args["item"])
+        if item is None:
+            return False
+        item.calc_basis = args["text"]
+        item.basis_evidence = f"담당자 기재 — {tag}"
+    elif op == "ack":
+        return True   # verify 뒤에 처리
+    else:
+        return False
+    return True
+
+
+def _target_match(a: dict, rec: PayrollRecord) -> bool:
+    t = a["target"]
+    if "rid" in t:
+        return t["rid"] == rec.record_id
+    if "file" in t:
+        return t["file"] == rec.file
+    return False
+
+
+def _same_version(a: dict, rec: PayrollRecord) -> bool:
+    """조치를 한 때의 파일 내용과 지금 파일이 같은가. 다르면(고친 대장을 같은 이름으로 다시 올림) 적용하지 않는다."""
+    sha = a["target"].get("sha")
+    return not sha or not rec.file_sha or sha == rec.file_sha
+
+
+def _rule_memo(rec, rule) -> bool:
+    p = rule["params"]
+    if rec.workplace != p["workplace"] or not rec.memo or rec.gross is None or rec.gross.value is None:
+        return False
+    diff = rec.gross.value - sum((i.amount.value for i in rec.pay_items() if i.amount.value is not None), Decimal(0))
+    for word, v in memo_candidates(rec.memo, diff):
+        hit = lookup(word)
+        if hit and hit[1] == p["std"] and v > 0:
+            rec.items.append(LineItem(ItemKind.PAY, word, p["std"],
+                                      Amount(v, SourceRef(rec.file, cell=f"메모 근거 '{rec.memo}'"),
+                                             note=f"위임 규칙 {rule['id']} 자동 반영"), synthetic=True))
+            rec.delegated.append(f"{rule['id']}: 메모 '{rec.memo}' → {p['std']} {won(v)}원 추가 "
+                                 f"({rule['by']} 승인 {rule['at'][:10]})")
+            return True
+    return False
+
+
+def _rule_weekly(rec, rule) -> bool:
+    p = rule["params"]
+    if (rec.workplace, rec.employee.name, rec.employee.birth or "") != (p["workplace"], p["name"], p.get("birth") or ""):
+        return False
+    if "주근무시간" in rec.attendance:
+        return False
+    src = SourceRef(rec.file, cell=f"위임 규칙 {rule['id']}")
+    note = f"근로계약서 ({rule['by']} 승인 {rule['at'][:10]})"
+    rec.attendance["주근무시간"] = Amount(Decimal(p["hours"]), src, unit="시간", note=note)
+    rate = ""
+    if p.get("rate") and "시급" not in rec.attendance:       # 원본에 시급이 있으면 원본을 쓴다
+        rec.attendance["시급"] = Amount(Decimal(p["rate"]), src, unit="원", note=note)
+        rate = f" · 시급 {won(p['rate'])}원"
+    rec.delegated.append(f"{rule['id']}: {p['name']} 주 소정근로시간 {won(p['hours'])}시간{rate} ({rule['by']} 승인 {rule['at'][:10]})")
+    return True
+
+
+_RULES = {"memo_item": _rule_memo, "weekly_hours": _rule_weekly}
+
+OP_LABELS = {
+    "set_workplace": "사업장명 지정", "set_pay_date": "지급일 입력", "set_period": "귀속월 입력",
+    "set_birth": "생년월일 입력", "set_att": "근태 입력", "set_amount": "금액 수정", "add_item": "항목 추가(메모 승인)",
+    "set_calc_basis": "계산방법 기재", "ack": "확인 처리", "escalate": "사무소에 묻기", "confirm_final": "세무사 확정본 확인",
+}
+
+def describe(op: str, args: dict | None) -> str:
+    """조치 내용을 사람이 읽는 한 줄로."""
+    a = args or {}
+    target_names = {"gross": "지급총액", "deduction_total": "공제총액", "net": "실지급액"}
+    if op == "set_amount":
+        t = a.get("target", "")
+        return f"{target_names.get(t, t.partition(':')[2] or t)} → {won(a.get('value'))}원"
+    if op == "add_item":
+        return f"{a.get('kind', '')} '{a.get('name')}' {won(a.get('value'))}원 (메모 '{a.get('basis', '')}')"
+    if op == "set_att":
+        unit = {"근무일수": "일", "시급": "원"}.get(a.get("key"), "시간")
+        return f"{a.get('key')} {won(a.get('value'))}{unit}"
+    if op == "escalate":
+        k = next((x for x in KINDS if x.code == a.get("code")), _OTHER)
+        return f"'{k.label}'을 사무소 확인 요청문에 넣음"
+    if op == "set_calc_basis":
+        return f"{a.get('item', '').partition(':')[2]}: {a.get('text')}"
+    if op == "ack":
+        k = next((x for x in KINDS if x.code == a.get("code")), _OTHER)
+        return f"'{k.label}' 사유 닫음"
+    if "value" in a:
+        return str(a["value"])
+    return ", ".join(f"{k}={v}" for k, v in a.items())
+
+
+RULE_LABELS = {
+    "memo_item": "메모에 적힌 누락 항목 자동 추가",
+    "weekly_hours": "직원 주 소정근로시간 기억",
+}
+
+
+def apply_pre(records: list[PayrollRecord], store: Store | None):
+    if store is None:
+        return
+    for rec in records:
+        for a in store.actions:
+            if not _target_match(a, rec):
+                continue
+            if not _same_version(a, rec):
+                rec.stale.append(a)
+                continue
+            if a["op"] != "ack" and _apply_op(rec, a):
+                rec.actions.append(a)
+        for rule in store.rules:
+            f = _RULES.get(rule["type"])
+            if f and f(rec, rule):
+                o = rule.get("origin") or {}
+                if rec.record_id in (o.get("record_id"), o.get("rid")):
+                    rec.rule_origin = True
+
+
+# ───────────────────────── 연동 금액 후보 (담당자가 금액을 고친 뒤)
+
+def _floor10(d: Decimal) -> Decimal:
+    from decimal import ROUND_FLOOR
+    return (d / 10).to_integral_value(rounding=ROUND_FLOOR) * 10
+
+
+def linked_candidates(rec: PayrollRecord) -> list[dict]:
+    """담당자가 고친 금액에 맞춰 다시 계산한 연동 금액 '후보'. 자동으로 넣지 않고, 담당자가 골라 반영한다.
+
+    - 소득세를 고치면 지방소득세 = 소득세 × 10%, 10원 미만 버림
+      (시험 데이터 15개 파일에서 소득세·지방소득세가 함께 있는 74건이 모두 이 관계 — docs/14)
+    - 지급 항목을 고치면 지급총액 = 지급 항목합, 공제 항목을 고치면 공제총액 = 공제 항목합
+    - 실지급액 = 지급총액 − 공제총액
+    이미 담당자가 직접 고친 칸은 건드리지 않는다.
+    """
+    edited_items = [i for i in rec.items if i.amount.edit]
+    if not edited_items:
+        return []
+    vals = {f"{i.kind.value}:{i.name_raw}": i.amount.value for i in rec.items if i.amount.value is not None}
+    out = []
+    tax = next((i for i in rec.deduction_items() if i.name_std == "소득세" and i.amount.value is not None), None)
+    loc = next((i for i in rec.deduction_items() if i.name_std == "지방소득세" and i.amount.value is not None), None)
+    if tax and loc and tax.amount.edit and not loc.amount.edit and tax.amount.value >= 0:
+        v = _floor10(tax.amount.value * Decimal("0.1"))
+        if v != loc.amount.value:
+            key = f"공제:{loc.name_raw}"
+            vals[key] = v
+            out.append({"target": key, "label": loc.name_raw, "old": loc.amount.value, "new": v,
+                        "why": f"{tax.name_raw} {won(tax.amount.value)} × 10%, 10원 미만 버림"})
+    pay_sum = sum((v for k, v in vals.items() if k.startswith("지급:")), Decimal(0))
+    ded_sum = sum((v for k, v in vals.items() if k.startswith("공제:")), Decimal(0))
+    gross = rec.gross.value if rec.gross and rec.gross.value is not None else None
+    if any(i.kind == ItemKind.PAY for i in edited_items) and gross is not None and not rec.gross.edit and pay_sum != gross:
+        out.append({"target": "gross", "label": "지급총액", "old": gross, "new": pay_sum, "why": "지급 항목합"})
+        gross = pay_sum
+    ded = rec.deduction_total.value if rec.deduction_total and rec.deduction_total.value is not None else None
+    if ded is not None and not rec.deduction_total.edit and ded_sum != ded and \
+            (any(i.kind == ItemKind.DEDUCTION for i in edited_items) or out):
+        out.append({"target": "deduction_total", "label": "공제총액", "old": ded, "new": ded_sum, "why": "공제 항목합"})
+        ded = ded_sum
+    if ded is None:
+        ded = ded_sum
+    if rec.net and rec.net.value is not None and not rec.net.edit and gross is not None and gross - ded != rec.net.value:
+        out.append({"target": "net", "label": "실지급액", "old": rec.net.value, "new": gross - ded,
+                    "why": f"지급총액 {won(gross)} − 공제총액 {won(ded)}"})
+    return out
+
+
+# ───────────────────────── 확인 처리 + 최종 판정 (verify·교차 대조 뒤)
+
+def apply_post(records: list[PayrollRecord], store: Store | None):
+    acks = [a for a in store.actions if a["op"] == "ack"] if store else []
+    for rec in records:
+        for a in acks:
+            if not _target_match(a, rec) or not _same_version(a, rec):
+                continue
+            code = a["args"]["code"]
+            keep, closed = [], False
+            for q in rec.questions:
+                k = classify(q)
+                if k.code == code and k.code in ACKABLE:
+                    rec.resolved.append({"question": q, "reason": a["reason"], "by": a["by"], "at": a["at"],
+                                         "action_id": a["id"]})
+                    closed = True
+                else:
+                    keep.append(q)
+            rec.questions = keep
+            if closed:
+                rec.actions.append(a)
+        finalize(rec)
+
+
+def finalize(rec: PayrollRecord):
+    if rec.income_type == IncomeType.BUSINESS:
+        rec.status, rec.confirmed_by = Status.EXCLUDED, None
+        return
+    legal_ok = all(st == "ok" for _, _, st, _ in legal_checklist(rec))
+    if not rec.questions and not legal_ok:
+        rec.questions.append("법정 기재사항 6/6 미충족 — 비어 있는 칸을 채워야 확정")
+    if rec.questions:
+        rec.status, rec.confirmed_by = Status.REVIEW, None
+    else:
+        rec.status = Status.CONFIRMED
+        rec.confirmed_by = "담당자 확인" if rec.actions or rec.rule_origin else ("위임 규칙" if rec.delegated else "자동")
+
+
+# ───────────────────────── 사무소 확인 요청 (메시지 초안만 — 자동 발송하지 않음)
+
+def office_inquiry(res) -> dict:
+    """한 파일(= 한 사무소가 보낸 급여대장)에서 사무소가 답해야 할 보류 사유를 묶어 확인 요청문 초안을 만든다."""
+    groups: dict[tuple, list] = {}
+    for rec in res.records:
+        if rec.status != Status.REVIEW:
+            continue
+        for q in rec.questions:
+            k = classify(q)
+            if k.owner != OWNER_OFFICE and k.code not in rec.escalated:
+                continue
+            loc = rec.row_source.short() if rec.row_source else ""
+            # 이름·금액이 빠진 같은 문장은 묶는다 (예: 임시값 각주 3명)
+            groups.setdefault((k.code, q), []).append((rec, loc))
+    if not groups:
+        return {"n": 0, "items": [], "text": ""}
+    first = res.records[0]
+    wp = first.workplace
+    period = first.period or ""
+    pm = f"{period[:4]}년 {int(period[5:])}월 " if period else ""
+    items = []
+    for (code, q), recs in groups.items():
+        k = next(x for x in KINDS if x.code == code)
+        who = ", ".join(f"{r.employee.name}{'(' + r.employee.birth + ')' if r.employee.birth else ''}" for r, _ in recs)
+        items.append({"label": k.label, "who": who, "question": q, "locs": ", ".join(l for _, l in recs if l),
+                      "rids": [r.record_id for r, _ in recs]})
+    lines = [f"[임금명세서 발송 전 확인 요청] {wp} {pm}급여대장", "",
+             f"안녕하세요. {wp} 급여 담당자입니다.",
+             f"보내 주신 '{res.file}'로 직원별 임금명세서를 만드는 중, 아래 {len(items)}건은 원본만으로 확정할 수 없어 확인을 부탁드립니다.", ""]
+    for n, it in enumerate(items, 1):
+        lines.append(f"{n}. [{it['label']}] {it['who']}")
+        lines.append(f"   - {it['question']}" + (f" (원본 {it['locs']})" if it["locs"] else ""))
+    lines += ["", "회신 주시면 반영한 뒤 직원들에게 명세서를 보내겠습니다. 감사합니다."]
+    return {"n": len(items), "items": items, "text": "\n".join(lines)}
+
+
+# ───────────────────────── 원본 나란히 보기
+
+_GRID_CACHE: dict = {}
+
+
+def _grids(path: str):
+    from .grid import load
+    key = (path, os.path.getmtime(path))
+    if key not in _GRID_CACHE:
+        _GRID_CACHE.clear() if len(_GRID_CACHE) > 20 else None
+        _GRID_CACHE[key] = load(path)
+    return _GRID_CACHE[key]
+
+
+def _col_name(g, c):
+    if g.kind == "xlsx":
+        from openpyxl.utils import get_column_letter
+        return get_column_letter(c)
+    return str(c)
+
+
+def _fmt(v):
+    if v is None:
+        return ""
+    if isinstance(v, (dt.date, dt.datetime)):
+        return v.strftime("%Y-%m-%d")
+    if isinstance(v, float) and v == int(v):
+        v = int(v)
+    if isinstance(v, (int, Decimal)) and not isinstance(v, bool):
+        return f"{v:,}"
+    return str(v).strip()
+
+
+def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
+    """레코드 값이 나온 원본 칸 주변을 표로 잘라 준다. 읽은 칸은 표시, 같은 행인데 읽지 않은 숫자 칸도 표시."""
+    if not os.path.exists(path) or rec.row_source is None:
+        return None
+    want = {}
+    for i in rec.items:
+        if not i.synthetic or i.amount.source.sheet or i.amount.source.page:
+            want.setdefault(i.amount.source, f"{i.kind.value} · {i.name_std or i.name_raw}")
+    for label, a in (("지급총액", rec.gross), ("공제총액", rec.deduction_total), ("실지급액", rec.net)):
+        if a is not None:
+            want.setdefault(a.source, label)
+    for k, a in rec.attendance.items():
+        want.setdefault(a.source, f"근태 · {k}")
+    want.setdefault(rec.row_source, "성명")
+    grid = hits = None
+    for g in _grids(path):
+        found = {(r, c): want[cell.ref] for (r, c), cell in g.cells.items() if cell.ref in want}
+        if (rec.row_source in {g.cells[k].ref for k in found}) and (hits is None or len(found) > len(hits)):
+            grid, hits = g, found
+    if not grid:
+        return None
+    rows = {r for r, _ in hits}
+    cols = {c for _, c in hits}
+    transposed = len(rows) > len(cols) * 2
+    if transposed:
+        rset = list(range(min(rows), max(rows) + 1))
+        label_cols = [c for c in range(1, min(cols)) if any(isinstance(grid.get(r, c), str) for r in rset)][:2] or [1]
+        cset = sorted(set(label_cols) | cols)
+    else:
+        rmin = min(rows)
+        hdr = [t.header_row for t in tables if t.sheet == grid.sheet and t.header_row <= rmin]
+        hrow = max(hdr) if hdr else None
+        extra = set()
+        if hrow:
+            # 2단 헤더는 윗줄(그룹)·아랫줄(항목) 위치가 표마다 달라 앞뒤 한 줄씩 보되, 비어 있지 않은 줄만
+            extra = {h for h in (hrow - 1, hrow, hrow + 1) if 0 < h < rmin and grid.row_values(h)}
+        rset = sorted(rows | extra)
+        cset = list(range(min(cols), max(cols) + 1))
+    rec_rows = {r for (r, _), lab in hits.items()}
+    out_rows = []
+    unread = 0
+    for r in rset:
+        cells = []
+        for c in cset:
+            v = grid.get(r, c)
+            lab = hits.get((r, c))
+            state = "hit" if lab else ""
+            if not lab and r in rec_rows and not transposed and isinstance(v, (int, float, Decimal)) and v:
+                state, lab = "unread", "이 숫자 칸은 데이터에 넣지 않았어요"
+                unread += 1
+            cells.append({"v": _fmt(v), "state": state, "label": lab or ""})
+        out_rows.append({"r": r, "cells": cells, "is_rec": r in rec_rows})
+    return {"sheet": grid.sheet, "kind": grid.kind, "cols": [_col_name(grid, c) for c in cset], "rows": out_rows,
+            "transposed": transposed, "unread": unread}
+
+
+# ───────────────────────── 같은 장부 PDF ↔ 엑셀 (출력본과 원본)
+
+def same_ledger(results: dict) -> dict:
+    """PDF 파일마다 '같은 장부의 엑셀·CSV'가 함께 올라와 있는지 찾는다.
+
+    같은 장부 판단: 사업장·귀속월이 같고, PDF의 모든 직원이 상대 파일에 같은 이름으로 있으며
+    지급·공제 항목 금액과 실지급액이 모두 일치. (파일명이 아니라 숫자로 판단)
+    반환: {pdf_key: {other_key, other_file, n, pdf_hold, other_confirmed, other_hold}}
+    """
+    from .pipeline import _sig
+    out = {}
+    for key, res in results.items():
+        if res.kind != "pdf" or not res.records:
+            continue
+        for okey, ores in results.items():
+            if okey == key or ores.kind == "pdf" or not ores.records:
+                continue
+            idx = {(r.workplace, r.period, r.employee.name): r for r in ores.records}
+            ok = True
+            for r in res.records:
+                o = idx.get((r.workplace, r.period, r.employee.name))
+                if o is None or _sig(r) != _sig(o) or (r.net and o.net and r.net.value != o.net.value):
+                    ok = False
+                    break
+            if ok:
+                names = {(r.workplace, r.period, r.employee.name) for r in res.records}
+                mine = [o for k, o in idx.items() if k in names]
+                out[key] = {"other_key": okey, "other_file": ores.file, "n": len(res.records),
+                            "pdf_hold": sum(r.status == Status.REVIEW for r in res.records),
+                            "other_confirmed": sum(o.status == Status.CONFIRMED for o in mine),
+                            "other_hold": sum(o.status == Status.REVIEW for o in mine)}
+                break
+    return out
+
+
+# ───────────────────────── 검토 요청본 감지 (파일 단위)
+
+# 회사가 사무소에 보낸 '검토 요청본'이나 확정 전 자료임을 밝히는 문구.
+# 각주의 '임시·확인 전'은 extract가 직원별 보류 사유로 이미 잡으므로 여기서는 보지 않는다.
+DRAFT_RE = re.compile(r"확인\s*부탁|검토\s*부탁|검토\s*요청|확인\s*요청|수정\s*필요|초\s*안|가\s*안(?![가-힣])|미확정|확정\s*전")
+
+
+def draft_signals(path: str) -> list[dict]:
+    """파일 안 글자 칸에서 검토 요청본 문구를 찾는다. [{text, loc}] — 발송을 잠그는 근거로 쓴다 (직원별 보류는 아님)."""
+    out = []
+    try:
+        grids = _grids(path)
+    except Exception:
+        return out
+    for g in grids:
+        for (r, c), cell in sorted(g.cells.items()):
+            v = cell.value
+            if isinstance(v, str) and DRAFT_RE.search(v):
+                out.append({"text": v.strip()[:120], "loc": cell.ref.label()})
+    return out
+
+
+def final_confirmation(res, store: Store | None):
+    """이 파일 버전이 '세무사 확정본'이라고 담당자가 확인했는지. 확인 조치 dict 또는 None."""
+    if store is None:
+        return None
+    for a in store.actions:
+        t = a["target"]
+        if a["op"] == "confirm_final" and t.get("file") == res.file and t.get("sha") == res.sha:
+            return a
+    return None
+
+
+def draft_open(res, store: Store | None) -> bool:
+    """검토 요청본 문구가 있고 아직 확정본 확인을 받지 않았으면 True — 이 파일 직원은 발송 잠금."""
+    return bool(res.signals) and final_confirmation(res, store) is None

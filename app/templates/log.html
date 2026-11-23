@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}승인 이력{% endblock %}
+{% block body %}
+<h1>승인 이력 <span class="muted small">(내부통제 기록 · 추가만 하고 지우지 않음)</span></h1>
+<p class="muted">누가·언제·어떤 직원의·무엇을·어떤 근거로 바꾸거나 승인했는지 남습니다. 취소도 지우지 않고 '취소' 기록으로 쌓입니다.
+파일: <code>outputs/review/approval_log.jsonl</code></p>
+<table class="grid wrap">
+<thead><tr><th>시각</th><th>담당자</th><th>이벤트</th><th>대상</th><th>내용</th><th>사유·근거</th></tr></thead>
+<tbody>
+{% for x in log %}
+<tr><td class="small nowrap">{{ x.at|replace('T', ' ') }}</td><td class="nowrap">{{ x.by }}</td>
+<td class="nowrap"><span class="tag">{{ x.event }}</span></td>
+<td class="small">{% if x.record_id %}<a href="{{ url_for('review_view', rid=x.record_id) }}">{{ x.name }}</a> <span class="muted">{{ x.workplace }} {{ x.period }}</span>{% elif x.workplace %}{{ x.workplace }}{% endif %}
+  {% if x.target and 'file' in x.target %}<span class="tag">파일 전체</span>{% endif %}</td>
+<td class="small">{% if x.op %}<b>{{ x.op|oplabel }}</b> {{ describe(x.op, x.args) }}{% endif %}
+  {% if x.rule_id %}<b>{{ x.rule_id }}</b> {% for k, v in (x.params or {}).items() %}{{ k }}={{ v }} {% endfor %}{% endif %}
+  {% if x.changed %}{% for k, v in x.changed.items() %}{{ k }}={{ v }} {% endfor %}{% endif %}
+  {% if x.channel %}{{ x.channel }} · {{ x.n }}건{% endif %}
+  {% if x.event == '파일 교체' %}'{{ x.old_file }}' → '{{ x.file }}' · 확정 {{ x.before['확정'] }} → {{ x.after['확정'] }} · 보류 {{ x.before['보류'] }} → {{ x.after['보류'] }}{% endif %}
+  {% if x.event == '파일 빼기' %}'{{ x.file }}' · 직원 {{ x.counts.n }}명 (확정 {{ x.counts['확정'] }} · 보류 {{ x.counts['보류'] }}){% endif %}
+  {% if x.status_before and x.event == '조치' %}<span class="muted">(조치 전 {{ x.status_before }})</span>{% endif %}</td>
+<td class="small">{{ x.reason or '' }}</td></tr>
+{% else %}
+<tr><td colspan="6" class="muted">아직 기록이 없어요.</td></tr>
+{% endfor %}
+</tbody></table>
+{% endblock %}

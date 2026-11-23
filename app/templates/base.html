@@ -3,20 +3,48 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}급여명세서 도우미{% endblock %} · ver0</title>
+<title>{% block title %}급여명세서 도우미{% endblock %} · 자버 급여</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 <header class="top no-print">
-  <a class="brand" href="{{ url_for('dashboard') }}">급여대장 → 임금명세서 <span class="ver">ver0</span></a>
-  <nav>
-    <a href="{{ url_for('dashboard') }}">대시보드</a>
-    <a href="{{ url_for('sent') }}">발송 이력</a>
+  {% if co %}
+  <a class="brand" href="{{ url_for('co_home', wp=co.wp, period=co.period) }}">자버 급여</a>
+  <div class="co">
+    <b>{{ co.wp }}</b>
+    <form action="{{ url_for('home_root') }}" method="get" class="inline" onsubmit="return false">
+      <label class="sr-only" for="period">귀속월</label>
+      <select id="period" onchange="location.href='{{ url_for('home_root') }}c/{{ co.wp|urlencode }}/' + this.value + '/'">
+        {% for p in co.periods %}<option value="{{ p }}" {% if p == co.period %}selected{% endif %}>{{ p[:4] }}년 {{ p[5:]|int if p != '미상' else '' }}{{ '월' if p != '미상' else '귀속월 미상' }}</option>{% endfor %}
+      </select>
+    </form>
+    <a class="small" href="{{ url_for('home_root', pick=1) }}">회사 바꾸기</a>
+  </div>
+  {% set here = request.endpoint %}
+  <nav class="tabs" aria-label="주 메뉴">
+    <a href="{{ url_for('co_home', wp=co.wp, period=co.period) }}" {% if here == 'co_home' %}aria-current="page"{% endif %}>홈</a>
+    <a href="{{ url_for('co_files', wp=co.wp, period=co.period) }}" {% if here == 'co_files' %}aria-current="page"{% endif %}>자료함</a>
+    <a href="{{ url_for('co_check', wp=co.wp, period=co.period) }}" {% if here in ('co_check', 'review_view') %}aria-current="page"{% endif %}>확인{% if co.hold %} <span class="tag hold">{{ co.hold }}</span>{% endif %}</a>
+    <a href="{{ url_for('co_send', wp=co.wp, period=co.period) }}" {% if here in ('co_send', 'statement') %}aria-current="page"{% endif %}>명세서·발송</a>
+    <a href="{{ url_for('co_settings', wp=co.wp, period=co.period) }}" {% if here in ('co_settings', 'settings', 'rules', 'inquiry') %}aria-current="page"{% endif %}>회사 설정</a>
   </nav>
+  {% else %}
+  <a class="brand" href="{{ url_for('home_root', pick=1) }}">자버 급여</a>
+  <nav class="tabs" aria-label="주 메뉴">
+    <a href="{{ url_for('home_root', pick=1) }}">회사 고르기</a>
+    <a href="{{ url_for('dashboard') }}" {% if request.endpoint == 'dashboard' %}aria-current="page"{% endif %}>운영자 보기</a>
+  </nav>
+  {% endif %}
+  <span class="spacer"></span>
+  <form action="{{ url_for('set_reviewer') }}" method="post" class="inline who" title="조치·승인 이력에 남는 이름">
+    <input type="hidden" name="next" value="{{ request.full_path }}">
+    <label class="small muted">담당자 <input name="name" value="{{ reviewer }}" size="8" onchange="this.form.submit()"></label>
+  </form>
 </header>
 <main>
 {% block body %}{% endblock %}
 </main>
-<footer class="foot no-print">시제품 ver0 · 가상 데이터 · 금액은 코드가 원본 셀에서 읽음(AI 생성 아님) · 발송은 모의</footer>
+<footer class="foot no-print">시제품 · 가상 데이터 · 금액은 코드가 원본 셀에서 읽고, 담당자 수정은 원본값·사유와 함께 기록 · 발송은 모의
+  · <a href="{{ url_for('dashboard') }}">운영자·시험 보기</a> · <a href="{{ url_for('approval_log') }}">승인 이력</a> · <a href="{{ url_for('sent') }}">발송 이력</a></footer>
 </body>
 </html>

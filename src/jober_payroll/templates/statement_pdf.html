@@ -1,10 +1,12 @@
 {% set e = rec.employee %}{% set a = rec.attendance %}
-<h1>{{ rec.period[:4] if rec.period else '' }}년 {{ rec.period[5:]|int if rec.period else '' }}월 임금명세서</h1>
-<table class="meta"><tr><td>{{ rec.workplace }}</td><td class="r">지급일 {{ rec.pay_date or '—' }}</td></tr></table>
+{% set wp = cfg.display_name or rec.workplace %}
+{% if logo %}<p class="c"><img src="{{ logo }}" height="34"></p>{% endif %}
+<h1 style="color: {{ cfg.color }}">{{ rec.period[:4] if rec.period else '' }}년 {{ rec.period[5:]|int if rec.period else '' }}월 임금명세서</h1>
+<table class="meta"><tr><td>{{ wp }}</td><td class="r">{% if cfg.show_pay_date_top %}<b>지급일 {{ rec.pay_date or '—' }}</b>{% else %}지급일 {{ rec.pay_date or '—' }}{% endif %}</td></tr></table>
 
 <table class="t">
 <tr><th>성명</th><td>{{ e.name }}</td><th>생년월일{% if e.emp_no %}(사원번호){% endif %}</th><td>{{ e.birth or '' }}{% if e.emp_no %} ({{ e.emp_no }}){% endif %}</td></tr>
-<tr><th>부서</th><td>{{ e.dept or rec.section or '' }}</td><th>직급·직무</th><td>{{ e.position or e.pay_type or '' }}</td></tr>
+{% if cfg.show_dept %}<tr><th>부서</th><td>{{ e.dept or rec.section or '' }}</td><th>직급·직무</th><td>{{ e.position or e.pay_type or '' }}</td></tr>{% endif %}
 <tr><th>근로일수</th><td>{{ a['근무일수'].value|won ~ '일' if a.get('근무일수') else '' }}</td><th>총 근로시간수</th><td>{{ a['근로시간'].value|won ~ '시간' if a.get('근로시간') else (a['소정근로시간'].value|won ~ '시간(소정)' if a.get('소정근로시간') else '') }}</td></tr>
 <tr><th>연장근로시간수</th><td>{{ a['연장시간'].value|won ~ '시간' if a.get('연장시간') else '' }}</td><th>야간 / 휴일근로시간수</th><td>{{ a['야간시간'].value|won ~ '시간' if a.get('야간시간') else '' }} / {{ a['휴일시간'].value|won ~ '시간' if a.get('휴일시간') else '' }}</td></tr>
 </table>
@@ -29,4 +31,5 @@
 {% for i in calc_rows %}<tr><td>{{ i.name_std or i.name_raw }}</td><td class="s">{{ i.calc_basis }}</td><td class="r">{{ i.amount.value|won }}</td></tr>{% endfor %}
 {% if not calc_rows %}<tr><td colspan="3">출근일수·근로시간에 따라 달라지는 항목 없음</td></tr>{% endif %}
 </table>
+{% if cfg.footer %}<p class="note">{{ cfg.footer }}</p>{% endif %}
 <p class="note">※ 근로기준법 제48조 제2항, 같은 법 시행령 제27조의2에 따른 임금명세서입니다. 귀속 {{ rec.period or '—' }}.</p>

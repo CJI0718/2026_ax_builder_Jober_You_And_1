@@ -4,7 +4,8 @@
 <section class="hero">
   <div>
     <h1>급여대장 일괄 처리</h1>
-    <p class="muted">형식이 다른 급여대장(엑셀·CSV·PDF)을 읽어 직원별 지급·공제를 표준 데이터로 정리하고, 근거가 부족한 건은 <b>보류</b>로 돌려 담당자에게 묻습니다.</p>
+    <p class="muted">형식이 다른 급여대장(엑셀·CSV·PDF)을 읽어 직원별 지급·공제를 표준 데이터로 정리합니다. 근거가 있는 건은 프로그램이 확정하고,
+      근거가 없는 건은 <b>보류</b>로 돌려 무엇이 없는지 알려 줍니다. 담당자는 보류 건만 확인하면 됩니다.</p>
   </div>
   <div class="kpis">
     <div class="kpi"><span>{{ rows|length }}</span>파일</div>
@@ -14,6 +15,23 @@
     <div class="kpi ex"><span>{{ tot['제외'] }}</span>제외</div>
   </div>
 </section>
+
+{% if rows %}
+<section class="card deleg">
+  <div><b>위임 현황</b> <span class="muted small">— 사람이 다 보는 게 아니라, 근거 없는 건만 사람이 봅니다</span></div>
+  <div class="bar">
+    {% set n = tot.n or 1 %}
+    <span class="seg s-auto" style="flex: {{ how['자동'] }}" title="자동 확정">{% if how['자동'] %}자동 {{ how['자동'] }}{% endif %}</span>
+    <span class="seg s-rule" style="flex: {{ how['위임 규칙'] }}" title="위임 규칙으로 확정">{% if how['위임 규칙'] %}규칙 {{ how['위임 규칙'] }}{% endif %}</span>
+    <span class="seg s-human" style="flex: {{ how['담당자 확인'] }}" title="담당자 확인 후 확정">{% if how['담당자 확인'] %}담당자 {{ how['담당자 확인'] }}{% endif %}</span>
+    <span class="seg s-hold" style="flex: {{ tot['보류'] }}" title="보류">{% if tot['보류'] %}보류 {{ tot['보류'] }}{% endif %}</span>
+    <span class="seg s-ex" style="flex: {{ tot['제외'] }}" title="제외">{% if tot['제외'] %}제외 {{ tot['제외'] }}{% endif %}</span>
+  </div>
+  <div class="small">확정 {{ tot['확정'] }}건 = 자동 {{ how['자동'] }} · 위임 규칙 {{ how['위임 규칙'] }} · 담당자 확인 {{ how['담당자 확인'] }}
+    {% if tot['보류'] %} · 남은 확인 사유: <b>담당자가 풀 수 있는 것 {{ owners['담당자'] }}</b> / 사무소 회신이 필요한 것 {{ owners['사무소'] }}
+    <a class="btn small" href="{{ url_for('next_review') }}">보류 검토 시작 →</a>{% endif %}</div>
+</section>
+{% endif %}
 
 <section class="card actions">
   <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" class="inline">
@@ -30,7 +48,7 @@
     <span class="muted">처리 시각 {{ processed_at }}</span>
   </form>
   <form action="{{ url_for('reset') }}" method="post" class="inline"
-        onsubmit="return confirm('올린 파일, 발송 이력, 저장한 결과를 모두 지우고 처음 상태로 돌아갈까요?')">
+        onsubmit="return confirm('올린 파일, 발송 이력, 저장한 결과, 담당자 조치·위임 규칙·승인 이력을 모두 지우고 처음 상태로 돌아갈까요?')">
     <button class="btn ghost">처음 상태로</button>
   </form>
 </section>
@@ -42,11 +60,12 @@
 </section>
 {% else %}
 <table class="grid">
-  <thead><tr><th>파일</th><th>사업장</th><th>형식·배치</th><th>귀속월</th><th class="r">인원</th><th class="r">확정</th><th class="r">보류</th><th class="r">제외</th><th></th></tr></thead>
+  <thead><tr><th>파일</th><th>사업장</th><th>형식·배치</th><th>귀속월</th><th class="r">인원</th><th class="r">확정</th><th class="r">보류</th><th class="r">제외</th><th>사무소 확인</th><th></th></tr></thead>
   <tbody>
   {% for s in rows %}
   <tr>
     <td><a href="{{ url_for('file_view', key=s.key) }}">{{ s.file }}</a>{% if s.source == 'sample' %} <span class="tag">미리 불러옴</span>{% endif %}
+      {% if s.ledger %}<div class="small"><a href="{{ url_for('file_view', key=s.key) }}" class="tag how">📎 같은 장부 엑셀 원본 있음 — 정리하기</a></div>{% endif %}
       {% if s.errors %}<div class="err">{{ s.errors|join(' / ') }}</div>{% endif %}</td>
     <td>{{ s.workplaces|join(', ') }}</td>
     <td><span class="tag">{{ s.kind }}</span> {{ s.layouts|join(', ') }}</td>
@@ -55,11 +74,12 @@
     <td class="r ok">{{ s['확정'] or '' }}</td>
     <td class="r hold">{{ s['보류'] or '' }}</td>
     <td class="r ex">{{ s['제외'] or '' }}</td>
+    <td>{% if s.office %}<a href="{{ url_for('inquiry', key=s.key) }}" class="small">{{ s.office }}건 {{ '· 요청함' if s.asked else '요청문 →' }}</a>{% endif %}</td>
     <td><a class="btn small" href="{{ url_for('file_view', key=s.key) }}">열기</a></td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
 {% endif %}
-<p class="muted small">확정 = 검산 3종 통과 + 직원·귀속월·지급일 근거 있음 + 보류 사유 없음 · 보류 = 사람이 확인할 질문이 있음 · 제외 = 임금명세서 대상 아님(사업소득 3.3%)</p>
+<p class="muted small">확정 = 검산 3종 통과 + 직원·귀속월·지급일 근거 + 법정 기재사항 6/6 + 보류 사유 없음 · 보류 = 사람이 확인할 사유가 있음 · 제외 = 임금명세서 대상 아님(사업소득 3.3%)</p>
 {% endblock %}

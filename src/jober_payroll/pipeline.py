@@ -18,16 +18,32 @@ from .verify import legal_checklist, verify_all, won
 SUPPORTED = (".xlsx", ".xlsm", ".csv", ".pdf")
 
 
-def process_file(path: str) -> FileResult:
+def process_file(path: str, store=None) -> FileResult:
+    """추출 → (ver1) 담당자 조치·위임 규칙 적용 → 검산·판정. 교차 대조·확인 처리는 finish()에서."""
+    from .review import apply_pre, file_sha
     res = extract_file(path)
+    sha = file_sha(path)
+    res.sha = sha
+    for r in res.records:
+        r.file_sha = sha
+    from .review import draft_signals
+    res.signals = draft_signals(path)
+    apply_pre(res.records, store)
     verify_all(res.records)
     return res
 
 
-def process_folder(root: str) -> list[FileResult]:
-    files = sorted(f for f in os.listdir(root) if f.lower().endswith(SUPPORTED) and not f.startswith("~$"))
-    results = [process_file(os.path.join(root, f)) for f in files]
+def finish(results: list[FileResult], store=None):
+    """파일 간 교차 대조 → 확인 처리(ack) → 최종 판정 (법정 기재사항 6/6 아니면 확정하지 않음)."""
+    from .review import apply_post
     cross_check(results)
+    apply_post([r for res in results for r in res.records], store)
+
+
+def process_folder(root: str, store=None) -> list[FileResult]:
+    files = sorted(f for f in os.listdir(root) if f.lower().endswith(SUPPORTED) and not f.startswith("~$"))
+    results = [process_file(os.path.join(root, f), store) for f in files]
+    finish(results, store)
     return results
 
 
@@ -71,7 +87,7 @@ def _amt(a):
     if a is None:
         return None
     return {"value": None if a.value is None else str(a.value), "source": a.source.label(),
-            "unit": a.unit, "note": a.note}
+            "unit": a.unit, "note": a.note, "edit": a.edit}
 
 
 def record_to_dict(rec: PayrollRecord) -> dict:
@@ -86,7 +102,9 @@ def record_to_dict(rec: PayrollRecord) -> dict:
                    "amount": _amt(i.amount), "calc_basis": i.calc_basis, "basis_evidence": i.basis_evidence, "synthetic": i.synthetic} for i in rec.items],
         "gross": _amt(rec.gross), "deduction_total": _amt(rec.deduction_total), "net": _amt(rec.net),
         "attendance": {k: _amt(v) for k, v in rec.attendance.items()},
-        "memo": rec.memo, "status": rec.status.value, "questions": rec.questions, "notes": rec.notes,
+        "memo": rec.memo, "status": rec.status.value, "confirmed_by": rec.confirmed_by,
+        "reviewer_actions": [{k: a[k] for k in ("id", "at", "by", "op", "args", "reason")} for a in rec.actions],
+        "delegated": rec.delegated, "resolved": rec.resolved, "questions": rec.questions, "notes": rec.notes,
         "checks": [vars(c) for c in rec.checks],
         "legal": [dict(zip(("no", "item", "state", "detail"), x)) for x in legal_checklist(rec)],
     }
