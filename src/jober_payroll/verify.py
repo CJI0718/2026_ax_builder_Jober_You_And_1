@@ -200,6 +200,15 @@ def derive_calc_basis(rec: PayrollRecord):
         if dr * dd == daily.amount.value:
             daily.calc_basis = f"일당 {won(dr)}원 × {won(dd)}일 = {won(daily.amount.value)}원"
             daily.basis_evidence = _EVID.format(src=daily.amount.source.label())
+    # 연차미사용수당: 1일 통상임금(통상시급 × 8시간) × 미사용 일수 — 원본에 일수가 있고 정확히 맞을 때만
+    au = _item(rec, "연차미사용수당")
+    ad = _att(rec, "연차미사용일수")
+    if au and au.amount.value and ad and not au.calc_basis:
+        for hr, desc in cands:
+            if _floor(hr * 8 * ad) == au.amount.value:
+                au.calc_basis = f"{desc} × 8시간(1일) × 미사용 {won(ad)}일 = {won(au.amount.value)}원"
+                au.basis_evidence = _EVID.format(src=au.amount.source.label())
+                break
     lec = _item(rec, "강사료")
     lr, lh = _att(rec, "시간당강사료"), _att(rec, "강의시간")
     if lec and lr and lh and lr * lh == lec.amount.value:
@@ -305,6 +314,11 @@ def judge(rec: PayrollRecord, same_name_count: int = 1):
         if i.name_std == "주휴수당":
             rec.questions.append(f"{i.name_raw} {won(i.amount.value)}원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 "
                                  "— 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)")
+    for i in rec.pay_items():
+        if i.name_std == "연차미사용수당" and i.amount.value and not i.calc_basis:
+            rec.questions.append(f"{i.name_raw} {won(i.amount.value)}원: 연차미사용수당의 계산방법(미사용 일수 × 1일 통상임금)이 원본에 없음 "
+                                 "— 일수에 따라 달라지는 금액이라 계산방법 기재 필요 (시행령 제27조의2 제5호). "
+                                 "매월 정액으로 미리 주는 고정 연차수당이면 '고정 연차수당'으로 바꾸세요")
     if any(i.name_std == "상여금" and i.amount.value for i in rec.pay_items()):
         rec.notes.append("상여금 등 부정기 지급 항목은 매월 지급 항목과 구분해 적는 것이 바람직 (고용노동부 작성례 4-1)")
     rec.questions = list(dict.fromkeys(rec.questions))

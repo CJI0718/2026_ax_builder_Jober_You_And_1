@@ -63,6 +63,9 @@ KINDS = [
          "사무소에서 받은 계산방법(예: 월급 ÷ 30 × 근무일수)을 적으면 풀립니다."),
     Kind("memo", r"메모 .*후보", OWNER_STAFF, "memo", "메모에 적힌 누락 항목",
          "후보 항목을 승인하면 항목이 추가되고 다시 검산합니다. 같은 사업장의 같은 유형을 위임 규칙으로 저장할 수 있어요."),
+    Kind("annual_unused", r"연차미사용수당의 계산방법", OWNER_STAFF, "annual", "연차수당 성격·계산방법",
+         "미사용 일수에 따라 주는 수당이면 계산방법(예: 통상시급 × 8시간 × 미사용 3일)을 적어야 확정돼요. "
+         "매월 정액으로 미리 주는 고정 연차수당이면 '고정 연차수당으로 바꾸기'를 누르세요 (계산방법 불필요)."),
     Kind("inferred_pay", r"열 역할 추론: .*지급 항목", OWNER_STAFF, "item_std", "처음 보는 지급 항목",
          "이름이 사전에 없는 열을 합계가 맞아서 지급 항목으로 읽었어요. 아래 후보 중 어떤 항목인지 골라 주세요. "
          "고른 항목에 따라 계산방법 필요 여부 등 이후 검사가 달라져요. 모르겠으면 사무소에 물어보세요."),
@@ -337,7 +340,7 @@ def _apply_op(rec: PayrollRecord, a: dict) -> bool:
         item.basis_evidence = f"담당자 기재 — {tag}"
     elif op == "set_item_std":
         item = _find_item(rec, args["item"])
-        if item is None or item.name_std is not None:
+        if item is None or not can_rechoose(item.name_std, args["std"]):
             return False
         _set_std(rec, item, args["std"])
     elif op == "ack":
@@ -402,6 +405,14 @@ def _set_std(rec, item, std):
     rec.questions = [q for q in rec.questions if not ("열 역할 추론" in q and f"'{item.name_raw}'" in q)]
 
 
+# 사전으로 읽은 표준 항목 중 담당자가 바꿀 수 있는 것: 이름만으로 성격을 알 수 없는 경우만
+RECHOOSE = {"연차미사용수당": {"연차수당"}}
+
+
+def can_rechoose(current, new) -> bool:
+    return current is None or new in RECHOOSE.get(current, ())
+
+
 def _rule_column(rec, rule) -> bool:
     """같은 사업장에서 같은 헤더(정규화)의 처음 보는 지급 항목 → 담당자가 고른 표준 항목.
     산술 추론이 이번 달에도 '지급 항목'이라고 확인한 열에만 적용한다 (숫자가 안 맞으면 규칙이 붙지 않음)."""
@@ -410,7 +421,8 @@ def _rule_column(rec, rule) -> bool:
         return False
     hit = False
     for i in rec.items:
-        if i.kind.value == p["kind"] and i.name_std is None and not i.synthetic and norm(i.name_raw) == p["header"]:
+        if (i.kind.value == p["kind"] and can_rechoose(i.name_std, p["std"]) and not i.synthetic
+                and norm(i.name_raw) == p["header"]):
             _set_std(rec, i, p["std"])
             rec.delegated.append(f"{rule['id']}: 열 '{i.name_raw}' → {p['std']} ({rule['by']} 승인 {rule['at'][:10]})")
             hit = True

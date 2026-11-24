@@ -114,11 +114,11 @@ def test_eval_set_is_unseen_by_dictionary():
 
 
 def test_word_baseline_is_locked():
-    """낱말 방식 기준선 (2026-11-23): top3 58/68, 기타지급 6/6 안전. 낱말 목록을 바꾸면 이 숫자와 평가 세트를 함께 다시 본다."""
+    """낱말 방식 기준선 (2026-11-24, 연차 분리 후): top3 59/69, 기타지급 6/6 안전. 낱말 목록을 바꾸면 이 숫자와 평가 세트를 함께 다시 본다."""
     items = EV.load_set()
     s = EV.score(items, EV.rank_words(items))
-    assert (s["top3"], s["구체 항목 수"], s["기타지급에서 엉뚱한 1순위 안 냄"], s["기타지급 수"]) == (58, 68, 6, 6)
-    assert s["top1"] == 58  # 낱말이 맞힌 건 전부 1순위 (틀린 1순위 0)
+    assert (s["top3"], s["구체 항목 수"], s["기타지급에서 엉뚱한 1순위 안 냄"], s["기타지급 수"]) == (59, 69, 6, 6)
+    assert s["top1"] == 59  # 낱말이 맞힌 건 전부 1순위 (틀린 1순위 0)
 
 
 def test_combined_ranking_with_fake_ai():

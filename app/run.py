@@ -767,6 +767,10 @@ def review_act(rid):
             if std not in STD_ITEMS or STD_ITEMS[std].kind != "지급":
                 raise ValueError("표준 항목을 하나 골라 주세요.")
             entry = next((e for e in SG.candidates_for(rec).values() if e["item_key"] == key), None)
+            if entry is None:  # 사전으로 읽었지만 성격을 바꿀 수 있는 항목 (예: 연차미사용수당 → 고정 연차수당)
+                it = next((i for i in rec.items if f"{i.kind.value}:{i.name_raw}" == key), None)
+                if it is not None and it.name_std != std and RV.can_rechoose(it.name_std, std):
+                    entry = {"raw": it.name_raw}
             if entry is None:
                 raise ValueError("이 항목을 찾지 못했어요. 화면을 새로 고쳐 주세요.")
             why = reason or f"후보 선택: '{entry['raw']}' → {std}"

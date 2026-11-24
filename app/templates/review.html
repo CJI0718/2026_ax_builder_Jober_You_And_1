@@ -156,6 +156,18 @@
         <input name="reason" placeholder="근거 (예: 근로계약서, 사무소 회신)" size="24">
         <label class="small"><input type="checkbox" name="rule" checked> 위임 규칙으로 저장 — {{ rec.workplace }}의 '{{ e.raw }}' 열은 다음부터 이 항목으로 (합계 검산은 매달 다시 함)</label>
         <button class="btn small">이 항목으로 정하기</button></form>
+    {% elif k.form == 'annual' %}
+      {% set ai = calc_items|selectattr('name_std', 'equalto', '연차미사용수당')|first %}
+      {% if ai %}
+      <form action="{{ act }}" method="post" class="mini"><input type="hidden" name="op" value="set_calc_basis"><input type="hidden" name="item" value="지급:{{ ai.name_raw }}">
+        미사용 일수에 따라 준 수당이면 → <input name="text" placeholder="계산방법 (예: 통상시급 13,971원 × 8시간 × 미사용 3일)" size="34" required>
+        <input name="reason" placeholder="근거 (예: 연차 사용대장, 사무소 회신)" size="16"><button class="btn small">기재</button></form>
+      <form action="{{ act }}" method="post" class="mini"><input type="hidden" name="op" value="set_item_std"><input type="hidden" name="item" value="지급:{{ ai.name_raw }}"><input type="hidden" name="std" value="연차수당">
+        매월 정액으로 미리 주는 고정 연차수당이면 →
+        <input name="reason" placeholder="근거 (예: 취업규칙, 근로계약서)" size="18">
+        <label class="small"><input type="checkbox" name="rule" checked> 위임 규칙으로 저장 — {{ rec.workplace }}의 '{{ ai.name_raw }}' 열은 다음부터 고정 연차수당</label>
+        <button class="btn small">고정 연차수당으로 바꾸기</button></form>
+      {% endif %}
     {% elif k.form == 'amount' %}
       <div class="small">→ 위 <b>읽은 값</b>에서 틀린 금액을 눌러 고치세요. 금액 차이는 '확인 처리'로 넘길 수 없어요.
         {% if k.owner == '사무소' %} 사무소에 물어봐야 하면 <a href="{{ url_for('inquiry', key=key) }}">확인 요청문</a>을 쓰세요.{% endif %}</div>

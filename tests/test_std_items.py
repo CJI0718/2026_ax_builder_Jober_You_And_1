@@ -38,7 +38,7 @@ def test_flags_that_change_checks_have_legal_basis():
 
 def test_existing_checks_read_groups_from_schema():
     from jober_payroll.verify import VARIABLE_ITEMS
-    assert VARIABLE_ITEMS == {"연장근로수당", "야간근로수당", "휴일근로수당", "주휴수당", "일급"}
+    assert VARIABLE_ITEMS == {"연장근로수당", "야간근로수당", "휴일근로수당", "주휴수당", "일급", "연차미사용수당"}
     assert H.FIXED_ALLOWANCES == ("직책수당", "식대", "자가운전보조금")
 
 
@@ -130,6 +130,62 @@ def test_rule_does_not_cross_workplaces(tmp_path, base):
     other = _make(str(tmp_path), base, "연장 수당", "시간외수당", fname="바람결카페_급여대장_2026-11.csv")
     r2 = _run(other, store)["하현빈"]
     assert r2.workplace != r.workplace and r2.status == Status.REVIEW and not r2.delegated
+
+
+# ── 연차: 고정(정액 선지급) / 미사용(일수 연동 → 계산방법 필요)
+
+def _with_annual(tmp, base, header, value, days=None, fname="카페소라결_급여대장_2026-11_y.csv", title=None):
+    """하현빈에게 연차 열(value원)을 더하고 지급계·실지급액도 같이 올린다. days가 있으면 미사용 일수 열도 넣는다."""
+    t, h, b = base
+    gi, ni = h.index("지급액 계"), h.index("실수령액")
+    h2 = h[:gi] + [header] + h[gi:]
+    if days is not None:
+        h2 = ["미사용연차일수"] + h2
+    rows = []
+    for r in b:
+        add = r[0] == "하현빈"
+        r2 = [f"{int(x.replace(',', '')) + value:,}" if add and k in (gi, ni) else x for k, x in enumerate(r)]
+        r2 = r2[:gi] + [f"{value:,}" if add else ""] + r2[gi:]
+        if days is not None:
+            r2 = [str(days) if add else ""] + r2
+        rows.append(r2)
+    p = os.path.join(tmp, fname)
+    with open(p, "w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f).writerows([title or t, h2] + rows)
+    return p
+
+
+def test_fixed_annual_header_confirms(tmp_path, base):
+    r = _run(_with_annual(str(tmp_path), base, "고정연차", 100000))["하현빈"]
+    i = next(i for i in r.items if i.name_raw == "고정연차")
+    assert i.name_std == "연차수당" and r.status == Status.CONFIRMED
+
+
+def test_ambiguous_annual_header_needs_calc_basis(tmp_path, base):
+    r = _run(_with_annual(str(tmp_path), base, "연차수당", 335304))["하현빈"]
+    assert next(i for i in r.items if i.name_raw == "연차수당").name_std == "연차미사용수당"
+    assert r.status == Status.REVIEW
+    assert any(classify(q).code == "annual_unused" for q in r.questions)
+
+
+def test_unused_annual_reproduced_from_days(tmp_path, base):
+    """통상시급 13,971 × 8시간 × 미사용 3일 = 335,304 → 계산방법 자동 기재, 확정."""
+    r = _run(_with_annual(str(tmp_path), base, "연차수당", 335304, days=3))["하현빈"]
+    i = next(i for i in r.items if i.name_raw == "연차수당")
+    assert r.status == Status.CONFIRMED and "× 8시간(1일) × 미사용 3일" in i.calc_basis
+
+
+def test_switch_to_fixed_annual_with_rule(tmp_path, base):
+    store = Store(str(tmp_path / "review"))
+    p = _with_annual(str(tmp_path), base, "연차수당", 100000)
+    r = _run(p, store)["하현빈"]
+    assert r.status == Status.REVIEW
+    _rule(store, r, "연차수당", "연차수당")
+    r = _run(p, store)["하현빈"]
+    assert r.status == Status.CONFIRMED and next(i for i in r.items if i.name_raw == "연차수당").name_std == "연차수당"
+    # 반대 방향(고정 → 미사용)이나 다른 항목으로는 바꿀 수 없다
+    from jober_payroll.review import can_rechoose
+    assert not can_rechoose("연차수당", "연차미사용수당") and not can_rechoose("기본급", "연차수당")
 
 
 def test_rule_stops_when_numbers_no_longer_fit(tmp_path, base):
