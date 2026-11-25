@@ -24,10 +24,15 @@ from .verify import derive_calc_basis
 INFER_MARK = "열 역할 추론"
 
 
+def infer_prefix(raw: str) -> str:
+    """그 열 자신의 추론 문장 앞부분. 짝 추론 문장에는 다른 열 이름도 들어 있어 '포함'으로 찾으면 섞인다."""
+    return f"{INFER_MARK}: '{raw}' →"
+
+
 def inferred_pay_items(rec: PayrollRecord):
     """산술로 지급 항목이라고만 알아낸 (표준명 없는) 항목들."""
     return [i for i in rec.pay_items() if i.name_std is None and not i.synthetic and i.amount.value
-            and any(INFER_MARK in q and f"'{i.name_raw}'" in q for q in rec.questions)]
+            and any(q.startswith(infer_prefix(i.name_raw)) for q in rec.questions)]
 
 
 def _fresh(rec):
@@ -106,7 +111,7 @@ def candidates_for(rec: PayrollRecord) -> dict:
     """검토 화면용: {질문 문장: {item_key, raw, value, cands, other}}"""
     out = {}
     for i in inferred_pay_items(rec):
-        q = next(q for q in rec.questions if INFER_MARK in q and f"'{i.name_raw}'" in q)
+        q = next(q for q in rec.questions if q.startswith(infer_prefix(i.name_raw)))
         out[q] = {"item_key": f"{i.kind.value}:{i.name_raw}", "raw": i.name_raw, "value": i.amount.value,
                   "cands": suggest(rec, i), "other": other_choice()}
     return out

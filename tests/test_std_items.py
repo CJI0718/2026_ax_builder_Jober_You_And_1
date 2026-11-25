@@ -188,6 +188,25 @@ def test_switch_to_fixed_annual_with_rule(tmp_path, base):
     assert not can_rechoose("연차수당", "연차미사용수당") and not can_rechoose("기본급", "연차수당")
 
 
+def test_two_unknown_items_get_separate_choices(tmp_path, base):
+    """짝 추론 문장에는 상대 열 이름도 들어 있다 → 후보 화면·선택이 서로 섞이면 안 된다 (2026-11-25 수정)."""
+    t, h, b = base
+    p = os.path.join(str(tmp_path), "카페소라결_급여대장_2026-11_two.csv")
+    with open(p, "w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f).writerows([t, [{"기본급": "월정급", "식대": "중식대"}.get(x, x) for x in h]] + b)
+    store = Store(str(tmp_path / "review"))
+    r = _run(p, store)["하현빈"]
+    entries = {e["raw"]: e for e in candidates_for(r).values()}
+    assert set(entries) == {"월정급", "중식대"}
+    assert entries["월정급"]["cands"][0]["code"] == "기본급" and entries["월정급"]["cands"][0]["number"]
+    assert entries["중식대"]["cands"][0]["code"] == "식대" and not entries["중식대"]["cands"][0]["number"]
+    _rule(store, r, "월정급", "기본급")
+    r = _run(p, store)["하현빈"]
+    left = [q for q in r.questions if "열 역할 추론" in q]
+    assert len(left) == 1 and left[0].startswith("열 역할 추론: '중식대' →")   # 중식대 질문은 그대로 남음
+    assert not any("재현하지 못함" in q for q in r.questions)                 # 기본급이 정해져 연장수당 산식이 맞음
+
+
 def test_rule_stops_when_numbers_no_longer_fit(tmp_path, base):
     """다음 달 그 열의 금액이 지급총액과 안 맞으면(양식·계산이 바뀜) 규칙을 붙이지 않고 다시 묻는다."""
     store = Store(str(tmp_path / "review"))

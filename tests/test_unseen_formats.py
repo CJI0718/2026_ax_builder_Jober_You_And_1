@@ -190,6 +190,81 @@ def test_scaled_copy_is_not_inferred(mk, truth):
     assert _confirmed(recs) == 0
 
 
+# ── 4-2. 처음 보는 열이 한 표에 둘 이상 (짝 추론, 2026-11-25)
+
+def test_four_unknown_totals_and_deduction_are_inferred_in_pairs(mk, truth):
+    """지급계·실지급·공제계·국민연금 이름이 모두 처음 보는 것 → 공제계와 국민연금은 서로 묶여 있어 짝으로만 풀린다."""
+    h = mk.header
+    for old, new in (("지급액 계", "세전 급여"), ("실수령액", "세후 지급액"), ("국민 연금", "국민연금보험료"), ("공제액 계", "공제 합계액")):
+        h = [new if x == old else x for x in h]
+    recs = mk.run(header=h)
+    _no_wrong_confirm(recs, truth)
+    assert _confirmed(recs) == 5
+
+
+def test_two_unknown_pay_items_are_inferred_as_pair(mk, truth):
+    h = [{"기본급": "월정급", "식대": "중식대"}.get(x, x) for x in mk.header]
+    recs = mk.run(header=h)
+    _no_wrong_confirm(recs, truth)
+    r = next(r for r in recs if r.employee.name == "하현빈")
+    assert {i.name_raw for i in r.items if i.name_std is None} == {"월정급", "중식대"}
+    assert sum("열 역할 추론" in q for q in r.questions) == 2
+
+
+def test_duplicate_unknown_columns_are_not_paired(mk, truth):
+    """같은 값의 처음 보는 열 둘('중식대', '식비보조') 중 하나만 지급계에 들어감 → 어느 쪽도 고르지 않는다."""
+    mi = mk.header.index("식대")
+    h = mk.header[:mi] + ["중식대", "식비보조"] + mk.header[mi + 1:]
+    b = [r[:mi] + [r[mi], r[mi]] + r[mi + 1:] for r in mk.body]
+    recs = mk.run(header=h, body=b)
+    _no_wrong_confirm(recs, truth)
+    assert not any("열 역할 추론" in n for r in recs for n in r.notes + r.questions)
+
+
+# ── 5. 잘못 들어간 숫자·글자 (2026-11-24)
+
+def _blank_row(mk, **cells):
+    row = [""] * len(mk.header)
+    for k, v in cells.items():
+        row[mk.header.index(k)] = v
+    return row
+
+
+def test_number_in_unlabeled_column_holds_that_row(mk, truth):
+    body = [r + ["", "", "77,777"] if r[0] == "하현빈" else r for r in mk.body]
+    recs = mk.run(body=body)
+    _no_wrong_confirm(recs, truth)
+    held = [r for r in recs if r.status == Status.REVIEW]
+    assert [r.employee.name for r in held] == ["하현빈"]
+    assert any("헤더 없는 칸에 숫자 '77,777'" in q for q in held[0].questions)
+
+
+def test_fake_row_without_id_is_held(mk, truth):
+    """이름처럼 보이는 '테스트' 줄 + 합계까지 맞는 숫자 → 다른 직원은 생년월일이 있으니 이 줄은 보류."""
+    fake = _blank_row(mk, **{"성명": "테스트", "기본급": "1,000", "지급액 계": "1,000", "공제액 계": "0", "실수령액": "1,000"})
+    recs = mk.run(body=mk.body[:-1] + [fake] + mk.body[-1:])
+    _no_wrong_confirm([r for r in recs if r.employee.name != "테스트"], truth)
+    t = next(r for r in recs if r.employee.name == "테스트")
+    assert t.status == Status.REVIEW and any("이 행만 비어 있음" in q for q in t.questions)
+
+
+def test_memo_row_is_not_an_employee(mk, truth, tmp_path):
+    memo = _blank_row(mk, **{"성명": "메모: 12월 인상 예정", "기본급": "3,000,000"})
+    p_recs = mk.run(body=mk.body[:-1] + [memo] + mk.body[-1:])
+    assert len(p_recs) == 5 and all(r.status == Status.CONFIRMED for r in p_recs)
+    from jober_payroll.extract import extract_file
+    res = extract_file(os.path.join(mk.tmp, f"카페소라결_급여대장_2026-11_v{mk.n:02d}.csv"))
+    assert any("사람 이름 형식이 아님" in x for x in res.skipped)
+
+
+def test_real_name_formats_still_read():
+    from jober_payroll.extract import _is_name
+    for ok in ("홍유찬", "NGUYEN THI HOA", "김 철수", "홍유찬(A)", "Kim"):
+        assert _is_name(ok), ok
+    for bad in ("메모: 12월 인상 예정", "합계", "12,000", "※ 주석", "가", "부서장 보고용 비고란입니다"):
+        assert not _is_name(bad), bad
+
+
 # ── 5. 알려진 한계 (고치면 xfail이 깨져서 알려 준다)
 
 @pytest.mark.xfail(strict=True, reason="성명 헤더가 사전에 없으면 표를 못 찾음 → 내용(한글 이름 열)으로 찾기 필요")

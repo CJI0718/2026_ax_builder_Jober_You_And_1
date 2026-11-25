@@ -121,6 +121,10 @@ def _is_total(text) -> bool:
     return bool(H.TOTAL_ROW_RE.search(re.sub(r"\s", "", str(text or ""))))
 
 
+# 사람 이름 형식: 한글 2~6자(가운데 띄어쓰기·짧은 괄호 표시 허용) 또는 로마자 이름 (외국인 근로자)
+_PERSON_RE = re.compile(r"[가-힣]{1,5}(?: ?[가-힣]{1,5})?(?:\s*\([^)]{1,8}\))?|[A-Za-z][A-Za-z .'\-]{1,40}")
+
+
 def _is_name(v) -> bool:
     if not isinstance(v, str):
         return False
@@ -129,7 +133,7 @@ def _is_name(v) -> bool:
         return False
     if re.fullmatch(r"[\d,.\-:]+(일|시간)?", s):
         return False
-    return True
+    return bool(_PERSON_RE.fullmatch(s)) and len(re.sub(r"[^가-힣A-Za-z]", "", s)) >= 2
 
 
 def _income_type(ctx_text: str, sheet: str, col_raws: list[str]) -> IncomeType:
@@ -421,7 +425,11 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year):
                 r += 1
                 continue
             if not _is_name(name_v):
-                if _row_has_money(g, r):
+                nums = sum(1 for c, v in vals if c != name_col and parse_amount(v).value not in (None, 0))
+                if isinstance(name_v, str) and name_v.strip() and not _is_total(name_v) and nums:
+                    skipped.append(f"'{g.sheet}' {r}행: 성명 칸 '{name_v.strip()[:20]}'이(가) 사람 이름 형식이 아님 "
+                                   f"— 직원 행으로 보지 않음 (숫자 {nums}칸)")
+                elif _row_has_money(g, r):
                     skipped.append(f"'{g.sheet}' {r}행: 금액은 있으나 성명 칸이 비어 있음")
                 r += 1
                 continue
@@ -571,7 +579,58 @@ def infer_columns(g, cols, rows, name_col, unit):
             unknown.remove(c)
             progress = True
             break
+        if not progress and len(unknown) >= 2:
+            pair = _pair_hypothesis(g, rows, cols, unknown, unit)
+            if pair:
+                for c, role, why in pair:
+                    std = {H.GROSS: "지급총액", H.DEDTOT: "공제총액", H.NET: "실지급액"}.get(role)
+                    raw = cols[c][2]
+                    cols[c] = (role, std, raw)
+                    found[c] = (role, std, raw, f"'{raw}' → {_ROLE_LABEL[role]} ({why})")
+                    unknown.remove(c)
+                progress = True
     return found
+
+
+def _pair_hypothesis(g, rows, cols, unknown, unit):
+    """한 열씩으로는 안 풀릴 때 두 열을 함께 시험한다. 모든 행에서 맞는 짝이 **딱 하나**일 때만 채택.
+    - 항목 + 그 합계: 지급(공제) 항목합 + a = b   (합계 열이 아직 없을 때)
+    - 항목 둘:        지급(공제) 항목합 + a + b = 합계   (합계 열이 있을 때)"""
+    by_role = {}
+    for cc, (role, _, _) in cols.items():
+        by_role.setdefault(role, []).append(cc)
+
+    def val(r, c):
+        return _cell_won(g, r, c, unit) or Decimal(0)
+
+    def known_sum(r, role):
+        return sum((val(r, c) for c in by_role.get(role, [])), Decimal(0))
+
+    def total(r, role):
+        cs = by_role.get(role, [])
+        return _cell_won(g, r, cs[0], unit) if len(cs) == 1 else None
+
+    def nonzero(c):
+        return sum(1 for r in rows if val(r, c) != 0)
+
+    hits = []
+    for item_role, tot_role, word in ((H.PAY, H.GROSS, "지급"), (H.DED, H.DEDTOT, "공제")):
+        has_total = len(by_role.get(tot_role, [])) == 1
+        for i, a in enumerate(unknown):
+            for b in unknown[i + 1:] if has_total else unknown:
+                if a == b or nonzero(a) < 1 or nonzero(b) < 1:
+                    continue
+                if has_total:   # a, b 둘 다 항목
+                    ok = all(total(r, tot_role) is None or known_sum(r, item_role) + val(r, a) + val(r, b) == total(r, tot_role)
+                             for r in rows)
+                    if ok:
+                        hits.append([(a, item_role, f"다른 처음 보는 열 '{cols[b][2]}'과 함께 더하면 {word} 항목합 = {word}총액"),
+                                     (b, item_role, f"다른 처음 보는 열 '{cols[a][2]}'과 함께 더하면 {word} 항목합 = {word}총액")])
+                elif nonzero(b) >= min(2, len(rows)):  # a = 항목, b = 합계
+                    if all(known_sum(r, item_role) + val(r, a) == val(r, b) for r in rows):
+                        hits.append([(a, item_role, f"이 열을 더한 {word} 항목합 = '{cols[b][2]}' ({len(rows)}/{len(rows)}행)"),
+                                     (b, tot_role, f"{word} 항목합 + '{cols[a][2]}'과 {len(rows)}/{len(rows)}행 일치")])
+    return hits[0] if len(hits) == 1 else None
 
 
 def _mark_inferred(g, r, rec, inferred, unit):
@@ -671,6 +730,17 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
             p = parse_amount(v)
             if p.value is not None and p.value != 0:
                 rec.questions.append(f"분류 못 한 열 '{raw}' = {v} ({cell.ref.label()}) — 지급/공제 어느 쪽인지 확인 필요")
+    # 표에 생년월일·사번 열이 있는데 이 행만 비어 있음 → 실제 직원인지 확인 (가짜·테스트 줄 방지)
+    if any(std in ("생년월일", "사번") for _, std, _ in cols.values()) and not emp.birth and not emp.emp_no:
+        rec.questions.append("표에 생년월일·사번 열이 있는데 이 행만 비어 있음 — 실제 직원인지, 식별 정보가 빠졌는지 확인")
+    # 헤더가 없는 칸의 숫자 → 빠진 지급·공제 항목일 수 있으니 확정하지 않는다
+    for c, v in g.row_values(r):
+        if c in cols or c == name_col:
+            continue
+        p = parse_amount(v)
+        if p.value is not None and p.value != 0:
+            ref = g.cell(r, c).ref.label()
+            rec.questions.append(f"헤더 없는 칸에 숫자 {v!r} ({ref}) — 빠진 지급·공제 항목인지, 메모·계산용 숫자인지 확인")
     # 일용: 항목 열 없이 지급총액만 있는 경우 → 일급 항목을 합계 셀에서 만든다
     if income == IncomeType.DAILY and not rec.pay_items() and rec.gross and rec.gross.value is not None:
         rec.items.insert(0, LineItem(ItemKind.PAY, "지급총액(일급)", "일급", rec.gross, synthetic=True))
