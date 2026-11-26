@@ -25,6 +25,15 @@
         {% else %}<span class="badge b-확정">읽기 완료</span>{% endif %}
       </div>
     </div>
+    {% set o = x.origin %}
+    <div class="small origin">
+      <b>출처</b>
+      {% if o and o.name %}{{ o.name }} <span class="tag">{{ o.kind }}</span> <span class="muted">{{ '표기' if o.sure == '표기' else '추정' }} · {{ o.loc }} “{{ o.evidence }}”</span>
+        {% if x.office %}· <span class="ok">등록된 사무소</span>{% if x.office.roles %} — {{ x.office.roles|join(', ') }}{% endif %}
+        {% else %}· <a href="{{ url_for('co_settings', wp=wp, period=period) }}#office">사무소로 등록하기</a>{% endif %}
+      {% elif o and o.sure %}{{ o.direction }} <span class="muted">(추정 · {{ o.loc }} “{{ o.evidence }}”)</span>
+      {% else %}<span class="muted">작성처 표시 없음 — 원본에 사무소 이름이 없어요</span>{% endif %}
+    </div>
     {% for sgl in res.signals %}<div class="small q">“{{ sgl.text }}” ({{ sgl.loc }})</div>{% endfor %}
     {% if x.stale %}<div class="small q">이전 버전에 했던 조치 {{ x.stale }}건은 파일 내용이 바뀌어 적용하지 않았어요.</div>{% endif %}
     {% if x.ledger %}

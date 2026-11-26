@@ -191,3 +191,8 @@ span.ok { color: var(--ok); font-weight: 600; } span.hold, b.hold { color: var(-
 /* 처음 보는 지급 항목 후보 */
 .stdpick .cand { display: block; border: 1px solid #e3e3e3; border-radius: 6px; padding: 6px 8px; margin: 4px 0; }
 .stdpick .cand:hover { background: #fafafa; }
+.office { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+.office.suggest { border-style: dashed; border-color: #c9cff5; background: #f8f9ff; }
+.rolechk { display: inline-flex; align-items: center; gap: 3px; margin-right: 4px; }
+.origin { margin: 4px 0; }
+.setgrid #office { grid-column: 1 / -1; }

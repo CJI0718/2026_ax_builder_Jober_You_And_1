@@ -26,8 +26,13 @@ def process_file(path: str, store=None) -> FileResult:
     res.sha = sha
     for r in res.records:
         r.file_sha = sha
-    from .review import draft_signals
+    from .review import draft_signals, _grids
+    from .offices import detect_origin
     res.signals = draft_signals(path)
+    try:
+        res.origin = detect_origin(_grids(path), res.file)
+    except Exception:
+        res.origin = None
     apply_pre(res.records, store)
     verify_all(res.records)
     return res

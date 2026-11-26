@@ -267,12 +267,13 @@ class Store:
             self.log({"event": "명세서 설정 변경", "by": by or "담당자", "workplace": workplace, "changed": changed})
 
     # 사무소 확인 요청
-    def record_inquiry(self, file: str, workplace: str, channel: str, n: int, by: str, text: str, kind: str = "보류 사유"):
+    def record_inquiry(self, file: str, workplace: str, channel: str, n: int, by: str, text: str, kind: str = "보류 사유",
+                       to: str = ""):
         self.data["inquiries"].append({"at": _now(), "file": file, "workplace": workplace, "channel": channel,
-                                       "n": n, "by": by or "담당자", "kind": kind})
+                                       "n": n, "by": by or "담당자", "kind": kind, "to": to})
         self._save()
         self.log({"event": "사무소 확인 요청 (모의)", "by": by or "담당자", "file": file, "workplace": workplace,
-                  "channel": channel, "n": n, "text": text})
+                  "channel": channel, "n": n, "text": text, "office": to})
 
     def inquiries_for(self, file: str):
         return [x for x in self.data["inquiries"] if x["file"] == file]

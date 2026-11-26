@@ -48,6 +48,7 @@ class FileResult:
     aux: list[dict] = field(default_factory=list)       # 근태 보조 시트
     sha: str = ""                                       # 파일 내용 지문 (ver1)
     signals: list[dict] = field(default_factory=list)   # 검토 요청본 문구 (ver1): [{text, loc}]
+    origin: dict | None = None                          # 작성처(사무소) 감지 결과 (offices.detect_origin)
 
 
 # ───────────────────────── 공통 도우미

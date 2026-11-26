@@ -24,9 +24,49 @@
   </section>
   <section class="card" id="office">
     <h2>세무·노무 사무소</h2>
-    <p class="small muted">[사무소 이름] · [담당자 연락처] — 확인 요청문을 받을 곳이에요.</p>
+    <p class="small muted">한 곳에 다 맡기기도, 나눠 맡기기도 해요. 사무소마다 역할을 붙이면 확인 요청문이 그 대장을 만든 곳(또는 그 일을 맡은 곳)으로 가요.</p>
+    {% for o in offices %}
+    <div class="office">
+      <div class="head-row"><div><b>{{ o.name }}</b> <span class="tag">{{ o.kind }}</span>{% if o.contact %} <span class="small muted">{{ o.contact }}</span>{% endif %}
+        <div class="small muted">{{ o.source }}</div></div>
+        <form action="{{ url_for('co_offices', wp=wp, period=period) }}" method="post" class="inline" onsubmit="return confirm('{{ o.name }}을(를) 목록에서 지울까요?')">
+          <input type="hidden" name="op" value="remove"><input type="hidden" name="oid" value="{{ o.id }}"><button class="btn small ghost">지우기</button></form></div>
+      <form action="{{ url_for('co_offices', wp=wp, period=period) }}" method="post" class="mini">
+        <input type="hidden" name="op" value="update"><input type="hidden" name="oid" value="{{ o.id }}">
+        <span class="small">맡은 일</span>
+        {% for r in roles %}<label class="small rolechk"><input type="checkbox" name="roles" value="{{ r }}" {% if r in o.roles %}checked{% endif %}> {{ r }}</label>{% endfor %}
+        <input name="contact" value="{{ o.contact }}" placeholder="연락처 (선택)" size="16">
+        <button class="btn small ghost">저장</button>
+      </form>
+    </div>
+    {% else %}<p class="small muted">아직 등록한 사무소가 없어요.</p>{% endfor %}
+
+    {% for s in suggest %}
+    <div class="office suggest">
+      <div class="small"><b>급여대장에서 찾은 작성처</b> — ‘{{ s.file }}’ {{ s.loc }}: “{{ s.evidence }}”</div>
+      <form action="{{ url_for('co_offices', wp=wp, period=period) }}" method="post" class="mini">
+        <input type="hidden" name="op" value="add"><input type="hidden" name="source" value="급여대장에서 자동으로 찾음 ({{ s.file }} {{ s.loc }})">
+        <input name="name" value="{{ s.name }}" size="16" required>
+        <select name="kind">{% for k in kinds %}<option {% if k == s.kind %}selected{% endif %}>{{ k }}</option>{% endfor %}</select>
+        {% for r in roles %}<label class="small rolechk"><input type="checkbox" name="roles" value="{{ r }}" {% if r in s.roles %}checked{% endif %}> {{ r }}</label>{% endfor %}
+        <button class="btn small">이 사무소 등록</button>
+      </form>
+    </div>
+    {% endfor %}
+
+    <details class="filever"><summary class="small">사무소 직접 추가</summary>
+      <form action="{{ url_for('co_offices', wp=wp, period=period) }}" method="post" class="mini">
+        <input type="hidden" name="op" value="add">
+        <input name="name" placeholder="사무소 이름" size="16" required>
+        <select name="kind">{% for k in kinds %}<option>{{ k }}</option>{% endfor %}</select>
+        {% for r in roles %}<label class="small rolechk"><input type="checkbox" name="roles" value="{{ r }}"> {{ r }}</label>{% endfor %}
+        <input name="contact" placeholder="연락처 (선택)" size="16">
+        <button class="btn small">추가</button>
+      </form>
+    </details>
+
     {% for k, res, q in inq %}
-      {% if q.n %}<div class="small">‘{{ res.file }}’ — 사무소에 물어볼 것 {{ q.n }}건 <a href="{{ url_for('inquiry', key=k) }}">확인 요청문 만들기 →</a></div>{% endif %}
+      {% if q.n %}<div class="small" style="margin-top: 8px">‘{{ res.file }}’ — 사무소에 물어볼 것 {{ q.n }}건 <a href="{{ url_for('inquiry', key=k) }}">확인 요청문 만들기 →</a></div>{% endif %}
     {% endfor %}
   </section>
 </div>

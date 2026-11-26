@@ -34,6 +34,7 @@ from flask import (Flask, Response, abort, redirect, render_template, request,  
                    url_for)
 from werkzeug.utils import secure_filename  # noqa: E402
 
+from jober_payroll import offices as OF  # noqa: E402
 from jober_payroll import review as RV  # noqa: E402
 from jober_payroll import suggest as SG  # noqa: E402
 from jober_payroll.headers import norm as hnorm  # noqa: E402
@@ -260,7 +261,8 @@ def co_final(wp, period):
         text = (f"[확정본 확인 요청] {wp} {period} 급여대장\n\n안녕하세요. {wp} 급여 담당자입니다.\n"
                 f"받은 급여대장 '{res.file}'에 “{sig['text']}”({sig['loc']})라고 적혀 있어, 세무사님 확인이 끝난 확정본인지 여쭙습니다.\n"
                 "확정본이면 회신만, 수정이 있으면 고친 파일을 보내 주세요. 회신 후 직원들에게 임금명세서를 보내겠습니다. 감사합니다.")
-        STORE.record_inquiry(res.file, wp, "이메일", 1, by, text, kind="확정본 요청")
+        to, _ = OF.recipient(STORE, wp, res.origin)
+        STORE.record_inquiry(res.file, wp, "이메일", 1, by, text, kind="확정본 요청", to=to["name"] if to else "")
         msg = "사무소에 확정본 확인 요청문을 만들었어요 (모의 — 실제로 보내지 않음). 회신을 받으면 확정본 확인을 눌러 주세요."
     return redirect(url_for("co_home", wp=wp, period=period, msg=msg))
 
@@ -279,7 +281,8 @@ def co_files(wp, period):
         rows.append({"key": k, "res": res, "n": len(mine), "others": len({r.workplace for r in res.records} - {wp}),
                      "layouts": sorted({t.layout for t in res.tables}), "draft": RV.draft_open(res, STORE),
                      "final": RV.final_confirmation(res, STORE), "ledger": ledgers.get(k),
-                     "stale": sum(len(r.stale) for r in mine), "sample": k.startswith("sample:")})
+                     "stale": sum(len(r.stale) for r in mine), "sample": k.startswith("sample:"),
+                     "origin": res.origin, "office": OF.match(STORE, wp, res.origin)})
     return _co_render("co_files.html", wp, period, rows=rows, msg=request.args.get("msg"))
 
 
@@ -323,8 +326,36 @@ def co_settings(wp, period):
     rules = [x for x in STORE.rules if x["params"].get("workplace") == wp]
     inq = [(k, STATE["results"][k], RV.office_inquiry(STATE["results"][k])) for k in keys]
     log = [x for x in reversed(STORE.read_log()) if x.get("workplace") == wp][:8]
+    # 이 회사 급여대장들에서 읽은 작성처 — 등록 안 된 사무소는 '등록하기' 제안
+    origins, seen = [], set()
+    for k in keys:
+        o = STATE["results"][k].origin
+        if o and o.get("name"):
+            m = OF.match(STORE, wp, o)
+            if not m and OF.norm(o["name"]) not in seen:
+                seen.add(OF.norm(o["name"]))
+                origins.append({"file": STATE["results"][k].file, **o, "roles": OF.DEFAULT_ROLES.get(o["kind"], [])})
     return _co_render("co_settings.html", wp, period, cfg=STORE.settings(wp), rules=rules, labels=RV.RULE_LABELS,
-                      inq=inq, log=log, logo=_logo_url(wp))
+                      inq=inq, log=log, logo=_logo_url(wp), offices=OF.offices(STORE, wp), suggest=origins,
+                      roles=OF.ROLES, kinds=OF.KINDS, default_roles=OF.DEFAULT_ROLES)
+
+
+@app.post("/c/<wp>/<period>/offices")
+def co_offices(wp, period):
+    """회사별 세무·노무 사무소 등록·역할 변경·삭제."""
+    _ensure()
+    f, by = request.form, reviewer()
+    op = f.get("op")
+    if op == "add":
+        name = (f.get("name") or "").strip()
+        if name:
+            OF.add_office(STORE, wp, name, f.get("kind", "기타"), f.getlist("roles"), f.get("contact", ""), by,
+                          f.get("source") or "직접 입력")
+    elif op == "update":
+        OF.update_office(STORE, wp, f.get("oid"), f.getlist("roles"), f.get("contact"), by)
+    elif op == "remove":
+        OF.remove_office(STORE, wp, f.get("oid"), by)
+    return redirect(url_for("co_settings", wp=wp, period=period) + "#office")
 
 
 def _breakdown(records):
@@ -873,8 +904,17 @@ def approval_log():
 def inquiry(key):
     _ensure()
     res = STATE["results"].get(key) or abort(404)
-    return render_template("inquiry.html", key=key, res=res, inq=RV.office_inquiry(res),
+    wp = _inq_wp(res)
+    to, why = OF.recipient(STORE, wp, res.origin)
+    return render_template("inquiry.html", key=key, res=res, inq=RV.office_inquiry(res), wp=wp, to=to, why=why,
                            sent=STORE.inquiries_for(res.file), channels=["이메일", "카카오 알림톡", "문자(SMS/LMS)"])
+
+
+def _inq_wp(res):
+    """요청문 기준 회사: 지금 보고 있는 회사가 이 파일에 있으면 그 회사, 아니면 첫 직원의 회사."""
+    cur = _cookie("co_wp")
+    wps = [r.workplace for r in res.records]
+    return cur if cur in wps else (wps[0] if wps else "")
 
 
 @app.post("/inquiry/<path:key>")
@@ -883,8 +923,10 @@ def inquiry_send(key):
     _ensure()
     res = STATE["results"].get(key) or abort(404)
     inq = RV.office_inquiry(res)
-    STORE.record_inquiry(res.file, res.records[0].workplace if res.records else "", request.form.get("channel", "이메일"),
-                         inq["n"], reviewer(), request.form.get("text") or inq["text"])
+    wp = _inq_wp(res)
+    to, _ = OF.recipient(STORE, wp, res.origin)
+    STORE.record_inquiry(res.file, wp, request.form.get("channel", "이메일"),
+                         inq["n"], reviewer(), request.form.get("text") or inq["text"], to=to["name"] if to else "")
     return redirect(url_for("inquiry", key=key))
 
 
