@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}확인 · {{ wp }}{% endblock %}
+{% block body %}
+<h1>확인 <span class="muted small">{{ wp }} · {{ period }} · 확인 필요 {{ s.hold|length }}명 · 확정 {{ s.ok|length }}명</span></h1>
+<p class="muted small">확인이 필요한 직원을 먼저 보여 줘요. 확정된 직원도 ‘원본 대조’로 원본 급여대장 칸과 나란히 볼 수 있어요.</p>
+<div class="tablebox">
+<table class="grid">
+<thead><tr><th>상태</th><th>직원</th><th class="r">지급총액</th><th class="r">공제총액</th><th class="r">실지급액</th><th>확인할 것</th><th></th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr class="st-{{ r.status.value }}">
+  <td><span class="badge b-{{ r.status.value }}">{{ '확인 필요' if r.status.value == '보류' else ('명세서 대상 아님' if r.status.value == '제외' else r.status.value) }}</span>
+    {% if r.confirmed_by %}<div class="tag how">{{ r.confirmed_by }}</div>{% endif %}</td>
+  <td><b>{{ r.employee.name }}</b><div class="small muted">{{ r.employee.birth or (('#' ~ r.employee.emp_no) if r.employee.emp_no else '') }}{% if r.section %} · {{ r.section }}{% endif %}{% if r.employee.pay_type %} · {{ r.employee.pay_type }}{% endif %}</div>
+    {% if r.income_type.value != '근로소득' %}<div class="tag">{{ r.income_type.value }}</div>{% endif %}</td>
+  <td class="r">{{ r.gross.value|won if r.gross else '—' }}</td>
+  <td class="r">{{ r.deduction_total.value|won if r.deduction_total else '—' }}</td>
+  <td class="r"><b>{{ r.net.value|won if r.net else '—' }}</b></td>
+  <td class="small qcol">{% for q in r.questions %}{% set k = classify(q) %}<div class="q"><span class="owner o-{{ '사무소' if k.code in r.escalated else k.owner }}">{{ '사무소 문의' if k.code in r.escalated else k.owner }}</span> {{ q }}</div>{% endfor %}
+    {% for d in r.delegated %}<div class="muted">위임 규칙 · {{ d }}</div>{% endfor %}
+    {% for x in r.resolved %}<div class="muted">✓ {{ x.by }} 확인: {{ x.reason }}</div>{% endfor %}
+    {% if r.status.value == '제외' %}{% for n in r.notes if '사업소득' in n %}<div class="muted">{{ n }}</div>{% endfor %}{% endif %}</td>
+  <td class="nowrap">{% if r.status.value == '보류' %}<a class="btn small" href="{{ url_for('review_view', rid=r.record_id) }}">확인하기</a>{% elif r.status.value != '제외' %}<a class="btn small ghost" href="{{ url_for('review_view', rid=r.record_id) }}">원본 대조</a>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endblock %}

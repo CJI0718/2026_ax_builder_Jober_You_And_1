@@ -4,10 +4,13 @@
 {% set e = rec.employee %}
 {% set nlegal = legal|selectattr(2, 'equalto', 'ok')|list|length %}
 <div class="toolbar no-print">
-  <a href="{{ url_for('file_view', key=key) }}">← {{ rec.file }}</a>
+  {% if co %}<a href="{{ url_for('co_send', wp=co.wp, period=co.period) }}">← 명세서·발송</a>{% else %}<a href="{{ url_for('file_view', key=key) }}">← {{ rec.file }}</a>{% endif %}
   <span class="spacer"></span>
   <span class="badge b-{{ rec.status.value }}">{{ rec.status.value }}</span>
   <span class="badge {{ 'b-확정' if nlegal == 6 else 'b-보류' }}">법정 기재사항 {{ nlegal }}/6</span>
+  {% if rec.confirmed_by %}<span class="tag how">{{ rec.confirmed_by }}</span>{% endif %}
+  <a class="btn small ghost" href="{{ url_for('review_view', rid=rec.record_id) }}">원본 대조·수정</a>
+  <a class="btn small ghost" href="{{ url_for('settings', workplace=rec.workplace, back=request.full_path) }}">명세서 설정</a>
   <a class="btn small {{ '' if not review else 'ghost' }}" href="{{ url_for('statement', rid=rec.record_id) }}">직원용 보기</a>
   <a class="btn small {{ '' if review else 'ghost' }}" href="{{ url_for('statement', rid=rec.record_id, view='review') }}">검토자 보기</a>
   {% if rec.status == Status.CONFIRMED %}<a class="btn small ghost" href="{{ url_for('statement_pdf', rid=rec.record_id) }}">PDF 내려받기</a>{% endif %}
@@ -16,12 +19,14 @@
 
 <div class="layout {{ 'with-side' if review else '' }}">
 <article class="paper">
-  <h2 class="ptitle">{{ rec.period[:4] if rec.period else '' }}년 {{ rec.period[5:]|int if rec.period else '' }}월 임금명세서</h2>
-  <div class="pmeta"><span>{{ rec.workplace }}</span><span>지급일 {{ rec.pay_date or '원본에 없음 — 확인 필요' }}</span></div>
+  {% if logo %}<div class="plogo"><img src="{{ logo }}" alt="로고"></div>{% endif %}
+  <h2 class="ptitle" style="color: {{ cfg.color }}">{{ rec.period[:4] if rec.period else '' }}년 {{ rec.period[5:]|int if rec.period else '' }}월 임금명세서</h2>
+  <div class="pmeta" style="border-color: {{ cfg.color }}"><span>{{ cfg.display_name or rec.workplace }}</span>
+    <span>{% if cfg.show_pay_date_top %}<b>지급일 {{ rec.pay_date or '원본에 없음 — 확인 필요' }}</b>{% else %}지급일 {{ rec.pay_date or '원본에 없음 — 확인 필요' }}{% endif %}</span></div>
 
   <table class="ptable info">
     <tr><th>성명</th><td>{{ e.name }}</td><th>생년월일{% if e.emp_no %}(사원번호){% endif %}</th><td>{{ e.birth or '' }}{% if e.emp_no %} ({{ e.emp_no }}){% endif %}{% if not e.birth and not e.emp_no %}<span class="muted">원본에 없음</span>{% endif %}</td></tr>
-    <tr><th>부서</th><td>{{ e.dept or rec.section or '' }}</td><th>직급·직무</th><td>{{ e.position or e.pay_type or '' }}</td></tr>
+    {% if cfg.show_dept %}<tr><th>부서</th><td>{{ e.dept or rec.section or '' }}</td><th>직급·직무</th><td>{{ e.position or e.pay_type or '' }}</td></tr>{% endif %}
     {% set a = rec.attendance %}
     <tr><th>근로일수</th><td>{{ a['근무일수'].value|won ~ '일' if a.get('근무일수') else '' }}</td>
         <th>총 근로시간수</th><td>{{ a['근로시간'].value|won ~ '시간' if a.get('근로시간') else (a['소정근로시간'].value|won ~ '시간(소정)' if a.get('소정근로시간') else '') }}</td></tr>
@@ -36,14 +41,14 @@
       <thead><tr><th colspan="2">지급</th></tr><tr><th>임금 항목</th><th class="r">지급 금액(원)</th></tr></thead>
       <tbody>
       {% for i in pays %}<tr><td>{{ i.name_std or i.name_raw }}{% if i.name_std and i.name_std != i.name_raw %}{% if review %} <span class="muted small">(원본 '{{ i.name_raw }}')</span>{% endif %}{% endif %}</td>
-        <td class="r">{{ i.amount.value|won }}{% if review %}<div class="src"><span title="{{ i.amount.source.label() }}">{{ i.amount.source.short() }}</span>{% if i.amount.note %} · {{ i.amount.note }}{% endif %}{% if i.synthetic %} · 합계 열에서 만든 항목{% endif %}</div>{% endif %}</td></tr>{% endfor %}
+        <td class="r">{{ i.amount.value|won }}{% if review %}<div class="src"><span title="{{ i.amount.source.label() }}">{{ i.amount.source.short() }}</span>{% if i.amount.note %} · {{ i.amount.note }}{% endif %}{% if i.synthetic %} · 합계 열에서 만든 항목{% endif %}{% if i.amount.edit %} · <b>담당자 수정</b>{% endif %}</div>{% endif %}</td></tr>{% endfor %}
       </tbody>
       <tfoot><tr><th>지급액 계</th><td class="r"><b>{{ rec.gross.value|won if rec.gross else '—' }}</b>{% if review and rec.gross %}<div class="src"><span title="{{ rec.gross.source.label() }}">{{ rec.gross.source.short() }}</span></div>{% endif %}</td></tr></tfoot>
     </table>
     <table class="ptable items">
       <thead><tr><th colspan="2">공제</th></tr><tr><th>공제 항목</th><th class="r">공제 금액(원)</th></tr></thead>
       <tbody>
-      {% for i in deds %}<tr><td>{{ i.name_std or i.name_raw }}{% if review and i.name_std and i.name_std != i.name_raw %} <span class="muted small">(원본 '{{ i.name_raw }}')</span>{% endif %}</td>
+      {% for i in deds %}<tr><td>{{ i.name_std or i.name_raw }}{% if i.name_std and i.name_std != i.name_raw %}{% if review %} <span class="muted small">(원본 '{{ i.name_raw }}')</span>{% endif %}{% endif %}</td>
         <td class="r {{ 'neg' if i.amount.value < 0 else '' }}">{{ i.amount.value|won }}{% if review %}<div class="src"><span title="{{ i.amount.source.label() }}">{{ i.amount.source.short() }}</span>{% if i.amount.note %} · {{ i.amount.note }}{% endif %}</div>{% endif %}</td></tr>{% endfor %}
       {% if not deds %}<tr><td colspan="2" class="muted">공제 없음</td></tr>{% endif %}
       </tbody>
@@ -62,6 +67,7 @@
     {% if not calc_rows %}<tr><td colspan="3" class="muted">출근일수·근로시간에 따라 달라지는 항목의 산식 근거가 없거나 해당 항목 없음</td></tr>{% endif %}
     </tbody>
   </table>
+  {% if cfg.footer %}<p class="pnote">{{ cfg.footer }}</p>{% endif %}
   <p class="pnote">※ 근로기준법 제48조 제2항, 같은 법 시행령 제27조의2에 따른 임금명세서입니다. 귀속 {{ rec.period or '—' }}.</p>
 </article>
 
@@ -98,10 +104,10 @@
   <form action="{{ url_for('send') }}" method="post" class="inline">
     <input type="hidden" name="rid" value="{{ rec.record_id }}">
     <label>채널 <select name="channel">{% for c in channels %}<option>{{ c }}</option>{% endfor %}</select></label>
-    <button class="btn">이 명세서 발송 (모의)</button>
+    <button class="btn" onclick="return confirm('{{ rec.employee.name }} 님에게 실지급액 {{ rec.net.value|won if rec.net else '—' }}원 명세서를 보냅니다 (모의).\n원본과 금액을 확인했나요?')">이 명세서 발송 (모의)</button>
   </form>
 {% else %}
-  <span class="muted">{{ rec.status.value }} 건이라 발송할 수 없어요. 확인할 것을 해결하면 확정으로 바뀝니다 (값 수정은 ver1).</span>
+  <span class="muted">{{ rec.status.value }} 건이라 발송할 수 없어요.</span> {% if rec.status.value == '보류' %}<a class="btn small" href="{{ url_for('review_view', rid=rec.record_id) }}">검토·수정하러 가기</a>{% endif %}
 {% endif %}
 {% for x in sent %}<div class="small muted">발송 이력: {{ x.at }} · {{ x.channel }} · {{ x.result }}</div>{% endfor %}
 </section>

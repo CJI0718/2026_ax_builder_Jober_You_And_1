@@ -63,6 +63,7 @@ class Amount:
     source: SourceRef
     unit: str = "원"          # 원본 단위 근거와 함께 둔다 (예: 천원)
     note: str | None = None   # 정규화 메모 (예: "'원' 제거", "천원×1000")
+    edit: dict | None = None  # ver1: 담당자 수정 기록 {orig, by, at, reason} — 원본 위치(source)는 그대로 둔다
 
 
 @dataclass
@@ -124,6 +125,15 @@ class PayrollRecord:
     notes: list[str] = field(default_factory=list)      # 참고 메모 (보류 사유 아님)
     checks: list[Check] = field(default_factory=list)
     row_source: SourceRef | None = None
+    # ver1 검토 계층 (review.py)
+    confirmed_by: str | None = None                      # 자동 / 담당자 확인 / 위임 규칙
+    actions: list[dict] = field(default_factory=list)    # 이 레코드에 적용된 담당자 조치
+    delegated: list[str] = field(default_factory=list)   # 적용된 위임 규칙 설명
+    resolved: list[dict] = field(default_factory=list)   # 담당자가 확인해 닫은 보류 사유 {question, reason, by, at}
+    rule_origin: bool = False                             # 담당자가 이 레코드에서 직접 위임 규칙을 만들었음
+    file_sha: str = ""                                    # 원본 파일 내용 지문 — 파일이 바뀌면 이전 조치를 적용하지 않음
+    stale: list[dict] = field(default_factory=list)       # 이전 버전 파일에 했던 조치 (적용 안 함, 표시만)
+    escalated: list[str] = field(default_factory=list)    # 담당자 몫이지만 담당자가 '사무소에 묻기'로 넘긴 사유 코드
 
     def pay_items(self):
         return [i for i in self.items if i.kind == ItemKind.PAY]

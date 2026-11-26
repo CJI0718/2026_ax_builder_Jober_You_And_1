@@ -3,3 +3,5 @@ pdfplumber>=0.11
 pytest>=8
 flask>=3.0
 pymupdf>=1.24
+# 선택: 처음 보는 헤더 AI 후보 (JOBER_AI_HEADERS=1일 때만 사용)
+# anthropic

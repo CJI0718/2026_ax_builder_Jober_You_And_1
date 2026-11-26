@@ -58,25 +58,32 @@ def _safe(name: str) -> str:
     return s or "이름없음"
 
 
-def statement_html(rec: PayrollRecord) -> str:
+def statement_html(rec: PayrollRecord, cfg: dict | None = None, logo: str | None = None) -> str:
+    """cfg: 회사별 명세서 설정(review.DEFAULT_SETTINGS 형태). 법정 기재사항은 설정과 상관없이 항상 들어간다."""
+    from .review import DEFAULT_SETTINGS
+    cfg = {**DEFAULT_SETTINGS, **(cfg or {})}
     pays = [i for i in rec.pay_items() if i.amount.value]
     deds = [i for i in rec.deduction_items() if i.amount.value]
     return _TPL.get_template("statement_pdf.html").render(
         rec=rec, pays=pays, deds=deds, rows=max(len(pays), len(deds)),
-        calc_rows=[i for i in pays if i.calc_basis])
+        calc_rows=[i for i in pays if i.calc_basis], cfg=cfg, logo=logo)
 
 
-def write_statement_pdf(rec: PayrollRecord, path: str) -> bool:
-    """한글 글꼴이 없으면 False (HTML로 대신 저장)."""
+def write_statement_pdf(rec: PayrollRecord, path: str, cfg: dict | None = None, logo_path: str | None = None) -> bool:
+    """한글 글꼴이 없으면 False (HTML로 대신 저장). logo_path: 회사 로고 이미지(선택)."""
     font = _font()
-    html = statement_html(rec)
+    logo_ok = bool(logo_path and os.path.exists(logo_path))
+    html = statement_html(rec, cfg, os.path.basename(logo_path) if logo_ok else None)
     if font is None:
         with open(os.path.splitext(path)[0] + ".html", "w", encoding="utf-8") as f:
             f.write(f"<meta charset='utf-8'>{html}")
         return False
     import fitz  # PyMuPDF
     d, reg, bold = font
-    story = fitz.Story(html=html, user_css=_PDF_CSS.format(reg=reg, bold=bold), archive=fitz.Archive(d))
+    arch = fitz.Archive(d)
+    if logo_ok:
+        arch.add(os.path.dirname(logo_path))
+    story = fitz.Story(html=html, user_css=_PDF_CSS.format(reg=reg, bold=bold), archive=arch)
     buf = io.BytesIO()
     writer = fitz.DocumentWriter(buf)
     page = fitz.paper_rect("a4")
@@ -90,7 +97,7 @@ def write_statement_pdf(rec: PayrollRecord, path: str) -> bool:
     writer.close()
     doc = fitz.open("pdf", buf.getvalue())
     doc.subset_fonts()          # 쓰인 글자만 남김 (26MB → 수십 KB)
-    doc.set_metadata({"title": f"임금명세서 {rec.employee.name} {rec.period or ''}", "creator": "jober_payroll ver0"})
+    doc.set_metadata({"title": f"임금명세서 {rec.employee.name} {rec.period or ''}", "creator": "jober_payroll ver1"})
     doc.save(path, garbage=4, deflate=True)
     doc.close()
     return True
@@ -124,22 +131,25 @@ def write_xlsx(recs: list[PayrollRecord], res, path: str, pdf_names: dict):
 
     ws = wb.active
     ws.title = "요약"
-    sheet(ws, ["상태", "성명", "생년월일", "사번", "부서·구역", "소득구분", "귀속월", "지급일", "지급총액", "공제총액", "실지급액",
+    sheet(ws, ["상태", "확정 방식", "성명", "생년월일", "사번", "부서·구역", "소득구분", "귀속월", "지급일", "지급총액", "공제총액", "실지급액",
                "법정기재사항", "확인할 것", "명세서 파일"],
-          [[r.status.value, r.employee.name, r.employee.birth, r.employee.emp_no, r.employee.dept or r.section,
+          [[r.status.value, r.confirmed_by or "", r.employee.name, r.employee.birth, r.employee.emp_no, r.employee.dept or r.section,
             r.income_type.value, r.period, r.pay_date, num(r.gross), num(r.deduction_total), num(r.net),
             f"{sum(1 for x in legal_checklist(r) if x[2] == 'ok')}/6", "\n".join(r.questions), pdf_names.get(r.record_id, "")]
            for r in recs],
-          [7, 10, 12, 10, 12, 12, 9, 12, 12, 12, 12, 10, 60, 30])
+          [7, 11, 10, 12, 10, 12, 12, 9, 12, 12, 12, 12, 10, 60, 30])
     for row in ws.iter_rows(min_row=2):
-        for c in row[8:11]:
+        for c in row[9:12]:
             c.number_format = "#,##0"
-        row[12].alignment = Alignment(wrap_text=True, vertical="top")
+        row[13].alignment = Alignment(wrap_text=True, vertical="top")
 
     ws = wb.create_sheet("항목상세")
-    sheet(ws, ["성명", "생년월일", "구분", "원본 항목명", "표준 항목명", "금액(원)", "원본 위치", "정규화 메모", "계산방법", "계산방법 근거"],
+    sheet(ws, ["성명", "생년월일", "구분", "원본 항목명", "표준 항목명", "금액(원)", "원본 위치", "정규화 메모", "계산방법", "계산방법 근거",
+               "담당자 수정"],
           [[r.employee.name, r.employee.birth, i.kind.value, i.name_raw, i.name_std, num(i.amount),
-            i.amount.source.label(), i.amount.note, i.calc_basis, i.basis_evidence] for r in recs for i in r.items]
+            i.amount.source.label(), i.amount.note, i.calc_basis, i.basis_evidence,
+            (f"원본 {won(i.amount.edit['orig'])} → {won(i.amount.value)} · {i.amount.edit['by']} · {i.amount.edit['reason']}"
+             if i.amount.edit else "")] for r in recs for i in r.items]
           + [[r.employee.name, r.employee.birth, t, "", t, num(a), a.source.label() if a else "", a.note if a else "", ""]
              for r in recs for t, a in (("지급총액", r.gross), ("공제총액", r.deduction_total), ("실지급액", r.net)) if a],
           [10, 12, 7, 16, 14, 12, 26, 26, 60, 45])
@@ -149,6 +159,9 @@ def write_xlsx(recs: list[PayrollRecord], res, path: str, pdf_names: dict):
     ws = wb.create_sheet("확인필요")
     sheet(ws, ["성명", "생년월일", "상태", "확인할 것", "참고"],
           [[r.employee.name, r.employee.birth, r.status.value, q, ""] for r in recs for q in r.questions]
+          + [[r.employee.name, r.employee.birth, r.status.value, "",
+              f"담당자 확인으로 닫음: {x['question']} — {x['by']} {x['at']} · 사유 {x['reason']}"] for r in recs for x in r.resolved]
+          + [[r.employee.name, r.employee.birth, r.status.value, "", f"위임 규칙 적용: {d}"] for r in recs for d in r.delegated]
           + [[r.employee.name, r.employee.birth, r.status.value, "", n] for r in recs for n in r.notes],
           [10, 12, 7, 80, 80])
 
@@ -167,8 +180,8 @@ def write_xlsx(recs: list[PayrollRecord], res, path: str, pdf_names: dict):
     wb.save(path)
 
 
-def save_results(results, out_root: str) -> dict:
-    """results: FileResult 목록. 반환: 저장 요약."""
+def save_results(results, out_root: str, settings_for=None) -> dict:
+    """results: FileResult 목록. settings_for(workplace) → (cfg, logo_path). 반환: 저장 요약."""
     base = os.path.join(out_root, "결과")
     groups = defaultdict(list)
     for res in results:
@@ -191,7 +204,8 @@ def save_results(results, out_root: str) -> dict:
                 name = f"{name}__{stem}"
                 rel = os.path.join(folder, "명세서", name)
             used.add(rel)
-            ok = write_statement_pdf(r, rel + ".pdf")
+            cfg, logo = settings_for(r.workplace) if settings_for else (None, None)
+            ok = write_statement_pdf(r, rel + ".pdf", cfg, logo)
             pdf_names[r.record_id] = f"명세서/{name}.{'pdf' if ok else 'html'}"
             summary["pdf" if ok else "html_fallback"] += 1
         res = by_file[fname]

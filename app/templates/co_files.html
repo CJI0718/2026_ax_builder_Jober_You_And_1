@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}자료함 · {{ wp }}{% endblock %}
+{% block body %}
+<h1>자료함 <span class="muted small">{{ wp }} · {{ period }}</span></h1>
+{% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
+
+<section class="card">
+  <div class="head-row">
+    <div><h2>사무소 결과 (급여대장)</h2>
+      <p class="muted small">세무사·노무사 사무소가 계산한 급여대장이에요. 명세서는 이 자료로 만들어요.</p></div>
+    <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" class="inline">
+      <label class="btn small">급여대장 올리기 <input type="file" name="file" accept=".xlsx,.csv,.pdf" multiple onchange="this.form.submit()" hidden></label>
+    </form>
+  </div>
+  {% for x in rows %}{% set res = x.res %}
+  <div class="filecard">
+    <div class="head-row">
+      <div>
+        <b>{{ res.file }}</b>
+        <div class="small muted">{{ res.kind|upper }} · {{ x.layouts|join(', ') }} · 이 회사 직원 {{ x.n }}명{% if x.others %} · 다른 회사 {{ x.others }}곳도 들어 있는 파일 (그 직원들은 이 화면에 안 보여요){% endif %}{% if x.sample %} · 시험 데이터{% endif %}</div>
+      </div>
+      <div>
+        {% if x.draft %}<span class="badge b-보류">세무사 확인 요청 문구 있음 — 발송 잠김</span>
+        {% elif x.final %}<span class="badge b-확정">확정본으로 확인함 ({{ x.final.by }})</span>
+        {% else %}<span class="badge b-확정">읽기 완료</span>{% endif %}
+      </div>
+    </div>
+    {% set o = x.origin %}
+    <div class="small origin">
+      <b>출처</b>
+      {% if o and o.name %}{{ o.name }} <span class="tag">{{ o.kind }}</span> <span class="muted">{{ '표기' if o.sure == '표기' else '추정' }} · {{ o.loc }} “{{ o.evidence }}”</span>
+        {% if x.office %}· <span class="ok">등록된 사무소</span>{% if x.office.roles %} — {{ x.office.roles|join(', ') }}{% endif %}
+        {% else %}· <a href="{{ url_for('co_settings', wp=wp, period=period) }}#office">사무소로 등록하기</a>{% endif %}
+      {% elif o and o.sure %}{{ o.direction }} <span class="muted">(추정 · {{ o.loc }} “{{ o.evidence }}”)</span>
+      {% else %}<span class="muted">작성처 표시 없음 — 원본에 사무소 이름이 없어요</span>{% endif %}
+    </div>
+    {% for sgl in res.signals %}<div class="small q">“{{ sgl.text }}” ({{ sgl.loc }})</div>{% endfor %}
+    {% if x.stale %}<div class="small q">이전 버전에 했던 조치 {{ x.stale }}건은 파일 내용이 바뀌어 적용하지 않았어요.</div>{% endif %}
+    {% if x.ledger %}
+    <div class="ledger card">
+      <b>같은 장부의 엑셀 원본이 있어요</b> — {{ x.ledger.other_file }}
+      <div class="small">직원 {{ x.ledger.n }}명 금액이 모두 일치해요. 이 PDF에선 보류 {{ x.ledger.pdf_hold }}건이지만 엑셀 원본에선 확정 {{ x.ledger.other_confirmed }}건이에요 (PDF엔 근태 같은 근거가 빠질 수 있어요).</div>
+      <form action="{{ url_for('file_use_original', key=x.key) }}" method="post" class="mini">
+        <input type="hidden" name="next" value="{{ url_for('co_files', wp=wp, period=period) }}">
+        <button class="btn small" onclick="return confirm('PDF 출력본을 빼고 엑셀 원본을 기준으로 쓸까요?')">PDF 빼고 엑셀 원본으로 쓰기</button>
+      </form>
+    </div>
+    {% endif %}
+    <details class="filever"><summary class="small">고친 급여대장을 받았나요? — 새 버전으로 교체 · 이 파일 빼기 · 원본 보기</summary>
+      <form action="{{ url_for('file_replace', key=x.key) }}" method="post" enctype="multipart/form-data" class="mini">
+        <input type="hidden" name="next" value="{{ url_for('co_files', wp=wp, period=period) }}">
+        <label class="btn small">새 버전 파일 고르기 <input type="file" name="file" accept=".xlsx,.csv,.pdf" hidden onchange="this.closest('form').querySelector('.fname').textContent=this.files[0]?.name||''"></label>
+        <span class="fname small muted"></span>
+        <input name="reason" placeholder="사유 (예: 세무사 확정본 회신)" size="24">
+        <button class="btn small" onclick="return this.form.file.files.length ? confirm('새 버전으로 바꿀까요? 이전 버전에 했던 조치는 새 파일에 적용하지 않아요.') : (alert('새 버전 파일을 골라 주세요.'), false)">교체</button>
+      </form>
+      <form action="{{ url_for('file_remove', key=x.key) }}" method="post" class="mini">
+        <input type="hidden" name="next" value="{{ url_for('home_root', pick=1) }}">
+        <input name="reason" placeholder="사유 (예: 잘못 올린 파일)" size="24">
+        <button class="btn small ghost" onclick="return confirm('이 파일을 뺄까요? 이 파일의 직원이 화면·발송 대상에서 빠져요.')">이 파일 빼기</button>
+      </form>
+      <p class="small"><a href="{{ url_for('file_view', key=x.key) }}">파일을 어떻게 읽었는지 자세히 보기 (표·시트·건너뛴 부분)</a></p>
+    </details>
+  </div>
+  {% endfor %}
+</section>
+
+<section class="card dashed">
+  <div class="head-row"><h2>기초자료 (사무소에 보낸 것)</h2><span class="tag how">다음 단계에서 만들 기능</span></div>
+  <p class="small">근무일수·시간·시급·입퇴사 같은 기초자료를 올리면 표준 양식으로 정리해 <b>사무소 전달용 엑셀</b>을 만들고, 나중에 받은 급여대장과 대조해 “근태 10시간인데 대장엔 8시간” 같은 차이를 알려 줘요. 차이가 곧 오류는 아니라서 사유를 확인받고 넘어가요.</p>
+  <button class="btn ghost" disabled>기초자료 올리기</button>
+</section>
+{% endblock %}

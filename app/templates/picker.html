@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}회사 고르기{% endblock %}
+{% block body %}
+<h1>어느 회사 급여 업무를 할까요?</h1>
+<p class="muted">실제 서비스에서는 로그인한 회사로 바로 들어가요. 시제품이라 올라온 급여대장에서 찾은 회사(사업장)를 고르게 했어요.
+  한 파일에 여러 회사가 들어 있으면(예: 세무사무소 거래처 대장) 회사별로 나눠서 보여 줘요.</p>
+{% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
+
+<section class="card actions">
+  <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" class="inline">
+    <label class="btn">급여대장 올리기 <input type="file" name="file" accept=".xlsx,.csv,.pdf" multiple onchange="this.form.submit()" hidden></label>
+    <span class="muted small">xlsx · csv · pdf, 여러 개 한 번에 — 내 PC에서만 처리, 외부 전송 없음</span>
+  </form>
+</section>
+
+{% if not rows %}
+<section class="card empty"><h2>아직 올린 급여대장이 없어요</h2>
+<p class="muted">위의 <b>급여대장 올리기</b>로 세무사·노무사에게 받은 파일을 올려 주세요.</p></section>
+{% else %}
+<div class="cogrid">
+{% for wp, c in rows %}
+  <a class="card cocard" href="{{ url_for('co_home', wp=wp, period=c.periods[-1]) }}">
+    <b>{{ wp }}</b>
+    {% if wp.startswith('(') %}<span class="small q">급여대장에 회사 이름이 없어요 — 들어가서 지정해 주세요</span>{% endif %}
+    <span class="small muted">귀속 {{ c.periods|join(', ') }} · 직원 {{ c.n }}명 · 파일 {{ c.files|length }}개</span>
+    <span class="small"><span class="ok">확정 {{ c['확정'] }}</span>{% if c['보류'] %} · <span class="hold">확인 필요 {{ c['보류'] }}</span>{% endif %}{% if c['제외'] %} · 명세서 대상 아님 {{ c['제외'] }}{% endif %}</span>
+  </a>
+{% endfor %}
+</div>
+{% endif %}
+{% endblock %}
