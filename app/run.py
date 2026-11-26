@@ -118,6 +118,9 @@ def _inject():
     co = None
     va = request.view_args or {}
     wp, period = (va["wp"], va["period"]) if "wp" in va and "period" in va else (_cookie("co_wp"), _cookie("co_period"))
+    if "rid" in va and va["rid"] in STATE["index"]:      # 검토·명세서 화면: 그 직원의 회사·귀속월
+        _r = STATE["index"][va["rid"]][1]
+        wp, period = _r.workplace, _pkey(_r)
     if wp and STATE["results"]:
         recs = _co_records(wp, period)
         if recs:

@@ -9,7 +9,7 @@
 <body>
 <header class="top no-print">
   {% if co %}
-  <a class="brand" href="{{ url_for('co_home', wp=co.wp, period=co.period) }}">자버 급여</a>
+  <a class="brand" href="{{ url_for('co_home', wp=co.wp, period=co.period) }}">자버 급여<span class="hrtag">인사관리 · 급여명세서</span></a>
   <div class="co">
     <b>{{ co.wp }}</b>
     <form action="{{ url_for('home_root') }}" method="get" class="inline" onsubmit="return false">
@@ -29,7 +29,7 @@
     <a href="{{ url_for('co_settings', wp=co.wp, period=co.period) }}" {% if here in ('co_settings', 'settings', 'rules', 'inquiry') %}aria-current="page"{% endif %}>회사 설정</a>
   </nav>
   {% else %}
-  <a class="brand" href="{{ url_for('home_root', pick=1) }}">자버 급여</a>
+  <a class="brand" href="{{ url_for('home_root', pick=1) }}">자버 급여<span class="hrtag">인사관리 · 급여명세서</span></a>
   <nav class="tabs" aria-label="주 메뉴">
     <a href="{{ url_for('home_root', pick=1) }}">회사 고르기</a>
     <a href="{{ url_for('dashboard') }}" {% if request.endpoint == 'dashboard' %}aria-current="page"{% endif %}>운영자 보기</a>
@@ -44,7 +44,7 @@
 <main>
 {% block body %}{% endblock %}
 </main>
-<footer class="foot no-print">시제품 · 가상 데이터 · 금액은 코드가 원본 셀에서 읽고, 담당자 수정은 원본값·사유와 함께 기록 · 발송은 모의
+<footer class="foot no-print">자버 톤앤매너에 맞춘 팀 시제품 (자버 공식 서비스 아님) · 가상 데이터 · 금액은 코드가 원본 셀에서 읽고, 담당자 수정은 원본값·사유와 함께 기록 · 발송은 모의
   · <a href="{{ url_for('dashboard') }}">운영자·시험 보기</a> · <a href="{{ url_for('approval_log') }}">승인 이력</a> · <a href="{{ url_for('sent') }}">발송 이력</a></footer>
 </body>
 </html>
