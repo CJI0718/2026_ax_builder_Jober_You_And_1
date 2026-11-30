@@ -15,6 +15,7 @@ import datetime as dt
 import hashlib
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -284,9 +285,34 @@ def _header_rows(g, allow_item_name=False):
             has_name = any(isinstance(v, str) and H.norm(v) in ("항목", "구분") for _, v in g.row_values(r))
         money = sum(1 for role, _ in lk.values() if role in (H.PAY, H.DED, H.GROSS, H.NET, H.DEDTOT))
         groups = sum(1 for _, v in g.row_values(r) if isinstance(v, str) and H.group_role(v))
+        if not has_name and money >= 2 and not g.transposed:
+            has_name = _name_col_by_content(g, r) is not None
         if has_name and (money >= 2 or (groups >= 2 and len(lk) >= 3)):
             rows.append(r)
     return rows
+
+
+def _name_col_by_content(g, h):
+    """성명 헤더를 못 알아볼 때, 아래 직원 행의 **내용**으로 이름 열을 찾는다 (2026-11-30).
+
+    후보: 헤더 칸이 사전·낱말 규칙에 없는 열. 금액이 있는 행(직원 행)에서
+    - 값의 80% 이상이 사람 이름 형식이고 (_is_name)
+    - 서로 다른 값이 2개 이상 (부서·구분처럼 몇 가지 값이 반복되는 열을 거른다)
+    인 열이 **딱 하나**일 때만 그 열을 성명으로 본다. 둘 이상이면 고르지 않는다.
+    """
+    data = [r for r in range(h + 1, min(g.nrows, h + 80) + 1) if _row_has_money(g, r)]
+    if len(data) < 2:
+        return None
+    cands = []
+    for c, v in g.row_values(h):
+        if not isinstance(v, str) or H.lookup(v):
+            continue
+        vals = [g.get(r, c) for r in data]
+        vals = [x.strip() for x in vals if isinstance(x, str) and x.strip()]
+        names = [x for x in vals if _is_name(x)]
+        if len(names) >= 2 and len(names) >= 0.8 * len(data) and len(set(names)) >= max(2, len(names) // 4 + 1):
+            cands.append(c)
+    return cands[0] if len(cands) == 1 else None
 
 
 def _looks_transposed(g):
@@ -364,7 +390,16 @@ def _columns(g, h):
                 cols[c] = (H.ID, "성명", d[2])
     elif g.kind == "pdf":
         layout = "PDF " + layout
+    _drop_rule_duplicates(cols)
     return cols, start, layout, cont
+
+
+def _drop_rule_duplicates(cols):
+    """낱말 규칙으로 맞춘 열이 다른 열과 같은 표준명이 되면 낱말 쪽을 버린다 (어느 쪽이 맞는지 모름 → 산술 추론으로)."""
+    seen = Counter(d[1] for d in cols.values() if d[1])
+    for c, d in list(cols.items()):
+        if d[1] and seen[d[1]] > 1 and H.how(d[2]) == "낱말":
+            cols[c] = (None, None, d[2])
 
 
 def _row_has_money(g, r):
@@ -388,9 +423,22 @@ def _coldef(raw, group):
 def _parse_table(g, h, end, block, top, foot, res: FileResult, year):
     cols, start, layout, cont = _columns(g, h)
     name_col = next((c for c, d in cols.items() if d[1] == "성명"), None)
+    name_by_content = None
+    if name_col is None and not g.transposed:
+        name_col = _name_col_by_content(g, h)
+        if name_col is not None:
+            raw = cols.get(name_col, (None, None, str(g.get(h, name_col))))[2]
+            cols = dict(cols); cols[name_col] = (H.ID, "성명", raw)
+            name_by_content = f"성명 열 추론: '{raw}' 열 — 직원 행 값이 사람 이름 형식이고 이런 열이 하나뿐"
     if name_col is None:
         res.skipped.append(f"'{g.sheet}' {h}행 표: 성명 열 없음")
         return
+    rule_notes = [f"헤더 낱말 규칙: '{d[2]}' → {d[1]}" for c, d in sorted(cols.items())
+                  if d[1] and c != name_col and H.how(d[2]) == "낱말"]
+    if name_col is not None and H.how(cols[name_col][2]) == "낱말":
+        rule_notes.insert(0, f"헤더 낱말 규칙: '{cols[name_col][2]}' → 성명")
+    if name_by_content:
+        rule_notes.insert(0, name_by_content)
     sheet_label = [(f"시트명", g.sheet)] if g.kind == "xlsx" else []
     texts = block + sheet_label + top + foot + [("파일명", g.file)]
     raw_names = [d[2] for d in cols.values()]
@@ -452,6 +500,8 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year):
         built, skipped = build(cols)
         for r, rec in built:
             _mark_inferred(g, r, rec, inferred, unit)
+    for _, rec in built:
+        rec.notes.extend(rule_notes)
     res.skipped.extend(skipped)
     recs = [rec for _, rec in built]
     res.records.extend(recs)
@@ -756,6 +806,12 @@ def _parse_card(g: Grid, res: FileResult, year):
     for (r, c), cell in g.cells.items():
         if isinstance(cell.value, str):
             pos.setdefault(H.norm(cell.value), (r, c))
+    # 라벨이 다른 이름('근로자명', 'Employee name')이어도 표준명으로 찾을 수 있게 (원래 글자가 먼저)
+    for (r, c), cell in g.cells.items():
+        if isinstance(cell.value, str) and len(cell.value) <= 40:
+            hit = H.lookup(cell.value)
+            if hit and hit[0] in (H.ID, H.CTX, H.NET):
+                pos.setdefault(H.norm(hit[1]), (r, c))
     title = [(f"제목({g.sheet} 1행)", _row_text(g, 1))]
     texts = title + [("파일명", g.file)]
     period, psrc, passumed = find_period(texts, year)

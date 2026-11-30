@@ -34,7 +34,7 @@
 | `docs/11_피드백_백로그.md` | 👉 **애자일 루프** — ver0 결과, 보류 20건 이유, 백로그, GPT 실험 반영 절차 |
 | `docs/06_킥오프_질문정리.md` | 👉 **킥오프 전 필독** — 기업에 물을 질문 16개, 이유, 용어 풀이, 답 메모 칸 |
 | `docs/gpt_handoff/` | GPT로 진행한 파서 실험 인계 (실험노트·계획·집계) |
-| `src/jober_payroll/` | 파서 패키지: `grid`(파일→격자) · `headers`(헤더 사전) · `context`(귀속월·지급일·단위) · `extract`(표 찾기→레코드) · `verify`(검산·계산방법·판정) · `pipeline` · `review`(ver1 담당자 조치·위임 규칙·이력) · `std_items`(표준 항목 schema) · `suggest`(처음 보는 항목 후보) · `header_ai`(AI 후보, 기본 꺼짐) · `eval_headers`(후보 top-3 평가) |
+| `src/jober_payroll/` | 파서 패키지: `grid`(파일→격자) · `headers`(헤더 사전) · `context`(귀속월·지급일·단위) · `extract`(표 찾기→레코드) · `verify`(검산·계산방법·판정) · `pipeline` · `review`(ver1 담당자 조치·위임 규칙·이력) · `std_items`(표준 항목 schema) · `suggest`(처음 보는 항목 후보) · `header_ai`(AI 후보, 기본 꺼짐) · `eval_headers`(후보 top-3 평가) · `stress`(처음 보는 양식 54개 넓히기 시험) |
 | `tests/` | pytest — `test_raw15.py`가 15개 시험 데이터 회귀 기준, `test_unseen_formats.py`가 처음 보는 양식 변형(틀린 확정 0), `test_offices.py`가 작성처 감지·사무소 역할, `test_std_items.py`가 schema·후보·열 위임 규칙 |
 | `app/` | 시연 웹 (Flask), **급여 담당자 기준**: 회사 고르기 → 홈(진행 단계·오늘 할 일) · 자료함 · 확인(검토·수정, 원본 나란히) · 명세서·발송 · 회사 설정. `/admin`은 운영자·시험 보기(파일 전체) |
 | `docs/16_표준항목_schema.md` | 👉 **표준 항목 schema와 법적 근거** — 항목별 조문(4대보험·세금 원천공제 포함), 성격 표시가 바꾸는 검사, 처음 보는 지급 항목 → 후보 → 위임 규칙 |
@@ -49,6 +49,7 @@ python app/run.py --samples  # data/raw 시험 급여대장 15개를 미리 불�
 pytest                       # 회귀 테스트 (15개 시험 데이터 + ver1 검토 시나리오 + 처음 보는 양식 변형)
 python -m jober_payroll.pipeline data/raw   # 화면 없이 처리 결과 요약
 python -m jober_payroll.eval_headers       # 처음 보는 지급 헤더 후보 top-1·top-3 (낱말 방식, --ai는 Claude 연결 시)
+python -m jober_payroll.stress             # 처음 보는 양식 54개 만들고 읽어 세기 → outputs/stress/report.md (docs/18)
 ```
 
 결과 보관: 화면의 **전체 결과 저장**(또는 파일별 **이 파일 결과 저장**) → `outputs/결과/<사업장>/<귀속월>/`
