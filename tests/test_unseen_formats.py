@@ -119,9 +119,9 @@ def test_unknown_pay_item_is_held_with_question(mk, truth, old, new):
 
 
 def test_new_pay_item_only_holds_that_person(mk, truth):
-    h, b = mk.add_column("지급액 계", "성과급", {"하현빈": "300,000"})
+    h, b = mk.add_column("지급액 계", "성과급", {"하현빈": "300,000", "합계": "300,000"})
     gi, ni = h.index("지급액 계"), h.index("실수령액")
-    b = [r if r[0] != "하현빈" else
+    b = [r if r[0] not in ("하현빈", "합계") else
          [f"{int(x.replace(',', '')) + 300000:,}" if k in (gi, ni) else x for k, x in enumerate(r)] for r in b]
     recs = mk.run(header=h, body=b)
     held = [r.employee.name for r in recs if r.status == Status.REVIEW]

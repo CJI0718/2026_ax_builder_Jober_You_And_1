@@ -29,7 +29,8 @@ def test_every_file_finds_its_table(rows):
 
 def test_most_variants_confirm_as_much_as_original(rows):
     full = sum(1 for m in rows if m["ok"] >= m["base_ok"] and m["n"])
-    assert len(rows) == 54 and full >= 52
+    n_fmt = len(os.listdir(stress.FIXTURES)) if os.path.isdir(stress.FIXTURES) else 0
+    assert len(rows) == 54 + n_fmt and full >= 52 + n_fmt
 
 
 def test_card_layout_with_renamed_name_label(tmp_path):

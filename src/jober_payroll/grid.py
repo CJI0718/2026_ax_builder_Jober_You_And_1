@@ -2,7 +2,8 @@
 
 - xlsx: 수식은 캐시값(data_only)을 읽는다. 병합 셀은 채우지 않는다(금액 중복 방지).
 - csv: UTF-8(BOM) → CP949 순서로 디코딩.
-- pdf: 단어 좌표로 줄을 묶고, 숫자가 많은 줄의 단어 위치로 열 경계를 잡는다.
+- pdf: 단어 좌표로 줄을 묶고, 숫자가 많은 줄의 단어 위치로 열 경계를 잡는다. 글자 레이어가 없는 쪽(스캔본)은 OCR.
+- xls·docx·hwpx·hwp·사진: formats.py (2026-11-30)
   여러 줄로 쪼개진 헤더는 열마다 위→아래로 이어 붙여 한 줄로 만든다.
 """
 from __future__ import annotations
@@ -65,6 +66,7 @@ def _nonempty(v):
 
 
 def load(path: str) -> list[Grid]:
+    from . import formats as F
     ext = path.lower().rsplit(".", 1)[-1]
     if ext in ("xlsx", "xlsm"):
         return load_xlsx(path)
@@ -72,6 +74,16 @@ def load(path: str) -> list[Grid]:
         return [load_csv(path)]
     if ext == "pdf":
         return load_pdf(path)
+    if ext == "xls":
+        return F.load_xls(path)
+    if ext == "docx":
+        return F.load_docx(path)
+    if ext == "hwpx":
+        return F.load_hwpx(path)
+    if ext == "hwp":
+        return F.load_hwp(path)
+    if ext in F.IMAGE_EXT:
+        return F.load_image(path)
     raise ValueError(f"지원하지 않는 형식: .{ext}")
 
 
@@ -126,9 +138,72 @@ def load_pdf(path):
     with pdfplumber.open(path) as pdf:
         for pno, page in enumerate(pdf.pages, 1):
             words = page.extract_words(keep_blank_chars=False, use_text_flow=False)
+            if len(words) < 5:                       # 글자 레이어가 없는 쪽 = 스캔본 → OCR
+                grids.append(_scanned_page(path, fname, pno))
+                continue
             lines = _group_lines(words)
             grids.append(_pdf_grid(fname, pno, lines))
     return grids
+
+
+def _scanned_page(path, fname, pno, dpi=200):
+    import tempfile
+    import fitz
+    fd, tmp = tempfile.mkstemp(suffix=".png"); os.close(fd)
+    try:
+        with fitz.open(path) as d:
+            d[pno - 1].get_pixmap(dpi=dpi).save(tmp)
+        return ocr_grid(fname, pno, tmp)
+    finally:
+        os.remove(tmp)
+
+
+def ocr_grid(fname, pno, image_path):
+    """이미지 한 장 → OCR 단어 → PDF와 같은 줄·열 복원. 실패하면 이유 한 줄짜리 격자 (직원 0명으로 끝나고 이유가 남음)."""
+    from .ocr import OcrUnavailable, read_words
+    try:
+        words, engine = read_words(image_path)
+    except OcrUnavailable as e:
+        g = Grid(fname, f"p{pno}", kind="ocr", nrows=1, ncols=1)
+        g.cells[(1, 1)] = Cell(f"OCR 불가: {e}", SourceRef(fname, page=pno, row=1, col=1))
+        return g
+    hs = sorted(w["bottom"] - w["top"] for w in words) or [10]
+    tol = max(3.0, hs[len(hs) // 2] * 0.45)          # 줄 묶음 허용 폭 = 글자 높이의 절반쯤
+    g = _pdf_grid(fname, pno, _group_lines(words, tol), cluster=True)
+    g.kind = "ocr"
+    return g
+
+
+def _phrases(ws):
+    """OCR 헤더 줄: 띄어쓰기 한 칸 거리로 붙은 단어('주' '근무시간')를 한 덩어리로 → 열 하나에 들어가게."""
+    if not ws:
+        return ws
+    hs = sorted(w["bottom"] - w["top"] for w in ws)
+    gap = hs[len(hs) // 2] * 0.35                   # 띄어쓰기 한 칸 ≈ 글자 높이의 0.3배 (칸 사이는 이보다 넓다)
+    out = [dict(ws[0])]
+    for w in ws[1:]:
+        if w["x0"] - out[-1]["x1"] <= gap:
+            out[-1]["text"] += " " + w["text"]
+            out[-1]["x1"] = max(out[-1]["x1"], w["x1"])
+        else:
+            out.append(dict(w))
+    return out
+
+
+def _cluster_columns(words):
+    """단어 x 구간을 왼쪽부터 겹치거나 아주 가까우면 같은 열로 묶는다 → [(x0, x1)]."""
+    spans = sorted((w["x0"], w["x1"]) for w in words)
+    if not spans:
+        return [(0, 1)]
+    heights = sorted(w["bottom"] - w["top"] for w in words if "bottom" in w) or [10]
+    gap = heights[len(heights) // 2] * 0.6          # 열 사이 최소 간격 ≈ 글자 높이의 0.6배
+    cols = [list(spans[0])]
+    for a, b in spans[1:]:
+        if a <= cols[-1][1] + gap:
+            cols[-1][1] = max(cols[-1][1], b)
+        else:
+            cols.append([a, b])
+    return [tuple(c) for c in cols]
 
 
 def _group_lines(words, tol=3.0):
@@ -146,7 +221,7 @@ def _is_data_line(ws):
     return nums >= 5
 
 
-def _pdf_grid(fname, pno, lines):
+def _pdf_grid(fname, pno, lines, cluster=False):
     g = Grid(fname, f"p{pno}", kind="pdf")
     data_idx = [i for i, ws in enumerate(lines) if _is_data_line(ws)]
     if not data_idx:
@@ -156,12 +231,18 @@ def _pdf_grid(fname, pno, lines):
         g.nrows, g.ncols = len(lines), 1
         return g
 
-    # 열 기준: 토큰이 가장 많은 데이터 줄
-    anchor = max((lines[i] for i in data_idx), key=len)
-    cols = [(w["x0"], w["x1"]) for w in anchor]
+    if cluster:
+        # OCR: 한 줄(예: 합계 줄)에 없는 열(부서 등)도 있으므로, 직원 줄 전체의 단어 중심을 모아 열을 나눈다
+        cols = _cluster_columns([w for i in data_idx for w in lines[i]])
+    else:
+        # 열 기준: 토큰이 가장 많은 데이터 줄
+        anchor = max((lines[i] for i in data_idx), key=len)
+        cols = [(w["x0"], w["x1"]) for w in anchor]
 
     def col_of(w):
         cx = (w["x0"] + w["x1"]) / 2
+        if cluster:
+            return min(range(len(cols)), key=lambda k: abs(cx - (cols[k][0] + cols[k][1]) / 2))
         # 겹치는 열 우선, 없으면 중심 거리
         best, bd = 0, 1e9
         for k, (a, b) in enumerate(cols):
@@ -176,10 +257,17 @@ def _pdf_grid(fname, pno, lines):
     # 헤더 줄 = 첫 데이터 줄 바로 위에서 위로, 숫자 없는 연속 줄. 맨 위 제목·메타 줄(콜론 포함)은 제외
     hdr = []
     i = first - 1
+    if cluster:
+        hs = sorted(w["bottom"] - w["top"] for w in lines[first]) or [10]
+        line_gap = hs[len(hs) // 2] * 2.5
     while i >= 0 and not _is_data_line(lines[i]):
         t = " ".join(w["text"] for w in lines[i])
         if ":" in t or len(lines[i]) <= 1:
             break
+        if cluster:   # OCR: 표 바로 위에 붙어 있는 줄만 헤더 (멀리 떨어진 큰 제목은 제목으로)
+            below = lines[hdr[0] if hdr else first]
+            if min(w["top"] for w in below) - max(w["bottom"] for w in lines[i]) > line_gap:
+                break
         hdr.insert(0, i)
         i -= 1
     meta = list(range(0, i + 1))
@@ -193,7 +281,7 @@ def _pdf_grid(fname, pno, lines):
     r += 1
     parts = {k: [] for k in range(len(cols))}
     for li in hdr:
-        for w in lines[li]:
+        for w in (_phrases(lines[li]) if cluster else lines[li]):
             parts[col_of(w)].append(w["text"])
     for k, ps in parts.items():
         if ps:
@@ -210,7 +298,11 @@ def _pdf_grid(fname, pno, lines):
                 key = (r, k + 1)
                 if key in g.cells:  # 같은 열에 두 단어(예: 이름 띄어쓰기)
                     prev = g.cells[key]
-                    g.cells[key] = Cell(f"{prev.value} {w['text']}", prev.ref)
+                    joined = None
+                    if cluster:     # OCR이 '11,000'을 '11' '000'으로 끊어 읽은 경우
+                        from .ocr import join_number
+                        joined = join_number(str(prev.value), w["text"])
+                    g.cells[key] = Cell(joined or f"{prev.value} {w['text']}", prev.ref)
                 else:
                     g.cells[key] = Cell(w["text"], SourceRef(
                         fname, page=pno, row=li + 1, col=k + 1, raw_text=w["text"]))

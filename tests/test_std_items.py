@@ -135,7 +135,8 @@ def test_rule_does_not_cross_workplaces(tmp_path, base):
 # ── 연차: 고정(정액 선지급) / 미사용(일수 연동 → 계산방법 필요)
 
 def _with_annual(tmp, base, header, value, days=None, fname="카페소라결_급여대장_2026-11_y.csv", title=None):
-    """하현빈에게 연차 열(value원)을 더하고 지급계·실지급액도 같이 올린다. days가 있으면 미사용 일수 열도 넣는다."""
+    """하현빈에게 연차 열(value원)을 더하고 지급계·실지급액도 같이 올린다. days가 있으면 미사용 일수 열도 넣는다.
+    원본 합계 행도 같이 올린다 (안 올리면 합계 행 검산이 '빠진 금액'으로 보류한다)."""
     t, h, b = base
     gi, ni = h.index("지급액 계"), h.index("실수령액")
     h2 = h[:gi] + [header] + h[gi:]
@@ -143,11 +144,11 @@ def _with_annual(tmp, base, header, value, days=None, fname="카페소라결_급
         h2 = ["미사용연차일수"] + h2
     rows = []
     for r in b:
-        add = r[0] == "하현빈"
+        add = r[0] in ("하현빈", "합계")
         r2 = [f"{int(x.replace(',', '')) + value:,}" if add and k in (gi, ni) else x for k, x in enumerate(r)]
         r2 = r2[:gi] + [f"{value:,}" if add else ""] + r2[gi:]
         if days is not None:
-            r2 = [str(days) if add else ""] + r2
+            r2 = [str(days) if r[0] == "하현빈" else ""] + r2
         rows.append(r2)
     p = os.path.join(tmp, fname)
     with open(p, "w", encoding="utf-8-sig", newline="") as f:

@@ -8,8 +8,8 @@
 
 <section class="card actions">
   <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" class="inline">
-    <label class="btn">급여대장 올리기 <input type="file" name="file" accept=".xlsx,.csv,.pdf" multiple onchange="this.form.submit()" hidden></label>
-    <span class="muted small">xlsx · csv · pdf, 여러 개 한 번에 — 내 PC에서만 처리, 외부 전송 없음</span>
+    <label class="btn">급여대장 올리기 <input type="file" name="file" accept=".xlsx,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" multiple onchange="this.form.submit()" hidden></label>
+    <span class="muted small">엑셀 · CSV · PDF · 한글 · 워드 · 스캔/사진(OCR), 여러 개 한 번에 — 내 PC에서만 처리, 외부 전송 없음</span>
   </form>
 </section>
 

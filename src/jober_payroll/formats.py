@@ -1,0 +1,290 @@
+"""엑셀·CSV·PDF 밖의 형식 → Grid (2026-11-30).
+
+| 형식 | 읽는 법 | 원본 위치 표기 |
+|---|---|---|
+| .xls (옛 엑셀) | xlrd, 시트별 | 시트 · A1 |
+| .docx (워드) | python-docx. 본문 순서대로 문단 = 한 칸짜리 줄, 표 = 칸 그대로 | 표N r행 c열 |
+| .hwpx (한글 새 형식) | zip 안 Contents/section*.xml. 문단 = 한 줄, 표 칸은 cellAddr(행·열)대로 | 표N r행 c열 |
+| .hwp (한글 5.0 바이너리) | olefile + zlib으로 BodyText 레코드를 직접 읽음. 표는 TABLE/LIST_HEADER 레코드의 행·열 주소대로 | 표N r행 c열 |
+| .png .jpg .jpeg .tif .tiff .bmp (사진·스캔) | OCR → 단어 좌표 → PDF와 같은 줄·열 복원 | p1 r행 c열 (OCR) |
+
+- 표가 여러 개면 한 격자 안에 위에서부터 차례로 놓는다 (표 사이에 빈 줄). 제목 문단(회사명·귀속월)이 표 위에 오도록.
+- 병합 칸은 한 번만 넣는다 (금액이 두 번 잡히지 않게).
+- 암호가 걸린 hwp, 배포용 hwp는 읽지 않고 이유를 알린다.
+- 이 모듈은 한글(아래아한글) 프로그램이 없어도 동작한다 (순수 파이썬).
+"""
+from __future__ import annotations
+
+import os
+import re
+import struct
+import zipfile
+import zlib
+
+from .grid import Cell, Grid, _nonempty
+from .schema import SourceRef
+
+IMAGE_EXT = ("png", "jpg", "jpeg", "tif", "tiff", "bmp")
+
+
+class Unreadable(ValueError):
+    pass
+
+
+# ───────────────────────── 공통: 문단·표 목록 → 격자
+
+class _Builder:
+    def __init__(self, fname, sheet, kind):
+        self.g = Grid(fname, sheet, kind=kind)
+        self.r = 0
+        self.tables = 0
+
+    def para(self, text):
+        text = re.sub(r"\s+", " ", text or "").strip()
+        if not text:
+            return
+        self.r += 1
+        self.g.cells[(self.r, 1)] = Cell(text, SourceRef(self.g.file, sheet=self.g.sheet, cell=f"문단 {self.r}행",
+                                                         row=self.r, col=1, raw_text=text))
+
+    def table(self, cells):
+        """cells: {(행0, 열0): 글자} — 0부터 시작. 빈 칸은 빠져도 된다."""
+        if not cells:
+            return
+        self.tables += 1
+        t = self.tables
+        if self.r:
+            self.r += 1                     # 표 앞 빈 줄
+        base = self.r
+        for (rr, cc), v in cells.items():
+            v = re.sub(r"\s+", " ", v or "").strip()
+            if not v:
+                continue
+            r, c = base + rr + 1, cc + 1
+            self.g.cells[(r, c)] = Cell(v, SourceRef(self.g.file, sheet=self.g.sheet, cell=f"표{t} {rr + 1}행 {cc + 1}열",
+                                                     row=r, col=c, raw_text=v))
+        self.r = base + max(rr for rr, _ in cells) + 1
+
+    def done(self):
+        self.g.nrows = self.r
+        self.g.ncols = max((c for _, c in self.g.cells), default=0)
+        return self.g
+
+
+# ───────────────────────── .xls
+
+def load_xls(path):
+    import xlrd
+    fname = os.path.basename(path)
+    book = xlrd.open_workbook(path)
+    grids = []
+    for sh in book.sheets():
+        g = Grid(fname, sh.name, kind="xlsx", nrows=sh.nrows, ncols=sh.ncols)
+        for r in range(sh.nrows):
+            for c in range(sh.ncols):
+                v = sh.cell_value(r, c)
+                if isinstance(v, float) and v.is_integer():
+                    v = int(v)
+                if _nonempty(v):
+                    coord = f"{xlrd.formula.colname(c)}{r + 1}"
+                    g.cells[(r + 1, c + 1)] = Cell(v, SourceRef(fname, sheet=sh.name, cell=coord, row=r + 1, col=c + 1))
+        grids.append(g)
+    return grids
+
+
+# ───────────────────────── .docx
+
+def load_docx(path):
+    import docx
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+    fname = os.path.basename(path)
+    doc = docx.Document(path)
+    b = _Builder(fname, "문서", "docx")
+    for el in doc.element.body.iterchildren():
+        tag = el.tag.rsplit("}", 1)[-1]
+        if tag == "p":
+            b.para(Paragraph(el, doc).text)
+        elif tag == "tbl":
+            tbl = Table(el, doc)
+            cells, seen = {}, set()
+            for ri, row in enumerate(tbl.rows):
+                for ci, cell in enumerate(row.cells):
+                    # 병합 칸은 처음 한 번만. id()가 아니라 요소 자체를 담는다 (임시 객체 id는 재사용돼 일반 칸을 빠뜨렸음)
+                    if cell._tc in seen:
+                        continue
+                    seen.add(cell._tc)
+                    cells[(ri, ci)] = cell.text
+            b.table(cells)
+    for s in doc.sections:                           # 머리말에 회사명이 있는 양식
+        for p in s.header.paragraphs:
+            b.para(p.text)
+    return [b.done()]
+
+
+# ───────────────────────── .hwpx
+
+_HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
+
+
+def load_hwpx(path):
+    from lxml import etree
+    fname = os.path.basename(path)
+    b = _Builder(fname, "문서", "hwpx")
+    with zipfile.ZipFile(path) as z:
+        secs = sorted((n for n in z.namelist() if re.match(r"Contents/section\d+\.xml$", n)),
+                      key=lambda n: int(re.search(r"(\d+)", n.rsplit("/", 1)[-1]).group(1)))
+        if not secs:
+            raise Unreadable("hwpx 안에 본문(section)이 없어요")
+        for n in secs:
+            root = etree.fromstring(z.read(n))
+            for p in root.iterchildren(_HP + "p"):
+                _hwpx_para(p, b)
+    return [b.done()]
+
+
+def _hwpx_text(el):
+    return "".join(t.text or "" for t in el.iter(_HP + "t"))
+
+
+def _hwpx_para(p, b):
+    own = []
+    for node in p.iter():
+        if node.tag == _HP + "tbl":
+            continue
+        if node.tag == _HP + "t" and not any(a.tag == _HP + "tbl" for a in node.iterancestors()):
+            own.append(node.text or "")
+    b.para("".join(own))
+    for tbl in p.iter(_HP + "tbl"):
+        if any(a.tag == _HP + "tbl" for a in tbl.iterancestors()):
+            continue                                  # 표 안의 표는 바깥 표 칸 글자로만
+        cells = {}
+        for tc in tbl.iter(_HP + "tc"):
+            if next((a for a in tc.iterancestors(_HP + "tbl")), None) is not tbl:
+                continue
+            addr = tc.find(_HP + "cellAddr")
+            if addr is None:
+                continue
+            sub = tc.find(_HP + "subList")
+            cells[(int(addr.get("rowAddr")), int(addr.get("colAddr")))] = " ".join(
+                _hwpx_text(pp) for pp in (sub.iterchildren(_HP + "p") if sub is not None else []))
+        b.table(cells)
+
+
+# ───────────────────────── .hwp (한글 5.0 바이너리)
+
+_T_PARA_TEXT, _T_LIST_HEADER, _T_TABLE = 67, 72, 77
+_CHAR_CTRL = {0, 10, 13} | set(range(24, 32))      # 1글자짜리 제어 문자 (줄바꿈 등)
+
+
+def _records(data):
+    i, n = 0, len(data)
+    while i + 4 <= n:
+        h = struct.unpack_from("<I", data, i)[0]
+        tag, level, size = h & 0x3FF, (h >> 10) & 0x3FF, (h >> 20) & 0xFFF
+        i += 4
+        if size == 0xFFF:
+            size = struct.unpack_from("<I", data, i)[0]
+            i += 4
+        yield tag, level, data[i:i + size]
+        i += size
+
+
+def _para_text(payload):
+    out, i, n = [], 0, len(payload) // 2
+    while i < n:
+        ch = struct.unpack_from("<H", payload, i * 2)[0]
+        if ch < 32:
+            if ch in _CHAR_CTRL:
+                out.append(" " if ch in (10, 13) else "")
+                i += 1
+            else:
+                i += 8                               # 인라인·확장 제어 문자는 8글자 길이
+            continue
+        out.append(chr(ch))
+        i += 1
+    return "".join(out)
+
+
+def load_hwp(path):
+    import olefile
+    fname = os.path.basename(path)
+    if not olefile.isOleFile(path):
+        raise Unreadable("한글 5.0 형식(.hwp)이 아니에요 (예전 3.0 형식이면 한글에서 다른 이름으로 저장해 주세요)")
+    ole = olefile.OleFileIO(path)
+    try:
+        flags = struct.unpack_from("<I", ole.openstream("FileHeader").read(), 36)[0]
+        if flags & 0x02:
+            raise Unreadable("암호가 걸린 한글 파일이에요")
+        if flags & 0x04:
+            raise Unreadable("배포용 한글 파일이라 내용을 읽을 수 없어요 (원본 파일을 요청하세요)")
+        compressed = bool(flags & 0x01)
+        secs = sorted((e for e in ole.listdir() if len(e) == 2 and e[0] == "BodyText" and e[1].startswith("Section")),
+                      key=lambda e: int(e[1][7:]))
+        b = _Builder(fname, "문서", "hwp")
+        for e in secs:
+            raw = ole.openstream(e).read()
+            data = zlib.decompress(raw, -15) if compressed else raw
+            _hwp_section(data, b)
+        return [b.done()]
+    finally:
+        ole.close()
+
+
+def _cell_addr(payload, nrows, ncols):
+    """LIST_HEADER(셀) → (행, 열). 문서마다 앞부분 길이가 6 또는 8바이트라 둘 다 보고 표 크기 안에 드는 쪽."""
+    for off in (8, 6):
+        if len(payload) >= off + 4:
+            col, row = struct.unpack_from("<HH", payload, off)
+            if row < max(nrows, 1) and col < max(ncols, 1):
+                return row, col
+    return None
+
+
+def _hwp_section(data, b):
+    table = None                                     # {'level','nrows','ncols','cells','cur'}
+    for tag, level, payload in _records(data):
+        if table is not None and level < table["level"]:
+            b.table(table["cells"]); table = None
+        if tag == _T_TABLE and table is None:
+            nrows, ncols = struct.unpack_from("<HH", payload, 4) if len(payload) >= 8 else (0, 0)
+            table = {"level": level, "nrows": nrows, "ncols": ncols, "cells": {}, "cur": None}
+        elif tag == _T_LIST_HEADER and table is not None and level == table["level"]:
+            addr = _cell_addr(payload, table["nrows"], table["ncols"])
+            table["cur"] = addr
+            if addr is not None:
+                table["cells"].setdefault(addr, "")
+        elif tag == _T_PARA_TEXT:
+            t = _para_text(payload)
+            if table is not None and level > table["level"]:
+                if table["cur"] is not None:
+                    prev = table["cells"].get(table["cur"], "")
+                    table["cells"][table["cur"]] = (prev + " " + t).strip()
+            elif table is None:
+                b.para(t)
+    if table is not None:
+        b.table(table["cells"])
+
+
+# ───────────────────────── 사진·스캔 (OCR)
+
+def load_image(path):
+    from PIL import Image
+    from .grid import ocr_grid
+    fname = os.path.basename(path)
+    grids = []
+    with Image.open(path) as im:
+        frames = getattr(im, "n_frames", 1)
+    if frames == 1:
+        return [ocr_grid(fname, 1, path)]
+    import tempfile
+    with Image.open(path) as im:                     # 여러 쪽 TIFF
+        for k in range(frames):
+            im.seek(k)
+            fd, tmp = tempfile.mkstemp(suffix=".png"); os.close(fd)
+            im.convert("RGB").save(tmp)
+            try:
+                grids.append(ocr_grid(fname, k + 1, tmp))
+            finally:
+                os.remove(tmp)
+    return grids

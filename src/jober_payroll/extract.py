@@ -249,7 +249,8 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
         return
     # 표 바깥 글자 (전치형은 뒤집기 전 격자 기준)
     if g.transposed:
-        first = next(r for r in range(1, orig.nrows + 1) if H.lookup(orig.get(r, 1)))
+        lc = _label_col(orig)
+        first = next(r for r in range(1, orig.nrows + 1) if H.lookup(orig.get(r, lc)))
     else:
         first = hdr_rows[0]
     top = [(f"제목({orig.sheet} {r}행)", _row_text(orig, r)) for r in range(1, first) if _row_text(orig, r)]
@@ -315,11 +316,19 @@ def _name_col_by_content(g, h):
     return cands[0] if len(cands) == 1 else None
 
 
+def _label_col(g):
+    """전치형(직원이 열)의 항목 이름 열. A열이 아닐 수도 있다 (앞에 빈 열·번호 열) → 금액 항목 이름이
+    가장 많은 열을 고른다. 4개 미만이면 전치형이 아님."""
+    def hits(c):
+        return sum(1 for r in range(1, g.nrows + 1)
+                   if isinstance(g.get(r, c), str) and H.lookup(g.get(r, c))
+                   and H.lookup(g.get(r, c))[0] in (H.PAY, H.DED, H.GROSS, H.NET, H.DEDTOT))
+    best = max(range(1, g.ncols + 1), key=hits, default=None)
+    return best if best is not None and hits(best) >= 4 else None
+
+
 def _looks_transposed(g):
-    col1 = sum(1 for r in range(1, g.nrows + 1)
-               if isinstance(g.get(r, 1), str) and H.lookup(g.get(r, 1))
-               and H.lookup(g.get(r, 1))[0] in (H.PAY, H.DED, H.GROSS, H.NET, H.DEDTOT))
-    return col1 >= 4
+    return _label_col(g) is not None
 
 
 def _looks_card(g):
@@ -449,9 +458,12 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year):
     workplace, wp_src = find_workplace(top + texts, g.file)
     provisional = [t for _, t in foot if re.search(r"임시|확인\s*전|가집계", t)]
 
+    totals = []   # 합계·소계 행 (직원으로 읽지 않고, 아래 _check_totals에서 검산에 쓴다)
+
     def build(cols):
         """표의 데이터 행 → [(격자 행, 레코드)], 건너뛴 행 메모."""
         out, skipped = [], []
+        totals.clear()
         section = None
         r = start
         while r <= end:
@@ -467,6 +479,7 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year):
                 r += 1
                 continue
             if _is_total(name_v) or (name_v is None and any(_is_total(v) for _, v in vals if isinstance(v, str))):
+                totals.append(r)
                 r += 1
                 continue
             if layout == "2행1인" and out and not _is_name(name_v):
@@ -500,14 +513,84 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year):
         built, skipped = build(cols)
         for r, rec in built:
             _mark_inferred(g, r, rec, inferred, unit)
+    _check_totals(g, cols, built, totals, layout, unit)
+    _check_scale(built, unit, unit_src)
     for _, rec in built:
         rec.notes.extend(rule_notes)
+        if g.kind == "ocr":       # OCR은 숫자를 잘못 읽을 수 있다 → 검산이 맞아도 자동 확정하지 않음
+            rec.questions.append("스캔본(OCR)으로 읽은 금액 — 원본 이미지와 대조 확인 필요 (OCR은 숫자를 잘못 읽을 수 있음)")
     res.skipped.extend(skipped)
     recs = [rec for _, rec in built]
     res.records.extend(recs)
     res.tables.append(TableInfo(g.sheet, layout, h, len(recs), period,
                                 note=("단위 천원" if unit == 1000 else "") + (f" · {income.value}" if income != IncomeType.WAGE else "")
                                 + (f" · 열 역할 추론 {len(inferred)}개" if inferred else "")))
+
+
+# ───────────────────────── 합계 행 검산
+#
+# 원본 표의 합계·소계 행은 직원으로 읽지 않지만 버리지도 않는다: 금액 열마다 "직원 행의 합 = 합계 행"을 대조한다.
+# - 맞으면 근거 메모만 남긴다 (행을 빠뜨리지 않았다는 파일 단위 증거).
+# - 다르면 그 구간 직원 전원을 보류한다: 빠진 직원 행(퇴사자·성명 칸 빈 행)이나 잘못 읽은 금액이 있다는 뜻인데
+#   어느 행이 틀렸는지는 모르기 때문이다. 금액을 고치지는 않는다.
+# 소계 → 총계 구조를 위해, 직전 합계 행 이후 구간의 합 또는 처음부터의 누적 합 중 하나와 맞으면 일치로 본다.
+_MONEY_ROLES = (H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET)
+
+
+def _check_totals(g, cols, built, totals, layout, unit):
+    if not totals or not built or "2행1인" in layout or "전치형" in layout:
+        return
+    money = [c for c, d in sorted(cols.items()) if d[0] in _MONEY_ROLES]
+    val = lambda r, c: parse_amount(g.get(r, c), unit_multiplier=unit).value
+    prev = 0
+    for t in sorted(totals):
+        seg = [(r, rec) for r, rec in built if prev < r < t]
+        cum = [(r, rec) for r, rec in built if r < t]
+        prev = t
+        if not cum:
+            continue
+        ok, bad = [], []
+        for c in money:
+            tv = val(t, c)
+            if tv is None:
+                continue
+            col = lambda rows: sum((val(r, c) or Decimal(0)) for r, _ in rows)
+            if not any(val(r, c) is not None for r, _ in cum):
+                continue
+            if (seg and col(seg) == tv) or col(cum) == tv:
+                ok.append(c)
+            else:
+                bad.append((c, tv, col(seg or cum)))
+        target = seg or cum
+        where = f"'{g.sheet}' {t}행" if g.sheet else f"{t}행"
+        if bad:
+            what = ", ".join(f"'{cols[c][2]}' 합계 {_w(tv)}원 · 직원 합 {_w(sv)}원" for c, tv, sv in bad[:3])
+            more = f" 외 {len(bad) - 3}열" if len(bad) > 3 else ""
+            for _, rec in target:
+                rec.questions.append(f"합계 행({where})과 직원 금액 합이 다름 — {what}{more}. "
+                                     f"빠진 직원 행이나 잘못 읽은 금액이 있는지 원본 대조 필요")
+        elif ok:
+            for _, rec in target:
+                rec.notes.append(f"합계 행 대조({where}): 금액 {len(ok)}열 모두 직원 합과 일치")
+
+
+# 단위·자릿수 상식 검사: 모든 금액이 같은 배율로 틀리면(천원 표기인데 원으로 적힘, OCR 자릿수) 검산은 그대로 맞는다.
+# 월 지급총액이 이 선을 넘으면 값은 고치지 않고 보류해 원본과 대조하게 한다.
+MONTHLY_GROSS_CEILING = Decimal(100_000_000)
+
+
+def _check_scale(built, unit, unit_src):
+    for _, rec in built:
+        a = rec.gross or rec.net
+        if a is None or a.value is None or a.value < MONTHLY_GROSS_CEILING:
+            continue
+        why = (f"제목·각주의 '천원' 표기({unit_src})로 1000배 했는데 원본 금액이 이미 원 단위일 수 있음"
+               if unit == 1000 else "자릿수를 잘못 적었거나 읽었을 수 있음")
+        rec.questions.append(f"월 지급액 {_w(a.value)}원이 1억 원 이상 — {why}. 금액 단위를 원본과 확인")
+
+
+def _w(v) -> str:
+    return f"{v:,.0f}" if v == v.to_integral_value() else f"{v:,}"
 
 
 # ───────────────────────── 처음 보는 금액 열의 역할 추론 (산술 제약)

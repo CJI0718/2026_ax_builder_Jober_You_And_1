@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import glob
 import io
 import os
 import shutil
@@ -37,6 +38,9 @@ from .schema import Status
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 RAW = os.path.join(REPO, "data", "raw")
 OUT = os.path.join(REPO, "outputs", "stress")
+FIXTURES = os.path.join(REPO, "tests", "data", "formats")
+FORMAT_LABEL = {"워드": "워드 .docx", "한글": "한글", "옛엑셀": "옛 엑셀 .xls", "표그림": "표 그림 .png",
+                "스캔사진": "스캔 사진 .png (기울임·잡티)", "스캔본": "스캔본 PDF (글자 없음)"}
 
 BASES = [
     ("카페소라결_급여대장_2026-11.csv", "가로표 csv"),
@@ -262,8 +266,9 @@ def measure(path, truth):
     c = Counter(r.status for r in recs)
     wrong = [r.employee.name for r in recs
              if r.status == Status.CONFIRMED and (_key(r) not in truth or truth[_key(r)] != _sig(r))]
+    same = sum(1 for r in recs if _key(r) in truth and truth[_key(r)] == _sig(r))
     return {"n": len(recs), "ok": c[Status.CONFIRMED], "hold": c[Status.REVIEW], "ex": c[Status.EXCLUDED],
-            "wrong": wrong, "records": recs, "skipped": res.skipped}
+            "wrong": wrong, "same": same, "records": recs, "skipped": res.skipped}
 
 
 def run(keep=False, out=OUT, quiet=False):
@@ -299,6 +304,14 @@ def run(keep=False, out=OUT, quiet=False):
     ctruth = {_key(r): _sig(r) for r in cafe.records}
     for path, label in new_formats(files):
         add("새 양식", label, path, ctruth, 5)
+    # 다른 파일 형식 (tests/data/formats, make_fixtures로 만든 것): 워드·한글·옛 엑셀·그림·스캔본
+    for path in sorted(glob.glob(os.path.join(FIXTURES, "*"))):
+        ext = os.path.splitext(path)[1].lower()
+        ocr = ext in (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp") or "스캔" in os.path.basename(path)
+        label = FORMAT_LABEL.get(os.path.basename(path).split("_")[-1].split(".")[0], ext)
+        if label == "한글":
+            label = f"한글 {ext}"
+        add("다른 형식", label + (" (OCR)" if ocr else ""), path, ctruth, 0 if ocr else 5)
 
     report = _report(rows)
     with open(os.path.join(out, "report.md"), "w", encoding="utf-8") as f:
@@ -312,11 +325,11 @@ def run(keep=False, out=OUT, quiet=False):
 
 def _report(rows):
     tot = Counter()
-    lines = ["| 배치 | 변형 | 읽은 직원 | 확정 | 보류 | 틀린 확정 | 원본 확정 |", "|---|---|---:|---:|---:|---:|---:|"]
+    lines = ["| 배치 | 변형 | 읽은 직원 | 확정 | 보류 | 틀린 확정 | 정답과 같은 값 | 원본 확정 |", "|---|---|---:|---:|---:|---:|---:|---:|"]
     for m in rows:
         zero = m["n"] == 0
         lines.append(f"| {m['group']} | {m['label']} | {'**0 (표 못 찾음)**' if zero else m['n']} | {m['ok']} | {m['hold']} | "
-                     f"{'**' + str(len(m['wrong'])) + '**' if m['wrong'] else 0} | {m['base_ok']} |")
+                     f"{'**' + str(len(m['wrong'])) + '**' if m['wrong'] else 0} | {m['same']} | {m['base_ok']} |")
         tot["files"] += 1; tot["zero"] += zero; tot["wrong"] += len(m["wrong"])
         tot["full"] += (m["ok"] >= m["base_ok"] and not zero)
     head = (f"파일 {tot['files']}개 · 틀린 확정 **{tot['wrong']}건** · 표를 못 찾음(0건) **{tot['zero']}개** · "

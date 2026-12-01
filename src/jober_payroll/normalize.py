@@ -5,10 +5,13 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 DASHES = {"-", "–", "—", "−"}
+NEG_MARKS = ("△", "▲")   # 회계 서식의 음수 표시 (예: △12,000 = -12,000)
+FLOAT_NOISE = Decimal("0.000001")  # 엑셀 수식 결과의 부동소수 잡음 (199999.99999999997 등)
 _NUM_RE = re.compile(r"^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$|^[+-]?\d+(\.\d+)?$")
 
 
@@ -31,6 +34,10 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
         return Parsed(None, "invalid", "불리언")
     if isinstance(raw, (int, float, Decimal)):
         d = Decimal(str(raw))
+        if isinstance(raw, float):
+            q = d.quantize(Decimal(1))
+            if q != d and abs(q - d) < FLOAT_NOISE:
+                return Parsed(_scale(q, unit_multiplier), "number", f"부동소수 오차 보정 {d}→{q}")
         return Parsed(_scale(d, unit_multiplier), "number")
 
     s = str(raw).strip()
@@ -43,6 +50,14 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
 
     note = []
     neg = False
+    t = unicodedata.normalize("NFKC", s)
+    if t != s:                      # 전각 숫자·쉼표·원화 기호 (１２，０００ → 12,000)
+        note.append("전각 문자 정리")
+        s = t
+    s = s.replace("−", "-")
+    if s[:1] in NEG_MARKS:
+        note.append(f"'{s[0]}' 음수 표시")
+        neg, s = True, s[1:].strip()
     if s.startswith("(") and s.endswith(")"):
         neg, s = True, s[1:-1].strip()
         note.append("괄호 음수")
@@ -61,6 +76,8 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
     except InvalidOperation:
         return Parsed(None, "invalid", f"변환 실패: {raw!r}")
     if neg:
+        if d < 0:
+            return Parsed(None, "invalid", f"음수 표시가 겹침: {raw!r}")
         d = -d
     return Parsed(_scale(d, unit_multiplier), "number", ", ".join(note))
 

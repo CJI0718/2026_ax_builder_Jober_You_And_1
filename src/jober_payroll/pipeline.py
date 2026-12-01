@@ -15,7 +15,8 @@ from .extract import FileResult, extract_file
 from .schema import PayrollRecord, Status
 from .verify import legal_checklist, verify_all, won
 
-SUPPORTED = (".xlsx", ".xlsm", ".csv", ".pdf")
+SUPPORTED = (".xlsx", ".xlsm", ".csv", ".pdf", ".xls", ".docx", ".hwpx", ".hwp",
+             ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
 
 
 def process_file(path: str, store=None) -> FileResult:

@@ -28,7 +28,7 @@
 {% if inquiry.n %}<a class="btn ghost" href="{{ url_for('inquiry', key=key) }}">사무소 확인 요청문 ({{ inquiry.n }}건)</a>{% endif %}
 <details class="card filever"><summary>고친 급여대장을 받았나요? — 새 버전으로 교체 · 이 파일 빼기</summary>
   <form action="{{ url_for('file_replace', key=key) }}" method="post" enctype="multipart/form-data" class="mini">
-    <label class="btn small">새 버전 파일 고르기 <input type="file" name="file" accept=".xlsx,.csv,.pdf" hidden onchange="this.closest('form').querySelector('.fname').textContent=this.files[0]?.name||''"></label>
+    <label class="btn small">새 버전 파일 고르기 <input type="file" name="file" accept=".xlsx,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" hidden onchange="this.closest('form').querySelector('.fname').textContent=this.files[0]?.name||''"></label>
     <span class="fname small muted"></span>
     <input name="reason" placeholder="사유 (예: 세무사 확정본 회신)" size="26">
     <button class="btn small" onclick="return this.form.file.files.length ? confirm('이 파일을 새 버전으로 바꿀까요? 처음부터 다시 읽고, 이전 버전에 했던 조치는 새 파일에 적용하지 않아요.') : (alert('새 버전 파일을 골라 주세요.'), false)">교체</button>
