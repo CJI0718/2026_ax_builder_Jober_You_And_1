@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body class="mbody">
+<div class="mapp">
+  <header class="mhead"><a class="mback" href="{{ url_for('mobile.home') }}" aria-label="홈으로">←</a><b>수정본 비교</b><span class="mco">{{ month }}</span></header>
+  <main class="mhome">
+    <p class="small muted">이전 판 {{ rev.old_file }} → 수정본 {{ rev.new_file }}. 직원은 이름+생년월일(또는 사번)로 맞춰 비교했어요 — 행 순서는 보지 않아요.</p>
+
+    {% if rev.asked %}
+    <div class="msec">문의했던 것</div>
+    {% for t in rev.asked %}<section class="mtodo"><div class="mtodo-b">{{ t }}</div></section>{% endfor %}
+    {% endif %}
+
+    {% if rev.unasked %}
+    <div class="msec">문의와 별개로 바뀐 것</div>
+    {% for c in rev.unasked if c.label not in ('지급 계', '공제 계', '실지급액') %}
+    <section class="mtodo alert">
+      <div class="mtodo-t">{{ c.name }} · {{ c.label }}</div>
+      <div class="mtodo-b"><s class="muted">{{ won(c.old) }}원</s> → <b>{{ won(c.new) }}원</b>{% if c.src %} <span class="small muted">[수정본 원본 {{ c.src }}]</span>{% endif %}</div>
+    </section>
+    {% endfor %}
+    {% set tot = rev.unasked|selectattr('label', 'in', ['지급 계', '공제 계', '실지급액'])|list %}
+    {% if tot %}<p class="small muted">그래서 합계도 바뀌었어요: {% for c in tot %}{{ c.name }} {{ c.label }} {{ won(c.old) }} → {{ won(c.new) }}원{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
+    {% for rid, sl in rows.items() %}{% if sl %}
+    <p class="small muted">수정본 {{ sl.row }}행 (가운데 줄) · 바뀐 칸은 테두리</p>
+    <div class="mrowtbl"><table>
+      <thead><tr><th></th>{% for h in sl.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for r in sl.rows %}<tr class="{{ 'me' if r.me }}"><th>{{ r.r }}</th>{% for v in r.cells %}<td class="{{ 'chg' if r.me and (sl.head[loop.index0] or '').replace(' ', '') in hl }}">{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table></div>
+    {% endif %}{% endfor %}
+    {% endif %}
+
+    {% if rev.removed %}
+    <div class="msec">수정본에서 빠진 행</div>
+    {% for x in rev.removed %}
+    <section class="mtodo"><div class="mtodo-t">{{ x.name }}</div>
+      {% if x.slice %}<div class="mrowtbl"><table>
+        <thead><tr><th></th>{% for h in x.slice.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for r in x.slice.rows %}<tr class="{{ 'me' if r.me }}"><th>{{ r.r }}</th>{% for v in r.cells %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table></div><p class="small muted">이전 판 {{ x.slice.row }}행</p>{% endif %}
+    </section>
+    {% endfor %}
+    {% endif %}
+
+    {% if rev.added %}
+    <div class="msec">수정본에 새로 생긴 행</div>
+    {% for x in rev.added %}<section class="mtodo"><div class="mtodo-b">{{ x.name }} <a class="mlink" href="{{ url_for('mobile.row', rid=x.rid) }}">원본 한 줄 보기 →</a></div></section>{% endfor %}
+    {% endif %}
+
+    {% if rev.sent_affected %}
+    <div class="mnote">이미 보낸 명세서 중 {{ rev.sent_affected|length }}명이 바뀌었어요. <a href="{{ url_for('mobile.confirm', period=rev.period) }}">정정본 보낼 사람 확인 →</a></div>
+    {% endif %}
+  </main>
+</div>
+<script>
+document.querySelectorAll('.mrowtbl').forEach(function (w) {
+  var c = w.querySelector('.chg'); if (c) w.scrollLeft = Math.max(0, c.offsetLeft - w.clientWidth / 2);
+});
+</script>
+</body>
+</html>

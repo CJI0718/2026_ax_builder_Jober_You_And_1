@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>자버 급여 비서</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body class="mbody">
+{% macro act(c, mid='', back='') -%}
+<form action="{{ url_for('mobile.act') }}" method="post">
+  <input type="hidden" name="action" value="{{ c.action }}">{% if mid %}<input type="hidden" name="mid" value="{{ mid }}">{% endif %}
+  <input type="hidden" name="label" value="{{ c.label }}"><input type="hidden" name="args" value='{{ c.args|tojson }}'>
+  {% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}
+  <button class="chip{% if c.dark %} dark{% endif %}">{{ c.label }}</button>
+</form>
+{%- endmacro %}
+<div class="mapp">
+  <header class="mhead">
+    {% if view == 'chat' and stage == 'ready' %}<a class="mback" href="{{ url_for('mobile.home') }}" aria-label="홈으로">←</a>{% endif %}
+    <b>{{ '대화 기록' if view == 'chat' and stage == 'ready' else '자버 급여' }}</b>{% if not (view == 'chat' and stage == 'ready') %}<span class="hrtag">인사관리</span>{% endif %}
+    <span class="mco">{{ m.profile.company or '' }}</span>
+    <details class="mmenu">
+      <summary aria-label="메뉴"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+      <div class="mmenu-panel">
+        {% if view == 'chat' and stage == 'ready' %}
+        <a class="mmenu-item" href="{{ url_for('mobile.home') }}">홈<span>이번 달 · 할 일</span></a>
+        {% else %}
+        <a class="mmenu-item" href="{{ url_for('mobile.home', v='chat') }}#end">대화 기록<span>비서와 주고받은 말 전체</span></a>
+        {% endif %}
+        {% if stage == 'ready' %}
+        <a class="mmenu-item" href="{{ url_for('mobile.archive') }}">보관함<span>몇 월에 무엇을 받고 보냈는지 · 연말정산</span></a>
+        <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mmenu-item">
+          <label>급여대장 직접 올리기<span>메일로 안 온 파일 · xlsx·csv·pdf</span>
+            <input type="file" name="file" multiple accept=".xlsx,.csv,.pdf" onchange="this.form.submit()" hidden></label>
+        </form>
+        {% endif %}
+        <a class="mmenu-item" href="{{ url_for('home_root', pick=1) }}">PC 화면<span>원본과 나란히 확인 · 회사 설정</span></a>
+        <div class="mmenu-demo">
+          <b>시연 조작</b>
+          {% if stage == 'ready' and demo_next %}
+          <form action="{{ url_for('mobile.act') }}" method="post"><input type="hidden" name="action" value="next_mail"><input type="hidden" name="args" value="{}">
+            <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
+            <button class="chip">세무사 메일 도착 ({{ demo_next }})</button></form>
+          {% endif %}
+          <form action="{{ url_for('mobile.reset') }}" method="post" onsubmit="return confirm('모바일 비서 대화·설정과, 이 회사로 받은 파일·규칙·발송 기록을 지우고 처음부터 할까요?')">
+            <button class="chip">처음부터</button></form>
+          <p class="small muted">데모카페(가상) · 메일 연결·알림톡은 모의</p>
+        </div>
+      </div>
+    </details>
+  </header>
+
+  {% if view == 'home' %}
+  <main class="mhome">
+    {% for n in notes %}<div class="mnote" role="status">{{ n.text }}{% if n.link %} <a href="{{ n.link.href }}">{{ n.link.label }} →</a>{% endif %}</div>{% endfor %}
+
+    {% set al = todos|selectattr('type', 'equalto', 'alert')|list %}
+    {% if al %}
+    <a class="malert" href="#todo">
+      <b>{% if al|map(attribute='period')|unique|list|length == 1 %}{{ al[0].period[5:]|int }}월 급여대장, {% endif %}평소와 다른 점 {{ al|length }}가지</b>
+      <span>{% for t in al[:3] %}· {% if al|map(attribute='period')|unique|list|length > 1 %}{{ t.period[5:]|int }}월 {% endif %}{{ t.a.title }}<br>{% endfor %}{% if al|length > 3 %}· 외 {{ al|length - 3 }}가지<br>{% endif %}</span>
+      <span class="small">확인 전에는 명세서를 보내지 않아요 ↓</span>
+    </a>
+    {% endif %}
+
+    {% if hero %}
+    <section class="mhero tone-{{ hero.tone }}">
+      <a class="mhero-top" href="{{ url_for('mobile.month', period=hero.period) }}">
+        <span class="mhero-k">{{ hero.year }}년 {{ hero.label }} 급여 · {{ hero.n }}명</span>
+        <span class="mhero-v">{{ hero.amount }}</span>
+        <span class="mhero-s">{{ hero.state }}</span>
+      </a>
+      {% if hero.buttons or hero.link %}
+      <div class="mchips">
+        {% for c in hero.buttons %}{{ act(c) }}{% endfor %}
+        {% if hero.link %}<a class="chip{% if hero.link.big %} dark mbig{% endif %}" href="{{ hero.link.href }}">{{ hero.link.label }}</a>{% endif %}
+      </div>{% endif %}
+    </section>
+    {% else %}
+    <section class="mhero tone-gray"><span class="mhero-k">아직 받은 급여대장이 없어요</span><span class="mhero-s">메일이 오면 여기에 이번 달이 보여요</span></section>
+    {% endif %}
+
+    <div class="msec" id="todo">할 일 {{ todos|length }}</div>
+    {% for t in todos %}
+      {% if t.type == 'alert' %}{% set a = t.a %}
+      <section class="mtodo alert">
+        <div class="mtodo-t">{{ '명세서 대상 확인' if a.kind == 'noid' else '평소와 다른 점' }} · {{ t.period[5:]|int }}월</div>
+        <div class="mtodo-b"><b>{{ a.title }}</b><br>{{ a.detail }}</div>
+        <div class="mchips">
+          {% if a.kind == 'noid' %}
+          <a class="chip" href="{{ url_for('mobile.row', rid=a.rid) }}">원본 한 줄 보기</a>
+          <a class="chip dark" href="{{ url_for('mobile.ask', period=t.period, code=a.code) }}">급여대장 작성처에 물어보기</a>
+          {% else %}
+          {% if a.roster %}{{ act({'label': '번호 넣기 (시연용)', 'action': 'alert_roster', 'args': {'period': t.period, 'code': a.code}, 'dark': True}) }}{% endif %}
+          {{ act({'label': '맞아요', 'action': 'alert_ok', 'args': {'period': t.period, 'code': a.code}, 'dark': not a.roster}) }}
+          <a class="chip" href="{{ url_for('mobile.ask', period=t.period, code=a.code) }}">작성처에 물어보기</a>
+          {% endif %}
+        </div>
+        {% if a.rid and a.kind != 'noid' %}<a class="mlink" href="{{ url_for('mobile.row', rid=a.rid) }}">원본 한 줄 보기 →</a>{% endif %}
+      </section>
+      {% elif t.type == 'msg' %}
+      <section class="mtodo{{ ' rev' if t.m.kind == 'revision' }}">
+        <div class="mtodo-t">{{ {'question': '확인이 필요해요', 'revision': '수정본 도착'}.get(t.m.kind, '보내기 전에 확인') }}</div>
+        <div class="mtodo-b">{{ t.m.text }}</div>
+        <div class="mchips">{% for c in t.m.chips %}{{ act(c, t.m.id) }}{% endfor %}</div>
+        {% if t.m.link %}<a class="mlink" href="{{ t.m.link.href }}">{{ t.m.link.label }} →</a>{% endif %}
+      </section>
+      {% else %}{% set d = t.d %}
+      <section class="mtodo dispute">
+        <div class="mtodo-t">이의제기 #{{ d.no }} · {{ d.name }} · {{ d.period[5:]|int }}월 <span class="mtag">{{ d.status }}</span></div>
+        <div class="mtodo-b">{{ d.label }}{% if d.text and d.text != d.label %} — “{{ d.text }}”{% else %} <span class="small muted">(내용은 안 적음)</span>{% endif %}</div>
+        <div class="small muted">{% if d.mailed %}{{ d.office }}에 메일 보냄 (담당자가 직접){% else %}담당자에게만 왔어요 · 세무사에게 물을지는 직접 정해요{% endif %}</div>
+        <div class="mchips">
+          <a class="chip{% if not d.mailed %} dark{% endif %}" href="{{ url_for('mobile.dispute_mail', no=d.no) }}">{{ '세무사 메일 다시 보기' if d.mailed else '세무사에게 메일 쓰기' }}</a>
+          {% if d.status == '접수' %}{{ act({'label': '확인 중', 'action': 'dispute_status', 'args': {'no': d.no, 'status': '확인 중'}, 'dark': False}) }}{% endif %}
+          {{ act({'label': '정정 완료 · 다시 알림', 'action': 'dispute_status', 'args': {'no': d.no, 'status': '정정 완료'}, 'dark': d.mailed}) }}
+        </div>
+      </section>
+      {% endif %}
+    {% else %}
+      <p class="mempty">지금 하실 일은 없어요. 메일이 오면 제가 먼저 읽어 둘게요.</p>
+    {% endfor %}
+
+    {% if waits %}
+    <div class="msec">작성처 답변 대기 {{ waits|length }}</div>
+    {% for w in waits %}
+    <section class="mwait">
+      <div class="mtodo-t">{{ w.period[5:]|int }}월 · {{ w.to }}에 물어봄{% if w.at %} · {{ w.at[5:10]|replace('-', '/') }}{% endif %}</div>
+      <div class="mtodo-b">{{ w.title }}</div>
+      <div class="mchips">
+        {% if w.code %}{{ act({'label': '답 받았어요 · 맞아요', 'action': 'alert_ok', 'args': {'period': w.period, 'code': w.code}, 'dark': False}) }}{% endif %}
+        {% if w.dispute %}{{ act({'label': '정정 완료 · 다시 알림', 'action': 'dispute_status', 'args': {'no': w.dispute, 'status': '정정 완료'}, 'dark': False}) }}{% endif %}
+        {% if w.rid %}<a class="chip" href="{{ url_for('mobile.row', rid=w.rid) }}">원본 한 줄</a>{% endif %}
+      </div>
+      <p class="small muted">수정본이 오면 이 건이 어떻게 됐는지 먼저 알려 드려요.</p>
+    </section>
+    {% endfor %}
+    {% endif %}
+
+    {% if past %}
+    <div class="msec">지난 달</div>
+    <div class="mpast">
+      {% for b in past %}
+      <a class="mpast-b" href="{{ url_for('mobile.month', period=b.period) }}"><b>{{ b.label }}</b><span>{{ b.amount }}</span><span class="muted">{{ b.state }}</span></a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </main>
+  {% else %}
+  <main class="mchat" id="chat">
+    {% for x in m.messages %}
+    <div class="mrow {{ x.who }}">
+      <div class="mbubble">{{ x.text }}</div>
+      {% if x.link %}<a class="mlink" href="{{ x.link.href }}">{{ x.link.label }} →</a>{% endif %}
+      {% if x.chips %}
+      <div class="mchips">
+        {% for c in x.chips %}
+        <form action="{{ url_for('mobile.act') }}" method="post">
+          <input type="hidden" name="action" value="{{ c.action }}"><input type="hidden" name="mid" value="{{ x.id }}">
+          <input type="hidden" name="label" value="{{ c.label }}"><input type="hidden" name="args" value='{{ c.args|tojson }}'>
+          <input type="hidden" name="back" value="chat">
+          <button class="chip{% if c.dark %} dark{% endif %}" {% if x.used %}disabled{% endif %}>{{ c.label }}</button>
+        </form>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <div id="end"></div>
+  </main>
+  {% endif %}
+
+  <form class="minput" action="{{ url_for('mobile.say') }}" method="post" id="sayform">
+    <input type="hidden" name="voice" id="voice" value="">
+    <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
+    <input name="text" id="saytext" autocomplete="off" placeholder="{{ '말하거나 입력하세요 (예: 10월 얼마 나갔어?)' if stage == 'ready' else '위 버튼으로 차례로 설정해요' }}" aria-label="비서에게 말하기">
+    <button type="button" class="mmic" id="mic" aria-label="음성으로 말하기">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0"></path><path d="M12 18v3"></path></svg>
+    </button>
+  </form>
+</div>
+<script>
+var chat = document.getElementById('chat'); if (chat) chat.scrollTop = 1e9;
+(function () {
+  const mic = document.getElementById('mic'), box = document.getElementById('saytext'), form = document.getElementById('sayform');
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  mic.addEventListener('click', function () {
+    if (!SR) { box.focus(); box.placeholder = '이 브라우저는 음성 인식을 못 해요 — 입력해 주세요'; return; }
+    const r = new SR(); r.lang = 'ko-KR'; r.interimResults = false;
+    mic.classList.add('on'); box.placeholder = '듣는 중… 말해 보세요';
+    r.onresult = function (e) { box.value = e.results[0][0].transcript; document.getElementById('voice').value = '1'; form.submit(); };
+    r.onend = function () { mic.classList.remove('on'); };
+    r.onerror = function () { mic.classList.remove('on'); box.placeholder = '잘 못 들었어요 — 다시 눌러 주세요'; };
+    r.start();
+  });
+})();
+document.querySelectorAll('.mnote').forEach(function (n) { setTimeout(function () { n.classList.add('fade'); }, 6000); });
+</script>
+</body>
+</html>

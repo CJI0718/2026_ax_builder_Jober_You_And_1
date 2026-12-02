@@ -4,7 +4,7 @@
 사업장: 가상 '데모카페'. 달을 다르게 해서 같은 사업장에서 위임 규칙이 다음 달에 붙는 장면을 보여 준다.
 금액은 원본 금액을 그대로 쓰거나, 더한 만큼 지급계·실지급액도 같이 올린다 (검산이 맞게).
 
-사용: python data/demo/make_demo.py   → data/demo/*.csv 6개를 다시 만든다
+사용: python data/demo/make_demo.py   → data/demo/*.csv 7개를 다시 만든다
 설명: data/demo/README.md
 """
 import csv
@@ -82,6 +82,16 @@ def main():
     fake = blank(HEADER, **{"성명": "테스트", "기본급": "1,000", "지급액 계": "1,000", "공제액 계": "0", "실수령액": "1,000"})
     memo = blank(HEADER, **{"성명": "메모: 12월 인상 예정", "기본급": "3,000,000"})
     made.append(write("데모카페_급여대장_2026-11_잘못들어간값.csv", [title(11), HEADER] + b5[:-1] + [fake, memo] + b5[-1:]))
+    # ⑤-b 11월 수정본: 작성처가 '테스트' 줄을 지우면서, 문의와 별개로 윤동우 식대를 100,000 → 150,000으로 고침
+    #      (식대는 월 20만 원 비과세 범위 안이라 공제는 그대로 둠 — 시연용 가상 수정)
+    fi = HEADER.index("식대")
+    b5b = []
+    for r in b5:
+        if r[0] in ("윤동우", "합계"):
+            r = add_to(r, HEADER, None, 50000)
+            r[fi] = f"{int(r[fi].replace(',', '')) + 50000:,}"
+        b5b.append(r)
+    made.append(write("데모카페_급여대장_2026-11b_수정본.csv", [title(11), HEADER] + b5b[:-1] + [memo] + b5b[-1:]))
     # ⑥ '월정급'(숫자 근거로 기본급) · '중식대'(글자 근거만 → 미리 선택 안 함)
     made.append(write("데모카페_급여대장_2026-12_월정급_중식대.csv",
                       [title(12), renamed(("기본급", "월정급"), ("식대", "중식대"))] + BODY))

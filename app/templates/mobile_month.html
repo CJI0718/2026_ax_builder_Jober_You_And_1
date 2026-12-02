@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ period[:4] }}년 {{ label }} 급여</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body class="mbody">
+<div class="mapp">
+  <header class="mhead"><a class="mback" href="{{ url_for('mobile.home') }}" aria-label="홈으로">←</a><b>{{ period[:4] }}년 {{ label }}</b><span class="mco">{{ wp }}</span></header>
+  <main class="mhome">
+    <section class="mhero tone-gray">
+      <span class="mhero-k">실지급 합계 · {{ s.ok|length + s.hold|length }}명</span>
+      <span class="mhero-v">{{ amount }}</span>
+      <span class="mhero-s">{{ b.state if b else '' }}{% if s.dates %} · 지급일 {{ s.dates[0] }}{% endif %}</span>
+    </section>
+
+    <div class="msec">직원</div>
+    <div class="mlist">
+      {% for x in rows %}
+      <a class="mlist-row" href="{{ x.href }}">
+        <span><b>{{ x.r.employee.name }}</b>{% if x.r.employee.birth %} <span class="small muted">{{ x.r.employee.birth }}</span>{% endif %}
+          {% if x.r.status.value != '확정' %}<span class="mtag">{{ '확인 필요' if x.r.status.value == '보류' else '명세서 대상 아님' if x.r.status.value == '제외' else x.r.status.value }}</span>{% endif %}
+          {% if x.disp %}<span class="mtag warn">이의 {{ x.disp }}</span>{% endif %}</span>
+        <span>{{ x.net }} ›</span>
+      </a>
+      {% endfor %}
+    </div>
+
+    <div class="msec">이 달에 있었던 일</div>
+    <ol class="mevents">
+      {% for at, what in events %}<li><span class="muted">{{ at[5:10]|replace('-', '/') }} {{ at[11:16] }}</span> {{ what }}</li>
+      {% else %}<li class="muted">기록이 없어요.</li>{% endfor %}
+    </ol>
+    <a class="chip" href="/c/{{ wp|urlencode }}/{{ period }}/send">PC에서 명세서 목록 보기</a>
+  </main>
+</div>
+</body>
+</html>

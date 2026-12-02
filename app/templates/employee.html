@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ rec.period[:4] if rec.period else '' }}년 {{ rec.period[5:]|int if rec.period else '' }}월 임금명세서</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body class="mbody">
+<div class="mapp emp">
+  <header class="mhead"><b>{{ cfg.display_name or rec.workplace }}</b><span class="mco">알림톡 (모의)</span></header>
+  <main class="mchat">
+  {% if mode == 'done' %}
+    <div class="edone">
+      <div class="echeck">✓</div>
+      <b>보냈어요</b>
+      {% set d = disputes|last %}
+      <p>회사 급여 담당자에게 전달했어요.<br>확인되면 알림톡으로 알려 드려요.</p>
+      <p class="muted">“{{ d.text }}” · 접수번호 #{{ d.no }}</p>
+      <a class="chip" href="{{ url_for('mobile.employee', token=token) }}">명세서로 돌아가기</a>
+    </div>
+  {% elif mode == 'dispute' %}
+    <h1 class="etitle">무엇이 이상한가요?</h1>
+    <form action="{{ url_for('mobile.dispute', token=token) }}" method="post" class="eform">
+      {% for c, label, both in types %}
+      <label class="etype"><input type="radio" name="code" value="{{ c }}" {% if loop.first %}checked{% endif %}>
+        <span><b>{{ label }}</b></span></label>
+      {% endfor %}
+      <textarea name="text" rows="4" placeholder="무엇이 이상한지 짧게 적어 주세요 (예: 식대가 빠진 것 같아요)"></textarea>
+      <p class="small muted">보낸 내용은 회사 급여 담당자에게만 전달돼요. 세금 계산처럼 사무소 확인이 필요하면 담당자가 물어봐요.</p>
+      <button class="btn">이의제기 보내기</button>
+      <a class="chip" href="{{ url_for('mobile.employee', token=token) }}">취소</a>
+    </form>
+  {% else %}
+    {% if a.kind == '정정 안내' %}<div class="flash ok">정정된 명세서예요. 확인해 주세요.</div>{% endif %}
+    <h1 class="etitle">{{ rec.period[:4] }}년 {{ rec.period[5:]|int }}월 임금명세서</h1>
+    <p class="small muted">{{ cfg.display_name or rec.workplace }} · {{ rec.employee.name }} · {{ rec.employee.birth or '' }} · 지급일 {{ rec.pay_date or '—' }}</p>
+    <div class="ecard"><b>지급</b>
+      {% for i in pays %}<div class="eline"><span>{{ i.name_std or i.name_raw }}</span><span>{{ i.amount.value|won }}</span></div>{% endfor %}
+      <div class="eline sum"><span>지급 계</span><span>{{ rec.gross.value|won if rec.gross else '—' }}</span></div></div>
+    <div class="ecard"><b>공제</b>
+      {% for i in deds %}<div class="eline"><span>{{ i.name_std or i.name_raw }}</span><span>{{ i.amount.value|won }}</span></div>{% endfor %}
+      <div class="eline sum"><span>공제 계</span><span>{{ rec.deduction_total.value|won if rec.deduction_total else '—' }}</span></div></div>
+    <div class="enet"><span>실지급액</span><b>{{ rec.net.value|won if rec.net else '—' }}원</b></div>
+    {% for i in calc %}<p class="small muted">계산방법 · {{ i.name_std or i.name_raw }}: {{ i.calc_basis }}</p>{% endfor %}
+    {% for d in disputes %}<div class="ecard"><b>이의제기 #{{ d.no }} · {{ d.status }}</b><div class="small">{{ d.label }} — “{{ d.text }}”</div>
+      <div class="small muted">{% for h in d.history %}{{ h.at[5:16]|replace('T', ' ') }} {{ h.what }}{% if not loop.last %} → {% endif %}{% endfor %}</div></div>{% endfor %}
+    <a class="btn ghost eblock" href="{{ url_for('mobile.employee', token=token, v='dispute') }}">이상해요 · 이의제기</a>
+  {% endif %}
+  </main>
+</div>
+</body>
+</html>

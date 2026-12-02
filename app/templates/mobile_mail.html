@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body class="mbody">
+<div class="mapp">
+  <header class="mhead"><a class="mback" href="{{ back }}" aria-label="뒤로">←</a><b>{{ head }}</b><span class="mco">{{ sub }}</span></header>
+  <main class="mhome">
+    <div class="mnote">{{ note }}</div>
+        <form method="post" class="eform" id="mailform">
+      <label class="small muted">받는 사람 ({{ mail.office }})</label>
+      <input name="to" id="mto" value="{{ mail.to }}" placeholder="메일 주소 (회사 설정에 넣어 두면 자동으로 채워져요)" class="minp">
+      <label class="small muted">제목</label>
+      <input name="subject" id="msub" value="{{ mail.subject }}" class="minp">
+      <label class="small muted">내용</label>
+      <textarea name="body" id="mbody" rows="18">{{ mail.body }}</textarea>
+      <a class="btn" id="mailto" href="#">메일 앱에서 열기</a>
+      <button type="button" class="chip" id="copy">내용 복사</button>
+      <button class="chip dark">보냈어요 · 기록 남기기</button>
+      <p class="small muted">{{ foot }}</p>
+    </form>
+  </main>
+</div>
+<script>
+(function () {
+  var to = document.getElementById('mto'), sub = document.getElementById('msub'), body = document.getElementById('mbody');
+  document.getElementById('mailto').addEventListener('click', function (e) {
+    e.preventDefault();
+    location.href = 'mailto:' + encodeURIComponent(to.value.trim()) + '?subject=' + encodeURIComponent(sub.value) + '&body=' + encodeURIComponent(body.value);
+  });
+  document.getElementById('copy').addEventListener('click', function () {
+    var t = '제목: ' + sub.value + '\n\n' + body.value, b = this;
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { b.textContent = '복사했어요 ✓'; },
+      function () { body.select(); document.execCommand('copy'); b.textContent = '복사했어요 ✓'; });
+  });
+})();
+</script>
+</body>
+</html>

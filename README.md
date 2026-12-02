@@ -23,7 +23,7 @@
 ## 폴더
 | 경로 | 내용 |
 |---|---|
-| `data/demo/` | 시연용 변형 급여대장 6개 (처음 보는 헤더·잘못 들어간 값) — [설명](data/demo/README.md) |
+| `data/demo/` | 시연용 변형 급여대장 7개 (처음 보는 헤더·잘못 들어간 값·11월 수정본) — [설명](data/demo/README.md) |
 | `data/raw/` | 과제 배포 가상 급여대장 15개 (운영진 배포, "가상이라 AI 도구 사용 가능") |
 | `docs/` | 과제 정의, 양식 분석, 임금명세서 기재사항, 일정·질문, 결정 기록 |
 | `docs/07_킥오프_요약.md` | 👉 **킥오프(11/17) 요약** — 평가 관점, 일정, 차별점 힌트, 질문 대응표 (전사본은 `docs/kickoff/`) |
@@ -35,8 +35,8 @@
 | `docs/06_킥오프_질문정리.md` | 👉 **킥오프 전 필독** — 기업에 물을 질문 16개, 이유, 용어 풀이, 답 메모 칸 |
 | `docs/gpt_handoff/` | GPT로 진행한 파서 실험 인계 (실험노트·계획·집계) |
 | `src/jober_payroll/` | 파서 패키지: `grid`(파일→격자) · `headers`(헤더 사전) · `context`(귀속월·지급일·단위) · `extract`(표 찾기→레코드) · `verify`(검산·계산방법·판정) · `pipeline` · `review`(ver1 담당자 조치·위임 규칙·이력) · `std_items`(표준 항목 schema) · `suggest`(처음 보는 항목 후보) · `header_ai`(AI 후보, 기본 꺼짐) · `eval_headers`(후보 top-3 평가) |
-| `tests/` | pytest — `test_raw15.py`가 15개 시험 데이터 회귀 기준, `test_unseen_formats.py`가 처음 보는 양식 변형(틀린 확정 0), `test_offices.py`가 작성처 감지·사무소 역할, `test_std_items.py`가 schema·후보·열 위임 규칙 |
-| `app/` | 시연 웹 (Flask), **급여 담당자 기준**: 회사 고르기 → 홈(진행 단계·오늘 할 일) · 자료함 · 확인(검토·수정, 원본 나란히) · 명세서·발송 · 회사 설정. `/admin`은 운영자·시험 보기(파일 전체) |
+| `tests/` | pytest — `test_raw15.py`가 15개 시험 데이터 회귀 기준, `test_unseen_formats.py`가 처음 보는 양식 변형(틀린 확정 0), `test_offices.py`가 작성처 감지·사무소 역할, `test_std_items.py`가 schema·후보·열 위임 규칙, `test_mobile.py`가 모바일 비서 흐름(초기 설정→메일→질문·규칙→발송→이의제기) |
+| `app/` | 시연 웹 (Flask), **급여 담당자 기준**: 회사 고르기 → 홈(진행 단계·오늘 할 일) · 자료함 · 확인(검토·수정, 원본 나란히) · 명세서·발송 · 회사 설정. `/admin`은 운영자·시험 보기(파일 전체). **`/m` 모바일 급여 비서**(초기 설정은 대화, 평소엔 이번 달 카드·할 일 카드·지난 달 / ☰ 메뉴: 대화 기록·보관함(연도별 겹친 월 폴더·이름·달 검색·연말정산)·급여대장 직접 올리기 / 평소와 다른 점 알림(지난달 비교, 확인 전 발송 보류) / 수정본 비교(문의한 건의 결과·묻지 않은 변경·원본 한 줄, 직원별 보낸 판 기록·정정본) / [발송 대상 확인] 후 사람이 마지막 발송 / 이의제기 → 세무사 메일 초안 / 음성), `/e/<token>` 직원 명세서·이의제기 (`app/mobile.py`, `src/jober_payroll/assistant.py`) |
 | `docs/16_표준항목_schema.md` | 👉 **표준 항목 schema와 법적 근거** — 항목별 조문(4대보험·세금 원천공제 포함), 성격 표시가 바꾸는 검사, 처음 보는 지급 항목 → 후보 → 위임 규칙 |
 | `docs/14_ver1_기획.md` | 👉 **ver1** — 위임(delegation) 설계, 보류 사유별 조치, 지키는 선, 시연 장면 |
 | `outputs/` | 로컬 산출물 (git 제외) — `결과/<사업장>/<귀속월>/`에 명세서 PDF·급여데이터 xlsx·json, `send_log.jsonl`(모의 발송 이력), `uploads/` |
@@ -46,6 +46,7 @@
 pip install -r requirements.txt
 python app/run.py            # → http://127.0.0.1:5000 (회사 고르기 → 그 회사·그 달의 급여 업무 화면)
 python app/run.py --samples  # data/raw 시험 급여대장 15개를 미리 불러온 상태로 시작
+# 모바일 비서: http://127.0.0.1:5000/m  (폰 크기로 보기, ☰ 메뉴 '시연 조작'에서 세무사 메일 도착·처음부터)
 pytest                       # 회귀 테스트 (15개 시험 데이터 + ver1 검토 시나리오 + 처음 보는 양식 변형)
 python -m jober_payroll.pipeline data/raw   # 화면 없이 처리 결과 요약
 python -m jober_payroll.eval_headers       # 처음 보는 지급 헤더 후보 top-1·top-3 (낱말 방식, --ai는 Claude 연결 시)

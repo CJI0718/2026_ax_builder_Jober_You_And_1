@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>알림톡 받은 직원 · {{ month }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body class="mbody">
+<div class="mapp emp">
+  <header class="mhead"><b>{{ month }} 알림톡</b><span class="mco">시연용 · 실제로는 각자 휴대폰</span></header>
+  <main class="mchat">
+    {% for t, a in rows %}
+    <div class="ekakao">
+      <div class="ekakao-h">알림톡 도착 · {{ a.at[5:16]|replace('T', ' ') }}</div>
+      <div class="ekakao-b">{{ a.name }}님, {{ month }} {{ '정정된 ' if a.kind == '정정 안내' else '' }}임금명세서가 도착했어요.</div>
+      <div class="ekakao-a"><a class="chip dark" href="{{ url_for('mobile.employee', token=t) }}">명세서 보기</a>
+        <a class="chip" href="{{ url_for('mobile.employee', token=t, v='dispute') }}">이상해요 · 이의제기</a></div>
+    </div>
+    {% else %}<p class="muted">아직 보낸 알림톡이 없어요.</p>{% endfor %}
+    <a class="chip" href="{{ url_for('mobile.home') }}#end">← 비서로 돌아가기</a>
+  </main>
+</div>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body class="mbody">
+<div class="mapp">
+  <header class="mhead"><a class="mback" href="{{ back }}" aria-label="뒤로">←</a><b>원본 한 줄</b><span class="mco">{{ month }} · {{ rec.employee.name }}</span></header>
+  <main class="mhome">
+    {% if sl %}
+    <p class="small muted">{{ sl.file }} · {{ sl.row }}행 (가운데 줄). 좌우로 밀어 볼 수 있어요.</p>
+    <div class="mrowtbl"><table>
+      <thead><tr><th></th>{% for h in sl.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for r in sl.rows %}<tr class="{{ 'me' if r.me }}"><th>{{ r.r }}</th>{% for v in r.cells %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table></div>
+    <div class="msec">이 행에 적힌 값 (빈칸은 뺌)</div>
+    <div class="mconf">{% for h, v in sl.mine %}<div class="mconf-r"><span>{{ h or '(열 제목 없음)' }}</span><b>{{ v }}</b></div>{% endfor %}</div>
+    {% else %}
+    <p class="mempty">원본 줄을 찾지 못했어요. PC 화면에서 확인해 주세요.</p>
+    {% endif %}
+    <div class="mchips"><a class="chip" href="/review/{{ rec.record_id }}">PC에서 원본 전체 보기</a></div>
+  </main>
+</div>
+</body>
+</html>

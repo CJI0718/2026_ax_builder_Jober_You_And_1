@@ -965,6 +965,11 @@ def settings(workplace):
                            back=request.args.get("back"))
 
 
+# 모바일 급여 비서 (/m · /e/<token>)
+import mobile as _mobile  # noqa: E402
+_mobile.register(sys.modules[__name__])
+
+
 if __name__ == "__main__":
     load_all()
     app.run(host="127.0.0.1", port=int(os.environ.get("PORT", 5000)), debug=False)
