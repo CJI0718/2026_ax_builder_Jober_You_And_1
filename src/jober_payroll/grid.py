@@ -21,6 +21,10 @@ from .schema import SourceRef
 class Cell:
     value: object
     ref: SourceRef
+    formula: str | None = None   # xlsx 원본 수식 (값은 캐시값). 금액을 만들지 않고 '어디서 왔나' 근거로만 쓴다
+    strike: bool = False         # 취소선
+    color: str | None = None     # 기본(검정)이 아닌 글자색 'rgb:FFFF0000' / 'theme:5'
+    fill: str | None = None      # 기본(흰색·없음)이 아닌 칸 배경색
 
 
 @dataclass
@@ -32,6 +36,8 @@ class Grid:
     ncols: int = 0
     kind: str = "xlsx"
     transposed: bool = False
+    hidden_rows: set = field(default_factory=set)   # 엑셀에서 숨긴 행·열 번호
+    hidden_cols: set = field(default_factory=set)
 
     def get(self, r, c):
         cell = self.cells.get((r, c))
@@ -55,7 +61,8 @@ class Grid:
 
     def transpose(self) -> "Grid":
         g = Grid(self.file, self.sheet, kind=self.kind, transposed=True,
-                 nrows=self.ncols, ncols=self.nrows)
+                 nrows=self.ncols, ncols=self.nrows,
+                 hidden_rows=set(self.hidden_cols), hidden_cols=set(self.hidden_rows))
         for (r, c), cell in self.cells.items():
             g.cells[(c, r)] = cell
         return g
@@ -89,19 +96,60 @@ def load(path: str) -> list[Grid]:
 
 def load_xlsx(path):
     import openpyxl
+    from openpyxl.utils import column_index_from_string
     fname = os.path.basename(path)
     wb = openpyxl.load_workbook(path, data_only=True)
+    try:
+        wbf = openpyxl.load_workbook(path, data_only=False)   # 수식 글자 (값은 위 캐시값)
+    except Exception:
+        wbf = None
     grids = []
     for ws in wb.worksheets:
+        wf = wbf[ws.title] if wbf is not None and ws.title in wbf.sheetnames else None
         g = Grid(fname, ws.title, kind="xlsx", nrows=ws.max_row, ncols=ws.max_column)
+        g.hidden_rows = {r for r, d in ws.row_dimensions.items() if d.hidden}
+        for key, d in ws.column_dimensions.items():   # 'B' 또는 묶음 'B:D'(min~max)
+            if d.hidden:
+                lo = d.min or column_index_from_string(key)
+                hi = d.max or lo
+                g.hidden_cols |= set(range(lo, hi + 1))
         for row in ws.iter_rows():
             for c in row:
                 if _nonempty(c.value):
+                    f = wf.cell(c.row, c.column).value if wf is not None else None
                     g.cells[(c.row, c.column)] = Cell(
                         c.value, SourceRef(fname, sheet=ws.title, cell=c.coordinate,
-                                           row=c.row, col=c.column))
+                                           row=c.row, col=c.column),
+                        formula=f if isinstance(f, str) and f.startswith("=") else None,
+                        strike=bool(c.font is not None and c.font.strike),
+                        color=_font_color(c), fill=_fill_color(c))
         grids.append(g)
     return grids
+
+
+_DEFAULT_FONT = {"FF000000", "00000000"}
+_DEFAULT_FILL = {"FFFFFFFF", "00FFFFFF", "00000000"}
+
+
+def _color_key(col, default, default_theme):
+    if col is None:
+        return None
+    if col.type == "rgb" and isinstance(col.rgb, str):
+        return None if col.rgb.upper() in default else f"rgb:{col.rgb.upper()}"
+    if col.type == "theme" and col.theme is not None:
+        return None if col.theme == default_theme else f"theme:{col.theme}"
+    return None
+
+
+def _font_color(c):
+    return _color_key(c.font.color, _DEFAULT_FONT, 1) if c.font is not None else None
+
+
+def _fill_color(c):
+    f = c.fill
+    if f is None or f.fill_type != "solid":
+        return None
+    return _color_key(f.fgColor, _DEFAULT_FILL, 0)
 
 
 def read_text(path):

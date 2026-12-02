@@ -504,8 +504,15 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year):
         return out, skipped
 
     built, skipped = build(cols)
-    # 사전에 없는 금액 열 → 모든 행의 산술 관계로 역할을 추론해 다시 읽는다 (금액은 그대로 원본 셀)
+    # 사전에 없는 금액 열 → ① 원본 수식(=SUM(..), =지급계-공제계)이 말해 주는 역할 ② 모든 행의 산술 관계로
+    # 역할을 추론해 다시 읽는다 (금액은 그대로 원본 셀)
+    by_formula = {} if g.transposed else formula_roles(g, cols, [r for r, _ in built], name_col)
+    if by_formula:
+        cols = dict(cols)
+        for c, (role, std, raw, why) in by_formula.items():
+            cols[c] = (role, std, raw)
     inferred = infer_columns(g, cols, [r for r, _ in built], name_col, unit)
+    inferred = {**by_formula, **inferred}
     if inferred:
         cols = dict(cols)
         for c, (role, std, raw, why) in inferred.items():
@@ -515,6 +522,9 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year):
             _mark_inferred(g, r, rec, inferred, unit)
     _check_totals(g, cols, built, totals, layout, unit)
     _check_scale(built, unit, unit_src)
+    if not g.transposed:
+        _formula_evidence(g, cols, built)
+    _check_marks(g, cols, built, name_col)
     for _, rec in built:
         rec.notes.extend(rule_notes)
         if g.kind == "ocr":       # OCR은 숫자를 잘못 읽을 수 있다 → 검산이 맞아도 자동 확정하지 않음
@@ -591,6 +601,231 @@ def _check_scale(built, unit, unit_src):
 
 def _w(v) -> str:
     return f"{v:,.0f}" if v == v.to_integral_value() else f"{v:,}"
+
+
+# ───────────────────────── 원본 수식 = 근거 (2026-12-02)
+#
+# xlsx는 값(캐시값)을 읽고, 수식은 '이 금액이 어디서 왔나'의 근거로만 쓴다. 금액을 수식으로 다시 계산해 만들지 않는다.
+# ① 열 역할: 처음 보는 열이 =SUM(지급 항목들)이면 지급총액, =지급총액-공제총액이면 실지급액.
+#    지급총액 수식이 더하는 처음 보는 열은 지급 항목 (이름은 몰라 성격 확인 질문은 그대로).
+# ② 수식 덮어쓰기: 같은 열의 다른 직원은 수식인데 이 칸만 숫자 → 손으로 고친 금액일 수 있어 보류.
+# ③ 근거 메모: 합계 열의 수식을 표준명으로 풀어 검토자 메모에 남긴다.
+_REF = r"[A-Z]{1,3}\d+"
+_TERM_RE = re.compile(rf"([+-]?)(SUM\((?:{_REF}(?::{_REF})?)(?:,{_REF}(?::{_REF})?)*\)|{_REF})")
+
+
+def _flat(raw) -> str:
+    """헤더 안 줄바꿈·겹친 공백을 한 칸으로 ('지급\n합계' → '지급 합계')."""
+    return " ".join(str(raw).split())
+
+
+def _col_letters(ref):
+    m = re.fullmatch(r"([A-Z]{1,3})(\d+)", ref)
+    n = 0
+    for ch in m.group(1):
+        n = n * 26 + ord(ch) - 64
+    return n, int(m.group(2))
+
+
+def parse_row_formula(f, row):
+    """같은 행만 더하고 빼는 수식 → (더하는 열 집합, 빼는 열 집합). 다른 모양(곱셈·상수·다른 시트·다른 행)은 None."""
+    if not f or not f.startswith("="):
+        return None
+    body = f[1:].replace("$", "").replace(" ", "").upper()
+    terms = _TERM_RE.findall(body)
+    if not terms or "".join(sg + t for sg, t in terms).lstrip("+") != body.lstrip("+"):
+        return None
+    plus, minus = set(), set()
+    for sign, t in terms:
+        refs = []
+        if t.startswith("SUM("):
+            for part in t[4:-1].split(","):
+                a, _, b = part.partition(":")
+                (c1, r1), (c2, r2) = _col_letters(a), _col_letters(b or a)
+                if r1 != row or r2 != row:
+                    return None
+                refs.extend(range(min(c1, c2), max(c1, c2) + 1))
+        else:
+            c, r = _col_letters(t)
+            if r != row:
+                return None
+            refs.append(c)
+        (minus if sign == "-" else plus).update(refs)
+    return plus, minus
+
+
+def _col_formula(g, c, rows):
+    """그 열의 직원 행 수식이 모두 같은 모양(같은 열들)이면 (더하는 열, 빼는 열). 수식 행이 없거나 모양이 갈리면 None."""
+    shapes = set()
+    for r in rows:
+        cell = g.cell(r, c)
+        if cell is None or not cell.formula:
+            continue
+        p = parse_row_formula(cell.formula, r)
+        if p is None:
+            return None
+        shapes.add((frozenset(p[0]), frozenset(p[1])))
+    return (set(next(iter(shapes))[0]), set(next(iter(shapes))[1])) if len(shapes) == 1 else None
+
+
+def formula_roles(g, cols, rows, name_col):
+    """역할을 모르는 열 → {열: (role, std, raw, 근거)} (원본 수식 근거). 새로 정해진 역할로 다시 시도한다."""
+    if not rows or not any(c.formula for c in g.cells.values()):
+        return {}
+    cols = dict(cols)
+    found = {}
+    std_of = {H.GROSS: "지급총액", H.DEDTOT: "공제총액", H.NET: "실지급액"}
+    label = lambda c: f"'{_flat(cols[c][2])}'"
+    progress = True
+    while progress:
+        progress = False
+        has = {d[0] for d in cols.values()}
+        for c, d in sorted(cols.items()):
+            if c == name_col:
+                continue
+            f = _col_formula(g, c, rows)
+            if d[0] is None and f:
+                plus, minus = f
+                roles_p = {cols.get(x, (None,))[0] for x in plus}
+                roles_m = {cols.get(x, (None,))[0] for x in minus}
+                role = None
+                if not minus and len(plus) >= 2 and roles_p == {H.PAY} and H.GROSS not in has:
+                    role = H.GROSS
+                elif not minus and len(plus) >= 2 and roles_p == {H.DED} and H.DEDTOT not in has:
+                    role = H.DEDTOT
+                elif len(plus) == 1 and len(minus) == 1 and roles_p == {H.GROSS} and roles_m == {H.DEDTOT} and H.NET not in has:
+                    role = H.NET
+                if role:
+                    why = f"원본 수식 {g.cell(next(r for r in rows if g.cell(r, c) and g.cell(r, c).formula), c).formula}: " \
+                          + " + ".join(label(x) for x in sorted(plus)) + "".join(f" − {label(x)}" for x in sorted(minus))
+                    cols[c] = (role, std_of[role], d[2])
+                    found[c] = (role, std_of[role], d[2], f"'{_flat(d[2])}' → {_ROLE_LABEL[role]} ({why})")
+                    progress = True
+                    break
+            if d[0] in (H.GROSS, H.DEDTOT) and f and not f[1]:
+                item_role = H.PAY if d[0] == H.GROSS else H.DED
+                for x in sorted(f[0]):
+                    dx = cols.get(x)
+                    if dx is not None and dx[0] is None and x != name_col:
+                        cols[x] = (item_role, None, dx[2])
+                        found[x] = (item_role, None, dx[2],
+                                    f"'{_flat(dx[2])}' → {_ROLE_LABEL[item_role]} (원본 '{_flat(d[2])}' 수식이 이 열을 더함)")
+                        progress = True
+                if progress:
+                    break
+    return found
+
+
+def _formula_evidence(g, cols, built):
+    rows = [r for r, _ in built]
+    money = [c for c, d in sorted(cols.items()) if d[0] in _MONEY_ROLES]
+    notes = []
+    for c in money:
+        d = cols[c]
+        f = _col_formula(g, c, rows)
+        if f and d[0] in (H.GROSS, H.DEDTOT, H.NET):
+            name = lambda x: _flat(cols.get(x, (None, None, f"{x}열"))[2])
+            notes.append(f"원본 수식 근거: '{_flat(d[2])}' = " + " + ".join(name(x) for x in sorted(f[0]))
+                         + "".join(f" − {name(x)}" for x in sorted(f[1])))
+    for r, rec in built:
+        rec.notes.extend(notes)
+    # 수식 덮어쓰기: 같은 열 직원 중 수식인 칸이 2개 이상이고 과반인데, 이 칸은 숫자를 직접 입력.
+    # - 그 행에 수식 재료(참조 칸)가 비어 있으면 수식이 원래 안 맞는 사람 (예: 월급제의 기본급) → 묻지 않는다.
+    # - 합계 열: 검산이 값을 이미 확인하므로 보류하지 않고 '수식대로면 얼마' 설명 메모만 (합계 차이 질문의 이유가 된다).
+    # - 항목 열: 검산으로는 안 잡히므로 보류하고 묻는다.
+    recs = dict(built)
+    for c in money:
+        f_rows = [r for r in rows if g.cell(r, c) is not None and g.cell(r, c).formula]
+        k_rows = [r for r in rows if g.cell(r, c) is not None and not g.cell(r, c).formula
+                  and parse_amount(g.get(r, c)).value is not None]
+        if not (len(f_rows) >= 2 and len(f_rows) > len(k_rows)):
+            continue
+        fr = f_rows[0]
+        ftext = g.cell(fr, c).formula
+        refs = [ci for ci, ri in (_col_letters(m) for m in re.findall(r"[A-Z]{1,3}\d+", ftext.replace("$", "").upper())) if ri == fr]
+        shape = parse_row_formula(ftext, fr)
+        lab = _flat(cols[c][2])
+        for r in k_rows:
+            if any(parse_amount(g.get(r, x)).value is None for x in refs):
+                continue
+            v = parse_amount(g.get(r, c)).value
+            where = f"'{lab}' 칸({g.cell(r, c).ref.cell})은 수식이 아니라 직접 입력"
+            if cols[c][0] in (H.GROSS, H.DEDTOT, H.NET):
+                if shape:
+                    exp = sum((parse_amount(g.get(r, x)).value for x in shape[0]), Decimal(0)) \
+                          - sum((parse_amount(g.get(r, x)).value for x in shape[1]), Decimal(0))
+                    tail = "같음" if exp == v else f"차이 {_w(v - exp)}원"
+                    recs[r].notes.append(f"{where} — 같은 열 수식대로면 {_w(exp)}원, 입력값 {_w(v)}원 ({tail})")
+                else:
+                    recs[r].notes.append(f"{where} (같은 열 다른 직원 {len(f_rows)}명은 수식)")
+            else:
+                recs[r].questions.append(
+                    f"'{lab}' 칸({g.cell(r, c).ref.cell})만 수식이 아니라 숫자를 직접 입력함 — 같은 열 다른 직원 "
+                    f"{len(f_rows)}명은 수식({ftext}). 손으로 고친 금액인지 원본 작성자에게 확인")
+
+
+# ───────────────────────── 엑셀 표시: 숨김·취소선·색 (2026-12-02)
+#
+# 사무소는 퇴사자·지난달 행을 지우지 않고 숨기거나 취소선을 긋고, 이번 달 고친 칸을 색으로 칠한다.
+# 어느 쪽으로도 조용히 넣거나 빼지 않는다 → 그 직원을 보류하고 묻는다. 값은 그대로 읽는다.
+_COLOR_NAME = [((0, 20), "빨간"), ((20, 45), "주황"), ((45, 70), "노란"), ((70, 170), "초록"),
+               ((170, 260), "파란"), ((260, 330), "보라"), ((330, 361), "빨간")]
+
+
+def _color_word(key):
+    if key is None:
+        return ""
+    kind, _, v = key.partition(":")
+    if kind != "rgb" or len(v) != 8:
+        return "강조색"
+    import colorsys
+    r, g_, b = (int(v[i:i + 2], 16) / 255 for i in (2, 4, 6))
+    h, l, sat = colorsys.rgb_to_hls(r, g_, b)
+    if sat < 0.15:
+        return "회색"
+    hue = h * 360
+    return next(n for (a, b2), n in _COLOR_NAME if a <= hue < b2)
+
+
+def _check_marks(g, cols, built, name_col):
+    if g.kind != "xlsx" or not built:
+        return
+    table_cols = [name_col] + [c for c, d in sorted(cols.items()) if d[0] in _MONEY_ROLES]
+    label = lambda c: "성명" if c == name_col else _flat(cols[c][2])
+    for r, rec in built:
+        if r in g.hidden_rows:
+            rec.questions.append("원본 엑셀에서 숨긴 행 — 이 직원을 이번 달 명세서에 포함할지 확인 (퇴사자·지난달 행을 숨겨 두는 경우가 많음)")
+        cells = [(c, g.cell(r, c)) for c in table_cols if g.cell(r, c) is not None]
+        struck = [c for c, cell in cells if cell.strike]
+        if struck and (name_col in struck or len(struck) * 2 >= len(cells)):
+            rec.questions.append("원본에서 취소선을 그은 행 — 이 직원을 빼라는 표시인지 확인")
+        elif struck:
+            rec.questions.append("원본에서 취소선을 그은 금액 칸: " + ", ".join(f"'{label(c)}'" for c in struck[:3])
+                                 + " — 지운 금액인지 확인")
+        hid = [c for c, cell in cells if c in g.hidden_cols and c != name_col
+               and parse_amount(cell.value).value not in (None, 0)]
+        if hid:
+            rec.questions.append("원본 엑셀에서 숨긴 열의 금액을 읽음: " + ", ".join(f"'{label(c)}'" for c in hid[:3])
+                                 + " — 이번 달 금액에 포함하는 열인지 확인")
+    # 색: 같은 열 직원 칸 대부분과 다른 색(기본이 아닌 색)만 '표시'로 본다 (열 전체를 꾸민 색은 표시가 아님)
+    if len(built) < 2:
+        return
+    marks = {}
+    for c in table_cols:
+        hit = {}
+        for attr, what in (("color", "글씨"), ("fill", "칸")):
+            vals = {r: getattr(g.cell(r, c), attr) for r, _ in built if g.cell(r, c) is not None}
+            cnt = Counter(vals.values())
+            for r, v in vals.items():
+                if v is not None and cnt[v] * 2 <= len(built):
+                    hit.setdefault(r, []).append(f"{_color_word(v)} {what}")
+        for r, ws in hit.items():
+            marks.setdefault(r, []).append(f"'{label(c)}'({'·'.join(ws)})")
+    for r, rec in built:
+        if r in marks:
+            m = marks[r]
+            rec.questions.append("원본에서 색으로 표시된 칸: " + ", ".join(m[:3]) + (f" 외 {len(m) - 3}칸" if len(m) > 3 else "")
+                                 + " — 이번 달 고친 금액인지 확인")
 
 
 # ───────────────────────── 처음 보는 금액 열의 역할 추론 (산술 제약)
