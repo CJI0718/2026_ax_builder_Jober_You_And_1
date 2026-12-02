@@ -45,8 +45,15 @@
             <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
             <button class="chip">세무사 메일 도착 ({{ demo_next }})</button></form>
           {% endif %}
-          <form action="{{ url_for('mobile.reset') }}" method="post" onsubmit="return confirm('모바일 비서 대화·설정과, 이 회사로 받은 파일·규칙·발송 기록을 지우고 처음부터 할까요?')">
-            <button class="chip">처음부터</button></form>
+          {% if m.reserved %}
+          <form action="{{ url_for('mobile.act') }}" method="post"><input type="hidden" name="action" value="reserve_due"><input type="hidden" name="args" value="{}">
+            <button class="chip">예약 시간이 됐다고 치기</button></form>
+          {% endif %}
+          <details class="mreset"><summary class="chip">처음부터</summary>
+            <form action="{{ url_for('mobile.reset') }}" method="post">
+              <p class="small">모바일 비서 대화·설정과, 이 회사로 받은 파일·규칙·발송 기록을 지우고 처음부터 할까요?</p>
+              <button class="chip dark">네, 지우고 처음부터</button></form>
+          </details>
           <p class="small muted">데모카페(가상) · 메일 연결·알림톡은 모의</p>
         </div>
       </div>
@@ -66,8 +73,9 @@
     </a>
     {% endif %}
 
+    {% if hero and hero.focus %}<a class="mlink mfocus-back" href="{{ url_for('mobile.home') }}">← 이번 달로</a>{% endif %}
     {% if hero %}
-    <section class="mhero tone-{{ hero.tone }}">
+    <section class="mhero tone-{{ hero.tone }}" id="hero">
       <a class="mhero-top" href="{{ url_for('mobile.month', period=hero.period) }}">
         <span class="mhero-k">{{ hero.year }}년 {{ hero.label }} 급여 · {{ hero.n }}명</span>
         <span class="mhero-v">{{ hero.amount }}</span>
@@ -105,8 +113,17 @@
       <section class="mtodo{{ ' rev' if t.m.kind == 'revision' }}">
         <div class="mtodo-t">{{ {'question': '확인이 필요해요', 'revision': '수정본 도착'}.get(t.m.kind, '보내기 전에 확인') }}</div>
         <div class="mtodo-b">{{ t.m.text }}</div>
+        {% if t.m.law %}
+        <div class="mchips">
+          {{ act(t.m.chips[0], t.m.id) }}
+          <a class="chip" href="{{ t.m.link.href }}">{{ t.m.link.label }}</a>
+          {% for c in t.m.chips[1:] %}{{ act(c, t.m.id) }}{% endfor %}
+        </div>
+        {% else %}
         <div class="mchips">{% for c in t.m.chips %}{{ act(c, t.m.id) }}{% endfor %}</div>
         {% if t.m.link %}<a class="mlink" href="{{ t.m.link.href }}">{{ t.m.link.label }} →</a>{% endif %}
+        {% endif %}
+        {% if t.m.why %}<div class="mwhyq"><b>⚖️ 왜 묻나요?</b> {{ t.m.why }}</div>{% endif %}
       </section>
       {% else %}{% set d = t.d %}
       <section class="mtodo dispute">
@@ -141,10 +158,10 @@
     {% endif %}
 
     {% if past %}
-    <div class="msec">지난 달</div>
+    <div class="msec">{{ '다른 달' if hero and hero.focus else '지난 달' }}</div>
     <div class="mpast">
       {% for b in past %}
-      <a class="mpast-b" href="{{ url_for('mobile.month', period=b.period) }}"><b>{{ b.label }}</b><span>{{ b.amount }}</span><span class="muted">{{ b.state }}</span></a>
+      <a class="mpast-b" href="{{ url_for('mobile.home', p=b.period) }}"><b>{{ b.label }}</b><span>{{ b.amount }}</span><span class="muted">{{ b.state }}</span></a>
       {% endfor %}
     </div>
     {% endif %}

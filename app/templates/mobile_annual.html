@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>연차수당 계산방법 · {{ rec.employee.name }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body class="mbody">
+<div class="mapp">
+  <header class="mhead"><a class="mback" href="{{ url_for('mobile.home') }}" aria-label="홈으로">←</a><b>남은 연차를 돈으로 준 경우</b><span class="mco">{{ month }} · {{ rec.employee.name }}</span></header>
+  <main class="mhome">
+    <section class="mhero tone-lavender"><span class="mhero-k">{{ rec.employee.name }} 연차수당 (급여대장 {{ src }})</span><span class="mhero-v">{{ amount }}원</span></section>
+    <div class="mwhyq"><b>⚖️ 왜 필요한가요?</b> {{ why }}</div>
+    {% if err %}<div class="mnote" role="alert">{{ err }}</div>{% endif %}
+    <form method="post" class="eform">
+      <label class="small muted">남은(미사용) 연차 일수</label>
+      <input name="days" class="minp" inputmode="decimal" placeholder="예: 3" value="{{ form.days or '' }}" required>
+      <label class="small muted">1일 통상임금 (원)</label>
+      <input name="daily" class="minp" inputmode="numeric" placeholder="예: 33,333" value="{{ form.daily or '' }}" required>
+      <label class="small muted">근거 (선택)</label>
+      <input name="reason" class="minp" placeholder="예: 연차 사용대장, 작성처 회신" value="{{ form.reason or '' }}">
+      <button class="chip dark mbig">명세서에 계산방법 적기</button>
+      <p class="small muted">일수 × 1일 통상임금이 급여대장 금액({{ amount }}원)과 딱 맞을 때만 적어요. 모르면 홈에서 ‘작성처에 물어보기’를 눌러 주세요.</p>
+    </form>
+  </main>
+</div>
+</body>
+</html>

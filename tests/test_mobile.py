@@ -70,25 +70,34 @@ def test_mobile_full_flow(env):
     st = mobile.M().data
     assert st["stage"] == "ready" and st["profile"]["roster"]
 
-    # 7월: 모두 확정 → 예약 → 지금 보내기
-    assert "2026-07" in st["scheduled"]
-    _press(c, mobile, "지금 보내기")
+    # 7월: 모두 확정 → '발송 대상 확인'만 알림 (앱이 알아서 보내지 않음) → 사람이 지금 보내기
+    assert "2026-07" in st["scheduled"] and "2026-07" not in st["sent"]
+    assert not any(ch["action"] == "send" for m in st["messages"] for ch in m["chips"])
+    c.post("/m/confirm/2026-07", data={"do": "now"})
     assert "2026-07" in mobile.M().data["sent"]
 
     # 8월: 모르는 항목 질문 → 규칙으로 저장 → 음성으로 보내기
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})
     _press(c, mobile, "다음 달부터 자동")
     assert any(r["type"] == "column_std" for r in run.STORE.rules)
-    _say(c, "8월 명세서 보내줘", voice=True)
+    r = c.post("/m/say", data={"text": "8월 명세서 보내줘", "voice": "1"})   # 말로는 바로 안 보내고 확인 화면으로
+    assert r.headers["Location"].endswith("/m/confirm/2026-08") and "2026-08" not in mobile.M().data["sent"]
+    c.post("/m/confirm/2026-08", data={"do": "now"})
     assert "2026-08" in mobile.M().data["sent"]
 
     # 9월: 규칙 자동 적용 → 멈춰 → 말로 보내기
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})
     assert any("규칙" in m["text"] for m in _msgs(mobile)[-4:])
+    # 9월: 사람이 '오전 9시에 보내기'로 예약 → 멈춰(예약 취소) → 다시 예약 → 시각이 되면 보냄
+    c.post("/m/confirm/2026-09", data={"do": "reserve"})
+    st = mobile.M().data
+    assert "2026-09" in st["reserved"] and st["reserved"]["2026-09"]["when"][11:16] == "09:00"
+    assert "2026-09" not in st["sent"]
     _say(c, "멈춰")
-    assert "2026-09" not in mobile.M().data["sent"]
-    _say(c, "9월 명세서 보내줘")
-    assert "2026-09" in mobile.M().data["sent"]
+    assert "2026-09" not in mobile.M().data.get("reserved", {}) and "2026-09" not in mobile.M().data["sent"]
+    c.post("/m/confirm/2026-09", data={"do": "reserve"})
+    c.post("/m/act", data={"action": "reserve_due", "args": "{}"})          # 시연: 예약 시각이 됐다고 치기
+    assert "2026-09" in mobile.M().data["sent"] and not mobile.M().data["reserved"]
 
     # 질문·도움말
     _say(c, "8월 얼마 나갔어?")
@@ -169,7 +178,7 @@ def test_home_cards_month_upload_and_mail_draft(env):
     h = mobile.hero(mobile.M())
     assert h["link"]["href"].endswith("/m/confirm/2026-07")
     pg = c.get("/m/confirm/2026-07").get_data(as_text=True)
-    assert "이대로 보내기" in pg and "번호 ✓" in pg
+    assert "지금 보내기" in pg and "에 보내기 (예약)" in pg and "번호 ✓" in pg
     c.post("/m/confirm/2026-07")
     page = c.get("/m").get_data(as_text=True)
     assert "보냈어요" in page and "발송 완료" in page
@@ -225,6 +234,12 @@ def test_home_cards_month_upload_and_mail_draft(env):
     c.post("/m/upload", data={"file": (io.BytesIO(b"x"), "memo.txt")}, content_type="multipart/form-data")
     assert "읽을 수 없는 형식" in _last_bot(mobile)
 
+    # 지난 달 카드를 누르면 이번 달 카드와 같은 모양으로 크게 뜸 (보내지 않은 달이면 '발송 대상 확인' 버튼)
+    home = c.get("/m").get_data(as_text=True)
+    assert 'href="/m?p=2026-07"' in home or "/m?p=2026-07" in home
+    pg = c.get("/m?p=2026-07").get_data(as_text=True)
+    assert "이번 달로" in pg and "2026년 7월 급여" in pg and 'class="mhero' in pg
+
     # 월 상세: 직원 목록 + 이 달에 있었던 일
     pg = c.get("/m/month/2026-07").get_data(as_text=True)
     assert "이 달에 있었던 일" in pg and "알림톡 5명 발송" in pg
@@ -260,7 +275,7 @@ def test_alerts_and_archive(env):
     for lab in ["네, 시작", "네이버", "맞아요", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
     assert mobile.detect_alerts(mobile.M(), "데모카페", "2026-07") == []      # 첫 달: 비교 대상 없음
-    _press(c, mobile, "지금 보내기")
+    c.post("/m/confirm/2026-07", data={"do": "now"})
     for _ in range(2):                                                          # 8월(질문→규칙), 9월
         c.post("/m/act", data={"action": "next_mail", "args": "{}"})
         if any(t["type"] == "msg" for t in mobile.todos(mobile.M())):
@@ -275,6 +290,23 @@ def test_alerts_and_archive(env):
     assert st["hr_pings"] and "평소와 다른 점" in st["hr_pings"][-1]["text"]
     home = c.get("/m").get_data(as_text=True)
     assert "평소와 다른 점" in home
+
+    # 같은 연차수당을 두 카드로 묻지 않는다: 사실로 묻고("어떤 돈인가요?") 법 근거는 '왜 묻나요'로 그대로 보여 줌
+    todo = mobile.todos(mobile.M())
+    card = next(t["m"] for t in todo if t["type"] == "msg" and "어떤 돈인가요" in t["m"]["text"])
+    assert "하현빈 연차수당 100,000원" in card["text"] and "지난달엔 없던 항목" in card["text"]
+    assert "시행령 제27조의2 제5호" in card["why"]
+    assert not any(t["type"] == "alert" and "연차" in t["a"]["title"] for t in todo)
+    assert "왜 묻나요" in home and "매달 주는 고정 수당이에요" in home and "남은 연차를 돈으로 준 거예요" in home
+    # 남은 연차: 일수 × 1일 통상임금이 원본 금액과 맞을 때만 계산방법으로 적음
+    rid = card["link"]["href"].rsplit("/", 1)[1]
+    pg = c.post(f"/m/annual/{rid}", data={"days": "3", "daily": "30000"}).get_data(as_text=True)
+    assert "달라요" in pg
+    c.post(f"/m/annual/{rid}", data={"days": "4", "daily": "25,000"})
+    rec = run.STATE["index"][rid][1]
+    assert any(i.calc_basis and "25,000원 × 미사용 연차 4일" in i.calc_basis for i in rec.pay_items())
+    assert rec.status.value != "보류" or not any("연차" in q for q in rec.questions)
+    assert not any(x["state"] == "new" and "연차" in x["title"] for x in mobile.M().data["alerts"]["2026-10"]["items"])
 
     # 11월: 사번·생년월일 없는 '테스트' 행 → '새 직원'이 아니라 '명세서에 넣을 행인지' 카드 하나
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})
@@ -313,6 +345,17 @@ def test_alerts_and_archive(env):
     pg = c.get("/m/diff/2026-11").get_data(as_text=True)
     assert "100,000원" in pg and "150,000원" in pg and "수정본에서 빠진 행" in pg
     assert any(f.endswith("잘못들어간값.csv") for f in os.listdir(os.path.join(run.OUT, "mobile", "versions")))
+
+    # 사람이 예약해 둔 뒤 확인할 것이 생기면, 예약 시각이 돼도 보내지 않고 예약을 푼다
+    c.post("/m/confirm/2026-09", data={"do": "reserve"})
+    assert "2026-09" in mobile.M().data["reserved"]
+    st = mobile.M()
+    st.data["alerts"]["2026-09"] = {"items": [{"code": "net", "title": "시험", "detail": "", "state": "new"}], "at": ""}
+    st.save()
+    c.post("/m/act", data={"action": "reserve_due", "args": "{}"})
+    st = mobile.M().data
+    assert "2026-09" not in st["sent"] and "2026-09" not in st["reserved"]
+    assert any("예약 발송을 멈췄어요" in m["text"] for m in st["messages"][-3:])
 
     # 특이점이 남아 있으면 확정이어도 예약하지 않는다
     st = mobile.M()

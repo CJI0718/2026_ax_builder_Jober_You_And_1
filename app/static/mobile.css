@@ -137,3 +137,8 @@
 .mhome{min-width:0;max-width:100%;box-sizing:border-box}
 .mrowtbl,.mconf{flex-shrink:0}
 .mrowtbl td.chg{outline:2px solid #1d4ed8;outline-offset:-3px}
+.mreset summary{list-style:none;cursor:pointer;display:inline-flex}.mreset summary::-webkit-details-marker{display:none}.mreset form{margin-top:8px}
+.mreset{width:100%}.mreset summary.chip{white-space:nowrap;width:max-content;min-width:auto}
+.edemo{display:block;text-align:center;font-size:13px;color:#666;padding:10px 16px 18px;border-top:1px dashed #ddd;background:#fafafa}
+.mwhyq{background:#F4F1FF;border-radius:12px;padding:10px 12px;margin-top:10px;font-size:13px;line-height:1.55;color:#333}
+.mfocus-back{display:inline-block;margin:0 0 6px}
