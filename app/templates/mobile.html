@@ -45,6 +45,10 @@
             <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
             <button class="chip">세무사 메일 도착 ({{ demo_next }})</button></form>
           {% endif %}
+          {% if m.asked %}
+          <form action="{{ url_for('mobile.act') }}" method="post"><input type="hidden" name="action" value="demo_reply"><input type="hidden" name="args" value="{}">
+            <button class="chip">세무사 답장 도착 (파일 없이)</button></form>
+          {% endif %}
           {% if m.reserved %}
           <form action="{{ url_for('mobile.act') }}" method="post"><input type="hidden" name="action" value="reserve_due"><input type="hidden" name="args" value="{}">
             <button class="chip">예약 시간이 됐다고 치기</button></form>
@@ -111,7 +115,7 @@
       </section>
       {% elif t.type == 'msg' %}
       <section class="mtodo{{ ' rev' if t.m.kind == 'revision' }}">
-        <div class="mtodo-t">{{ {'question': '확인이 필요해요', 'revision': '수정본 도착'}.get(t.m.kind, '보내기 전에 확인') }}</div>
+        <div class="mtodo-t">{{ {'question': '확인이 필요해요', 'revision': '수정본 도착', 'reply': '작성처 답장 · 담당자 확인'}.get(t.m.kind, '보내기 전에 확인') }}</div>
         <div class="mtodo-b">{{ t.m.text }}</div>
         {% if t.m.law %}
         <div class="mchips">

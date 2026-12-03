@@ -346,6 +346,31 @@ def test_alerts_and_archive(env):
     assert "100,000원" in pg and "150,000원" in pg and "수정본에서 빠진 행" in pg
     assert any(f.endswith("잘못들어간값.csv") for f in os.listdir(os.path.join(run.OUT, "mobile", "versions")))
 
+    # 박나우 77,777 → 작성처에 물음 → 파일 없이 말로만 답장 → 비서가 읽고 추천 → 담당자가 OK해야 처리
+    assert mobile.read_reply("메모용 숫자라 넣지 않으셔도 됩니다") == "ignore"
+    assert mobile.read_reply("식대가 누락됐네요, 수정본 보낼게요") == "missing"
+    assert mobile.read_reply("메모인데 누락도 있어요") is None and mobile.read_reply("확인해 볼게요") is None
+    assert mobile.read_reply("매달 고정으로 드리는 금액입니다", "annual") == "fixed"
+    assert mobile.read_reply("남은 연차 3일 정산분이에요", "annual") == "unused"
+    assert [c for c, _, _ in mobile.reply_choices("amount")] == ["missing"]       # 금액 차이는 확인으로 닫지 않음
+    card = next(t["m"] for t in mobile.todos(mobile.M()) if t["type"] == "msg" and "박나우" in t["m"]["text"])
+    ask = next(ch for ch in card["chips"] if "물어" in ch["label"])
+    c.post("/m/act", data={"action": ask["action"], "args": json.dumps(ask["args"]), "label": ask["label"], "mid": card["id"]})
+    assert any("박나우" in w["title"] for w in mobile.waiting(mobile.M()))
+    assert "세무사 답장 도착" in c.get("/m").get_data(as_text=True)
+    c.post("/m/act", data={"action": "demo_reply", "args": "{}"})
+    rep = next(t["m"] for t in mobile.todos(mobile.M()) if t["type"] == "msg" and t["m"].get("kind") == "reply")
+    assert mobile.todos(mobile.M())[0]["m"] is not None and "메모용" in rep["text"] and "이렇게 처리할까요" in rep["text"]
+    assert rep["chips"][0]["dark"] and rep["chips"][0]["label"].startswith("맞아요")
+    rid = rep["link"]["href"].rsplit("/", 1)[1]
+    assert any("헤더" in q for q in run.STATE["index"][rid][1].questions)          # OK 전에는 아무것도 바뀌지 않음
+    _press(c, mobile, "맞아요")
+    rec = run.STATE["index"][rid][1]
+    assert not any("헤더" in q for q in rec.questions)
+    assert not mobile.M().data["asked"]
+    acts = [x for x in run.STORE.data["actions"] if x.get("op") == "ack" and "메모용" in x.get("reason", "")]
+    assert acts and "담당자 확인" in acts[-1]["reason"]
+
     # 사람이 예약해 둔 뒤 확인할 것이 생기면, 예약 시각이 돼도 보내지 않고 예약을 푼다
     c.post("/m/confirm/2026-09", data={"do": "reserve"})
     assert "2026-09" in mobile.M().data["reserved"]

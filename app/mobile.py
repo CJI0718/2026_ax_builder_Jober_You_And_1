@@ -345,6 +345,56 @@ def annual_card(mst, rec, q, period):
     return True
 
 
+# ───────────────────────── 작성처 답장 (파일 없이 말로만 온 답) → 비서가 읽고 선택지 제안 → 담당자가 OK
+
+import re as _re
+
+_ANS_MISSING = ("missing", "빠진 항목이에요 · 수정본 요청", _re.compile(r"누락|빠진|빠졌|추가해|넣어야|반영해야|수정본"))
+REPLY_CHOICES = {   # 질문 종류(엔진 Kind.form)별 답장 → 선택지. 지금은 정해 둔 말 규칙으로 읽는다 (AI 읽기는 미결정 — docs/05)
+    "ack": [("ignore", "명세서와 무관한 숫자예요", _re.compile(r"무시|메모|계산용|넣지 않|안 넣|관련 없|무관|그대로 진행")), _ANS_MISSING],
+    "annual": [("fixed", "매달 주는 고정 수당이에요", _re.compile(r"고정|매달|매월|정액")),
+               ("unused", "남은 연차를 돈으로 준 거예요", _re.compile(r"미사용|남은 연차|안 쓴|못 쓴|정산"))],
+}
+
+
+def reply_choices(form):
+    return REPLY_CHOICES.get(form, [_ANS_MISSING])
+
+
+def read_reply(text, form="ack"):
+    hits = [c for c, _, rx in reply_choices(form) if rx.search(text or "")]
+    return hits[0] if len(hits) == 1 else None       # 둘 다 걸리거나 아무것도 없으면 '모르겠음' → 사람이 고름
+
+
+def asked_record(mst, key, a):
+    """문의한 건의 지금 판 행: 같은 달 · 이름 + 생년월일(또는 사번) 키가 같고 같은 질문이 아직 남은 행 (이름만으로 잇지 않음)."""
+    for _, r in company_recs(mst.profile.get("company"), a["period"]):
+        if _asked_key(a["period"], r, a["q"]) == key and a["q"] in r.questions:
+            return r
+    return None
+
+
+def reply_arrived(mst, key, text, sender):
+    """작성처 답장이 왔을 때: 문의 건과 잇고, 읽은 결과를 '추천'으로 보여 주는 카드 하나. 처리는 담당자가 고를 때만."""
+    a = mst.data["asked"].get(key)
+    rec = asked_record(mst, key, a) if a else None
+    if not rec:
+        mst.say(f"{sender} 답장이 왔는데 이어 볼 문의 건을 찾지 못했어요. 대화 기록에서 확인해 주세요.")
+        return
+    k = R.RV.classify(a["q"])
+    opts = reply_choices(k.form)
+    guess = read_reply(text, k.form)
+    mst.data.setdefault("replies", []).append({"at": AS._now(), "from": sender, "key": key, "text": text, "guess": guess})
+    names = {c: lab for c, lab, _ in opts}
+    head = f"{sender} 답장 · {a['name']} — {k.label}\n“{text}”\n"
+    head += f"→ 답장대로라면 ‘{names[guess]}’예요. 이렇게 처리할까요?" if guess else "→ 답장만으로는 어느 쪽인지 모르겠어요. 골라 주세요."
+    order = sorted(opts, key=lambda o: o[0] != guess)
+    chips = [chip(("맞아요 · " if c == guess else "") + lab, "reply_pick", key=key, pick=c, dark=c == guess) for c, lab, _ in order]
+    m = mst.say(head, chips, kind="reply", link={"href": f"/m/row/{rec.record_id}", "label": "원본 한 줄 보기"})
+    m["why"] = ("답장은 원본 칸이 아니라 사람이 쓴 말이라 비서가 잘못 읽을 수 있어요. 담당자님이 고른 답이 명세서를 확정하는 근거로 "
+                "답장 원문과 함께 기록돼요.")
+
+
 def month_label(p):
     return AS.month_label(p)
 
@@ -503,12 +553,13 @@ def todos(mst):
              for x in v["items"] if x["state"] == "new" and p not in mst.data["sent"] and not _merged_live(mst, x)]
     seen, msgs = set(), []
     for x in reversed(mst.data["messages"]):          # 같은 질문이 여러 번 남았으면 마지막 것만, 지난 판·보낸 달 질문은 빼기
-        if x["who"] == "bot" and x["chips"] and not x["used"] and x.get("kind") in ("revision", "question", "lock")                 and x["text"] not in seen and _live_q(mst, x):
+        if x["who"] == "bot" and x["chips"] and not x["used"] and x.get("kind") in ("revision", "reply", "question", "lock")                 and x["text"] not in seen and _live_q(mst, x):
             seen.add(x["text"])
             msgs.append(x)
     msgs.reverse()
-    cards = [{"type": "msg", "m": x} for x in msgs if x.get("kind") == "revision"] + cards      # 수정본 도착이 맨 위
-    cards += [{"type": "msg", "m": x} for x in msgs if x.get("kind") != "revision"]
+    top = ("revision", "reply")                    # 수정본 도착 · 작성처 답장이 맨 위
+    cards = [{"type": "msg", "m": x} for x in msgs if x.get("kind") in top] + cards
+    cards += [{"type": "msg", "m": x} for x in msgs if x.get("kind") not in top]
     cards += [{"type": "dispute", "d": d} for d in mst.data["disputes"] if d["status"] != "정정 완료" and not d.get("mailed")]
     return cards
 
@@ -1294,6 +1345,50 @@ def handle(mst, a, g):
                     link={"href": f"/m/confirm/{g.get('period')}", "label": "발송 대상 확인"})
         else:
             mst.say("예약된 발송이 없어요. 사장님이 누르기 전에는 나가지 않아요.")
+    elif a == "demo_reply":    # 시연 조작: 문의한 건에 작성처가 파일 없이 말로만 답함 (가상 답장)
+        key = next(reversed(list(mst.data.get("asked", {}))), None)
+        if not key:
+            mst.say("답장을 기다리는 문의가 없어요.")
+            return
+        x = mst.data["asked"][key]
+        k = R.RV.classify(x["q"])
+        text = {"unread_cell": f"문의하신 {x['name']} 님 행 끝의 숫자는 급여 계산할 때 적어 둔 메모용입니다. 명세서에는 넣지 않으셔도 됩니다.",
+                "annual_unused": f"{x['name']} 님 연차수당은 매달 고정으로 드리는 금액입니다."}.get(k.code, "확인해 보고 다시 연락드리겠습니다.")
+        mst.say(f"[메일 도착] {DEMO_SENDER}에서 답장이 왔어요 (첨부 파일 없음).")
+        reply_arrived(mst, key, text, OFFICE_NAME)
+    elif a == "reply_pick":
+        x = mst.data.get("asked", {}).get(g["key"])
+        rp = next((r for r in reversed(mst.data.get("replies", [])) if r["key"] == g["key"]), None)
+        rec = asked_record(mst, g["key"], x) if x else None
+        if not (x and rp and rec):
+            mst.say("이 답장으로 처리할 건을 찾지 못했어요. 이미 처리됐을 수 있어요.")
+            return
+        k = R.RV.classify(x["q"])
+        basis = f"작성처 답장({rp['from']}, {rp['at'][:10]}): “{rp['text']}” — 담당자 확인"
+        pick, rid = g["pick"], rec.record_id
+        if pick == "ignore":
+            _internal(f"/review/{rid}/act", {"op": "ack", "code": k.code, "reason": basis})
+            mst.data["asked"].pop(g["key"], None)
+            R.load_all()
+            mst.say(f"{x['name']} 님 건을 답장대로 처리했어요 — 명세서와 무관한 숫자. 답장 원문을 근거로 남겼어요.")
+            review_period(mst, rec.workplace, x["period"], fresh_mail=False)
+        elif pick == "fixed":
+            it = _annual_item(rec)
+            _internal(f"/review/{rid}/act", {"op": "set_item_std", "item": f"지급:{it.name_raw}", "std": "연차수당", "rule": "on",
+                                             "reason": basis})
+            mst.data["asked"].pop(g["key"], None)
+            _close_merged(mst, x["period"], rid)
+            R.load_all()
+            mst.say(f"{x['name']} 님 연차수당을 답장대로 매달 주는 고정 수당으로 적었어요. 다음 달부터 같은 열은 묻지 않아요.")
+            review_period(mst, rec.workplace, x["period"], fresh_mail=False)
+        elif pick == "unused":     # 일수 × 1일 통상임금은 담당자가 넣고, 곱이 원본 금액과 맞아야 적힘
+            mst.data["asked"].pop(g["key"], None)
+            mst.data["goto"] = f"/m/annual/{rid}"
+        else:
+            x["need_revision"] = AS._now()
+            R.STORE.record_inquiry(rec.file, rec.workplace, "이메일", 1, "모바일 비서",
+                                   f"[{x['name']}] {x['q']} — 빠진 항목이면 반영한 수정본을 부탁드립니다.", kind="보류 사유", to=rp["from"])
+            mst.say(f"{x['name']} 님 건은 수정본을 요청한 것으로 기록했어요 (모의). 수정본이 오면 이어서 볼게요.")
     elif a == "annual_fixed":
         rid = g["rid"]
         _, rec = R.STATE["index"][rid]
