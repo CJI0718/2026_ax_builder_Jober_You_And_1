@@ -114,7 +114,7 @@ def snapshot(wp, period, key):
             continue
         k = "|".join(_pkey_person(r.employee))
         out[k] = {"name": r.employee.name, "birth": r.employee.birth or "", "vals": _vals(r), "status": r.status.value,
-                  "slice": row_slice(r, key), "file": r.file}
+                  "slice": row_slice(r, key), "file": r.file, "rid": r.record_id}
     return out
 
 
@@ -164,6 +164,27 @@ def compare_versions(mst, wp, period, old, old_file, new_file):
             mst.data["asked"].pop(ak)
         else:
             asked_res.append(f"문의했던 {a['name']} 님 건은 수정본에서도 그대로예요 — 계속 답변을 기다려요.")
+    # 직원 이의제기 건의 결과: 이의제기한 사람(이전 판 행 → 이름+생년월일/사번)이 수정본에서 어떻게 됐는지
+    disputed = []
+    for d in mst.data.get("disputes", []):
+        if d["period"] != period or d["status"] == "정정 완료":
+            continue
+        k = next((k for k, v in old.items() if v.get("rid") == d["rid"]), None)
+        if not k:
+            continue
+        asked_keys.add(k)
+        ch = [c for c in changed if c["key"] == k and c["label"] not in ("지급 계", "공제 계", "실지급액")]
+        if k not in new:
+            asked_res.append(f"이의제기 #{d['no']} {d['name']} 님 건: 수정본에서 그 직원이 빠졌어요.")
+        elif ch:
+            what = ", ".join(f"{c['label']} {AS.won(Decimal(c['old'])) if c['old'] else '없음'}원 → "
+                             f"{AS.won(Decimal(c['new'])) if c['new'] else '없음'}원" for c in ch)
+            asked_res.append(f"이의제기 #{d['no']} {d['name']} 님 건이 수정본에서 바뀌었어요: {what}")
+            d["revised"] = new_file
+            d["history"].append({"at": AS._now(), "what": f"수정본 도착 — {what}"})
+            disputed += ch
+        else:
+            asked_res.append(f"이의제기 #{d['no']} {d['name']} 님 건은 수정본에서도 그대로예요 — 계속 답변을 기다려요.")
     unasked = [c for c in changed if c["key"] not in asked_keys]
     unasked_add = [a for a in added if a["key"] not in asked_keys]
     unasked_rm = [x for x in removed if x["key"] not in asked_keys]
@@ -175,7 +196,7 @@ def compare_versions(mst, wp, period, old, old_file, new_file):
         if sent_aff:
             mst.data.setdefault("corrections", {})[period] = [f"{period}|{k}" for k in sent_aff]
     rev = {"at": AS._now(), "period": period, "old_file": old_file, "new_file": new_file, "removed": removed, "added": added,
-           "changed": changed, "asked": asked_res, "unasked": unasked, "unasked_add": unasked_add, "unasked_rm": unasked_rm,
+           "changed": changed, "asked": asked_res, "disputed": disputed, "unasked": unasked, "unasked_add": unasked_add, "unasked_rm": unasked_rm,
            "sent_affected": sent_aff}
     mst.data.setdefault("revisions", {}).setdefault(period, []).append(rev)
     R.STORE.log({"event": "수정본 비교", "by": "모바일 비서", "workplace": wp, "period": period, "old_file": old_file,
@@ -435,6 +456,11 @@ def mock_send(mst, wp, period, kind="명세서", only=None):
     else:
         mst.data["sent"].setdefault(period, {"at": now, "n": 0})["fixed_at"] = now
         mst.data.get("corrections", {}).pop(period, None)
+        done = {r.employee.name for r in recs}
+        for d in mst.data.get("disputes", []):     # 수정본으로 바뀐 이의제기 건: 그 직원에게 정정본이 나가면 '정정 완료'
+            if d["period"] == period and d.get("revised") and d["status"] != "정정 완료" and d["name"] in done:
+                d["status"] = "정정 완료"
+                d["history"].append({"at": now, "what": "정정본 발송 (모의)"})
     mst.data["scheduled"].pop(period, None)
     _close_send_msgs(mst, period)
     return len(recs)
@@ -1160,11 +1186,15 @@ def diff(period):
     revs = mst.data.get("revisions", {}).get(period) or abort(404)
     rev = revs[-1]
     rows = {}
+    drows = {}
+    for c in rev.get("disputed", []):
+        if c["rid"] in R.STATE["index"] and c["rid"] not in drows:
+            drows[c["rid"]] = row_slice(R.STATE["index"][c["rid"]][1])
     for c in rev["unasked"]:
-        if c["rid"] in R.STATE["index"] and c["rid"] not in rows:
+        if c["rid"] in R.STATE["index"] and c["rid"] not in rows and c["rid"] not in drows:
             rows[c["rid"]] = row_slice(R.STATE["index"][c["rid"]][1])
-    hl = {c["label"].replace(" ", "") for c in rev["unasked"]}
-    return render_template("mobile_diff.html", rev=rev, rows=rows, hl=hl, month=month_label(period), title=f"{month_label(period)} 수정본 비교",
+    hl = {c["label"].replace(" ", "") for c in rev["unasked"] + rev.get("disputed", [])}
+    return render_template("mobile_diff.html", rev=rev, rows=rows, drows=drows, hl=hl, month=month_label(period), title=f"{month_label(period)} 수정본 비교",
                            won=lambda v: AS.won(Decimal(v)) if v not in (None, "") else "없음")
 
 
