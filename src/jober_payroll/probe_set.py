@@ -1,0 +1,151 @@
+"""탐침 목록. 루프 회차마다 새 모양을 아래에 더한다 (since=회차). 규칙은 LOOP.md."""
+from __future__ import annotations
+
+import datetime as dt
+
+from openpyxl.styles import Alignment
+
+from .probes import cafe, num, probe, write_csv, write_xlsx
+
+
+def _rows():
+    t, h, b, tot = cafe()
+    return t, list(h), [list(r) for r in b], list(tot)
+
+
+# ───────────────────────── 0회차 (탐색): 아직 안 해 본 모양들
+
+@probe(since="0")
+def spacer_column(d):
+    """표 가운데 빈 열 (보기 좋으라고 띄운 칸)."""
+    t, h, b, tot = _rows()
+    i = h.index("지급액 계")
+    rows = [[t], h[:i] + [""] + h[i:]] + [r[:i] + [""] + r[i:] for r in b + [tot]]
+    return write_xlsx(d, rows)
+
+
+@probe(since="0")
+def total_on_top(d):
+    """합계 행이 헤더 바로 아래."""
+    t, h, b, tot = _rows()
+    return write_xlsx(d, [[t], h, tot] + b)
+
+
+@probe(since="0")
+def dept_subtotals(d):
+    """부서별 소계 행 2개 + 총계."""
+    t, h, b, tot = _rows()
+    def sub(rows, label):
+        out = [label] + [""] * (len(h) - 1)
+        for k in range(8, len(h)):
+            vals = [num(r[k]) for r in rows if num(r[k]) not in (None, "")]
+            out[k] = f"{sum(vals):,}" if vals else ""
+        return out
+    a, c = b[:2], b[2:]
+    return write_xlsx(d, [[t], h, ["[홀]"]] + a + [sub(a, "소계")] + [["[주방]"]] + c + [sub(c, "소계"), tot])
+
+
+@probe(since="0")
+def two_tables_one_sheet(d):
+    """한 시트에 표 두 개 (월급제 / 시급제), 빈 줄로 나뉨, 각 표에 제목·헤더."""
+    t, h, b, tot = _rows()
+    return write_xlsx(d, [[t], ["[월급제]"], h, b[0], [], ["[시급제]"], h] + b[1:])
+
+
+@probe(since="0", rename={"윤동우": "NGUYEN VAN AN"})
+def foreign_name(d):
+    """외국인 근로자 로마자 이름."""
+    t, h, b, tot = _rows()
+    b[-1][0] = "NGUYEN VAN AN"
+    return write_xlsx(d, [[t], h] + b + [tot])
+
+
+@probe(since="0", expect="hold_only", who=("김*우",), rename={"김영우": "김*우"},
+       known_gap="가린 이름 행을 직원으로 안 읽음 → 합계 불일치로 전원 보류 (다음 회차 후보)")
+def masked_name(d):
+    """가운데 글자를 가린 이름 → 명세서에 그대로 쓸 수 없으므로 그 사람만 보류 (다른 사람은 그대로)."""
+    t, h, b, tot = _rows()
+    b[2][0] = "김*우"
+    return write_xlsx(d, [[t], h] + b + [tot])
+
+
+@probe(since="0")
+def dash_as_zero(d):
+    """공제가 없는 사람의 0을 '-'로 표시 (실무에서 흔함)."""
+    t, h, b, tot = _rows()
+    for r in b:
+        if r[0] == "민하석":
+            for k in range(h.index("국민 연금"), h.index("공제액 계") + 1):
+                r[k] = "-"
+    return write_xlsx(d, [[t], h] + b + [tot])
+
+
+@probe(since="0")
+def unit_in_header(d):
+    """헤더에 단위 표기: '기본급(원)'."""
+    t, h, b, tot = _rows()
+    h = [x + "(원)" if k >= 8 else x for k, x in enumerate(h)]
+    return write_xlsx(d, [[t], h] + b + [tot])
+
+
+@probe(since="0")
+def number_column_first(d):
+    """맨 앞에 No. 열 (1, 2, 3 ...)."""
+    t, h, b, tot = _rows()
+    return write_xlsx(d, [[t], ["No."] + h] + [[str(i + 1)] + r for i, r in enumerate(b)] + [[""] + tot])
+
+
+@probe(since="0", known_gap="결재 줄 '확인 | 대표 | (인)'을 직원으로 읽음 (다음 회차 후보)")
+def signature_footer(d):
+    """표 아래 결재·작성자 줄."""
+    t, h, b, tot = _rows()
+    return write_xlsx(d, [[t], h] + b + [tot, [], ["작성자: 김담당"], ["확인", "대표", "(인)"]])
+
+
+@probe(since="0")
+def remarks_column(d):
+    """맨 끝 비고 열에 글자 ('11/3 입사', '연장 8h 포함')."""
+    t, h, b, tot = _rows()
+    notes = {"하현빈": "연장 8h 포함", "윤동우": "11/3 입사"}
+    return write_xlsx(d, [[t], h + ["비고"]] + [r + [notes.get(r[0], "")] for r in b] + [tot + [""]])
+
+
+@probe(since="0")
+def date_cells_title(d):
+    """제목 대신 칸으로: '귀속' | 2026-11 / '지급일' | (엑셀 날짜)."""
+    t, h, b, tot = _rows()
+    def after(ws):
+        ws["B2"] = dt.datetime(2026, 11, 25)
+    return write_xlsx(d, [["카페소라결 성수 급여대장"], ["지급일", "x"], ["귀속연월", "2026-11"], h] + b + [tot], after=after)
+
+
+@probe(since="0")
+def wrapped_headers(d):
+    """헤더 칸 안 줄바꿈 ('지급액\n계', '국민\n연금')."""
+    t, h, b, tot = _rows()
+    h = [x.replace(" ", "\n") for x in h]
+    def after(ws):
+        for c in ws[2]:
+            c.alignment = Alignment(wrap_text=True)
+    return write_xlsx(d, [[t], h] + b + [tot], after=after)
+
+
+@probe(since="0", known_gap="세미콜론 CSV를 못 나눠 0건 (다음 회차 후보)")
+def csv_semicolon(d):
+    """세미콜론으로 나뉜 CSV (해외 엑셀 설정)."""
+    t, h, b, tot = _rows()
+    p = write_csv(d, [])
+    with open(p, "w", encoding="utf-8-sig", newline="") as f:
+        import csv
+        csv.writer(f, delimiter=";").writerows([[t], h] + b + [tot])
+    return p
+
+
+# ───────────────────────── 1회차
+
+@probe(since="1", expect="hold_only", who=("하현빈",))
+def dash_not_zero(d):
+    """'-'로 지웠는데 공제액 계에는 그 금액(소득세 83,250)이 그대로 들어 있음 → '-'를 0으로 읽으면 합이 안 맞아 보류돼야 함."""
+    t, h, b, tot = _rows()
+    b[0][h.index("소득세")] = "-"
+    return write_xlsx(d, [[t], h] + b + [tot])

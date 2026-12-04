@@ -95,6 +95,10 @@ def _money(cell, unit) -> Amount | None:
     if cell is None:
         return None
     p = parse_amount(cell.value, unit_multiplier=unit)
+    if p.kind == "dash":
+        # '-'는 실무에서 대개 0. 0으로 읽되 검산(항목 합 = 합계, 지급 − 공제 = 실지급)을 그대로 거치므로
+        # '-'가 0이 아니었다면 합이 안 맞아 보류된다. 값 없음(None)으로 두면 그 칸이 검산에서 빠져 오히려 위험하다.
+        return Amount(Decimal(0), cell.ref, note="'-' → 0으로 읽음 (검산이 맞을 때만 확정)")
     if p.value is None:
         return Amount(None, cell.ref, note=p.note)
     v, note = p.value, [p.note] if p.note else []
