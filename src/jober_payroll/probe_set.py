@@ -95,7 +95,7 @@ def number_column_first(d):
     return write_xlsx(d, [[t], ["No."] + h] + [[str(i + 1)] + r for i, r in enumerate(b)] + [[""] + tot])
 
 
-@probe(since="0", known_gap="결재 줄 '확인 | 대표 | (인)'을 직원으로 읽음 (다음 회차 후보)")
+@probe(since="0")
 def signature_footer(d):
     """표 아래 결재·작성자 줄."""
     t, h, b, tot = _rows()
@@ -173,3 +173,27 @@ def csv_semicolon_unquoted_title(d):
         import csv
         csv.writer(f, delimiter=";").writerows([["카페소라결, 성수점 급여대장 (귀속 2026-11, 지급일 2026-11-25)"], h] + b + [tot])
     return p
+
+
+# ───────────────────────── 3회차
+
+@probe(since="3")
+def signature_box_right(d):
+    """결재란이 표 오른쪽 위에 (담당 | 팀장 | 대표 / 빈 칸) — 제목 줄과 헤더 사이."""
+    t, h, b, tot = _rows()
+    pad = [""] * (len(h) - 3)
+    return write_xlsx(d, [[t], pad + ["담당", "팀장", "대표"], pad + ["김담당", "", ""], h] + b + [tot])
+
+
+@probe(since="3", expect="hold_only", who=("민하석",))
+def zero_amount_row_kept(d):
+    """금액이 전부 0(숫자)인 직원은 '금액 없음'이 아니라 0원 지급 → 직원으로 읽어야 함 (지급 0 → 보류가 맞음)."""
+    t, h, b, tot = _rows()
+    r = next(x for x in b if x[0] == "민하석")
+    for k in range(h.index("기본급"), len(h)):
+        r[k] = "0"
+    for k in range(h.index("기본급"), len(h)):   # 합계 행도 민하석 금액만큼 빼서 맞춤
+        orig = next(x for x in _rows()[2] if x[0] == "민하석")[k]
+        if tot[k] and orig:
+            tot[k] = f"{num(tot[k]) - num(orig):,}"
+    return write_xlsx(d, [[t], h] + b + [tot])
