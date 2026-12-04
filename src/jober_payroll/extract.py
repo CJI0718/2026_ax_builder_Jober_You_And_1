@@ -16,7 +16,7 @@ import hashlib
 import os
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, ROUND_HALF_UP
 
 from . import headers as H
@@ -564,6 +564,7 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
         for _, rec in built:
             if not rec.employee.birth and not rec.employee.emp_no:
                 rec.questions.append("표에 생년월일·사번 열이 있는데 이 행만 비어 있음 — 실제 직원인지, 식별 정보가 빠졌는지 확인")
+    _negative_deduction_convention(built)
     _check_block_month(block, period, built)
     _check_totals(g, cols, built, totals, layout, unit)
     _check_scale(built, unit, unit_src)
@@ -627,6 +628,34 @@ def _check_totals(g, cols, built, totals, layout, unit):
         elif ok:
             for _, rec in target:
                 rec.notes.append(f"합계 행 대조({where}): 금액 {len(ok)}열 모두 직원 합과 일치")
+
+
+def _negative_deduction_convention(built):
+    """ERP 내보내기처럼 표 전체가 공제를 음수로 적는 관례(국민연금 -146,630 … 공제계 -391,530, 실수령 = 지급 + 공제)면
+    부호를 바꿔 읽는다 (△ 표기처럼 표기 정리 — 값의 크기는 그대로). 조건:
+    ① 공제가 있는 직원 전원이 공제 항목 ≤ 0 · 공제총액 < 0 (한 사람만 음수인 환급 같은 표는 건드리지 않음)
+    ② 그중 2명 이상에서 지급총액 + 공제총액 = 실지급액 (관례 확인).
+    바꾼 뒤에도 보통 검산(지급 − 공제 = 실지급)을 그대로 거치므로, 관례와 안 맞는 사람은 보류된다."""
+    def ded(rec):
+        return [i for i in rec.items if i.kind == ItemKind.DEDUCTION and i.amount.value]
+    has = [rec for _, rec in built if ded(rec)]
+    if len(has) < 2:
+        return
+    fits = 0
+    for rec in has:
+        dt_, g_, n_ = rec.deduction_total, rec.gross, rec.net
+        if not (dt_ and dt_.value is not None and dt_.value < 0) or any(i.amount.value > 0 for i in ded(rec)):
+            return
+        if g_ and g_.value is not None and n_ and n_.value is not None and g_.value + dt_.value == n_.value:
+            fits += 1
+    if fits < 2:
+        return
+    for rec in has:
+        for i in ded(rec):
+            i.amount = replace(i.amount, value=-i.amount.value, note=", ".join(x for x in (i.amount.note, "음수 공제 표기 → 부호 바꿈") if x))
+        rec.deduction_total = replace(rec.deduction_total, value=-rec.deduction_total.value,
+                                      note=", ".join(x for x in (rec.deduction_total.note, "음수 공제 표기 → 부호 바꿈") if x))
+        rec.notes.append("원본이 공제를 음수로 적는 표 (지급 + 공제 = 실수령) → 공제 부호를 바꿔 읽음")
 
 
 def _check_block_month(block, period, built):

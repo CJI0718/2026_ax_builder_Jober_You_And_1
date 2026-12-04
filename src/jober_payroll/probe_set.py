@@ -219,7 +219,7 @@ def star_note_not_name(d):
 
 # ───────────────────────── 5회차 (탐색 2)
 
-@probe(since="5", known_gap="공제를 음수로 적는 관례를 몰라 차감 검산 실패 → 불필요한 보류 (다음 회차 후보)")
+@probe(since="5")
 def deductions_negative_sign(d):
     """ERP 내보내기처럼 공제를 음수로: 국민연금 -146,630 … 공제액 계 -391,530, 실수령 = 지급 + 공제."""
     t, h, b, tot = _rows()
@@ -331,4 +331,22 @@ def block_title_same_month(d):
     """블록 제목이 같은 달 ('11월분 (2026. 12. 10 지급)'처럼 지급일에 다른 숫자가 있어도) → 묻지 않음."""
     t, h, b, tot = _rows()
     return write_xlsx(d, [[t], ["11월분 (12. 10 지급 예정분 아님)"], h] + b + [tot])
+
+
+# ───────────────────────── 9회차
+
+@probe(since="9", expect="hold_only", who=("하현빈",))
+def negative_deductions_one_off(d):
+    """음수 공제 표인데 하현빈의 실수령액만 틀리게 적힘 (지급 + 공제×2) → 관례는 나머지 4명으로 확인되므로 부호를 바꿔 읽고,
+    하현빈만 차감 검산이 안 맞아 보류. (처음 구현은 한 명이라도 안 맞으면 관례를 버려 5명 모두 보류했다)"""
+    t, h, b, tot = _rows()
+    for r in b + [tot]:
+        for k in range(h.index("국민 연금"), h.index("공제액 계") + 1):
+            if r[k] and num(r[k]):
+                r[k] = f"-{r[k]}"
+    ni, gi, di = h.index("실수령액"), h.index("지급액 계"), h.index("공제액 계")
+    wrong = num(b[0][gi]) + num(b[0][di]) * 2                # 하현빈만 틀린 실수령액
+    tot[ni] = f"{num(tot[ni]) - num(b[0][ni]) + wrong:,}"     # 합계 행은 SUM 수식처럼 적힌 값을 따라감
+    b[0][ni] = f"{wrong:,}"
+    return write_xlsx(d, [[t], h] + b + [tot])
 
