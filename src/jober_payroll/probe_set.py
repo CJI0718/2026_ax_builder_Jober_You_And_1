@@ -314,3 +314,21 @@ def header_repeated_with_page_title(d):
     """반복 헤더 위에 '- 2 -' 같은 쪽 번호 줄 (블록 제목처럼 보이는 한 칸 글자)."""
     t, h, b, tot = _rows()
     return write_xlsx(d, [[t], h] + b[:3] + [["- 2 -"], h] + b[3:] + [tot])
+
+
+# ───────────────────────── 8회차
+
+@probe(since="8", expect="hold_only", who=("민하석", "윤동우"))
+def same_header_other_month(d):
+    """같은 헤더지만 블록 제목이 '10월 소급분' → 따로 표로 두고, 귀속월이 달라 11월 합계 행과 섞이면 안 됨.
+    소급분 표의 두 사람(민하석·윤동우)은 11월 정기 급여로 확정되면 안 됨 → 그 둘만 보류 (7회차에 찾은 틀린 확정)."""
+    t, h, b, tot = _rows()
+    return write_xlsx(d, [[t], ["11월분"], h] + b[:3] + [[], ["10월 소급분"], h] + b[3:])
+
+
+@probe(since="8")
+def block_title_same_month(d):
+    """블록 제목이 같은 달 ('11월분 (2026. 12. 10 지급)'처럼 지급일에 다른 숫자가 있어도) → 묻지 않음."""
+    t, h, b, tot = _rows()
+    return write_xlsx(d, [[t], ["11월분 (12. 10 지급 예정분 아님)"], h] + b + [tot])
+

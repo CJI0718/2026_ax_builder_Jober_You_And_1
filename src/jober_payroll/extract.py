@@ -564,6 +564,7 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
         for _, rec in built:
             if not rec.employee.birth and not rec.employee.emp_no:
                 rec.questions.append("표에 생년월일·사번 열이 있는데 이 행만 비어 있음 — 실제 직원인지, 식별 정보가 빠졌는지 확인")
+    _check_block_month(block, period, built)
     _check_totals(g, cols, built, totals, layout, unit)
     _check_scale(built, unit, unit_src)
     if not g.transposed:
@@ -626,6 +627,23 @@ def _check_totals(g, cols, built, totals, layout, unit):
         elif ok:
             for _, rec in target:
                 rec.notes.append(f"합계 행 대조({where}): 금액 {len(ok)}열 모두 직원 합과 일치")
+
+
+def _check_block_month(block, period, built):
+    """표 바로 위 블록 제목이 다른 달('10월 소급분')이나 소급·전월분을 말하면 그 표 직원은 보류하고 묻는다.
+    귀속월을 추측해 바꾸지 않는다 — 소급분을 어느 달 명세서에 어떻게 적을지는 실무 판단."""
+    if not block or not period:
+        return
+    pm = int(period[5:7])
+    for label, text in block:
+        months = {int(m) for m in re.findall(r"(?<!\d)(\d{1,2})\s*월", text) if 1 <= int(m) <= 12}
+        other = sorted(months - {pm})
+        if other or re.search(r"소급|전월분|지난\s*달", text):
+            why = f"다른 달({', '.join(f'{m}월' for m in other)})" if other else "소급·전월분"
+            for _, rec in built:
+                rec.questions.append(f"표 위 블록 제목 '{text[:30]}'이 {why}을 말함 — 귀속월 {period} 정기 급여로 봐도 되는지 확인 "
+                                     "(소급분·전월분이면 명세서 귀속월·항목 표기가 달라짐)")
+            return
 
 
 # 단위·자릿수 상식 검사: 모든 금액이 같은 배율로 틀리면(천원 표기인데 원으로 적힘, OCR 자릿수) 검산은 그대로 맞는다.
