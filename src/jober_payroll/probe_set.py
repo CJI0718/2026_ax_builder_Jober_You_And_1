@@ -215,3 +215,71 @@ def star_note_not_name(d):
     t, h, b, tot = _rows()
     junk = ["*퇴사자 제외"] + [""] * 7 + ["100,000"] + [""] * (len(h) - 9)
     return write_xlsx(d, [[t], h] + b + [junk, tot])
+
+
+# ───────────────────────── 5회차 (탐색 2)
+
+@probe(since="5", known_gap="공제를 음수로 적는 관례를 몰라 차감 검산 실패 → 불필요한 보류 (다음 회차 후보)")
+def deductions_negative_sign(d):
+    """ERP 내보내기처럼 공제를 음수로: 국민연금 -146,630 … 공제액 계 -391,530, 실수령 = 지급 + 공제."""
+    t, h, b, tot = _rows()
+    for r in b + [tot]:
+        for k in range(h.index("국민 연금"), h.index("공제액 계") + 1):
+            if r[k] and num(r[k]):
+                r[k] = f"-{r[k]}"
+    return write_xlsx(d, [[t], h] + b + [tot])
+
+
+@probe(since="5", expect="hold")
+def duplicate_sheet_copy(d):
+    """같은 급여대장 시트가 두 번 ('급여대장', '급여대장 (2)') → 같은 사람 명세서가 두 번 나가면 안 됨."""
+    t, h, b, tot = _rows()
+    def after(ws):
+        cp = ws.parent.copy_worksheet(ws)
+        cp.title = "급여대장 (2)"
+    return write_xlsx(d, [[t], h] + b + [tot], after=after)
+
+
+@probe(since="5", known_gap="표 중간에 반복된 헤더를 새 표로 봐 합계 행 대조가 어긋남 → 불필요한 보류 (다음 회차 후보)")
+def header_repeated(d):
+    """페이지 넘김처럼 헤더가 표 중간에 한 번 더."""
+    t, h, b, tot = _rows()
+    return write_xlsx(d, [[t], h] + b[:3] + [h] + b[3:] + [tot])
+
+
+@probe(since="5")
+def blank_rows_between(d):
+    """직원마다 빈 줄."""
+    t, h, b, tot = _rows()
+    rows = [[t], h]
+    for r in b:
+        rows += [r, []]
+    return write_xlsx(d, rows + [tot])
+
+
+@probe(since="5")
+def birth_as_excel_date(d):
+    """생년월일 칸이 엑셀 날짜."""
+    t, h, b, tot = _rows()
+    bi = h.index("생년월일")
+    def after(ws):
+        for row in ws.iter_rows(min_row=3, max_row=2 + len(b)):
+            v = row[bi].value
+            if isinstance(v, str) and v.count(".") == 2:
+                yy, mm, dd = (int(x) for x in v.split("."))
+                row[bi].value = dt.datetime(1900 + yy if yy > 30 else 2000 + yy, mm, dd)
+    return write_xlsx(d, [[t], h] + b + [tot], after=after)
+
+
+@probe(since="5", expect="hold_only", who=("윤동우",))
+def tax_refund_negative(d):
+    """연말정산 환급처럼 소득세가 음수 (-23,930) — 공제액 계·실수령액·합계도 맞춰 둠 → 음수 세액은 확인 질문 (그 사람만)."""
+    t, h, b, tot = _rows()
+    r = next(x for x in b if x[0] == "윤동우")
+    ti, di, ni = h.index("소득세"), h.index("공제액 계"), h.index("실수령액")
+    v = num(r[ti])
+    r[ti] = f"-{v:,}"
+    for row in (r, tot):
+        row[di] = f"{num(row[di]) - 2 * v:,}"
+        row[ni] = f"{num(row[ni]) + 2 * v:,}"
+    return write_xlsx(d, [[t], h] + b + [tot])
