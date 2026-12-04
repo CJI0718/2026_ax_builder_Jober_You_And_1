@@ -133,6 +133,13 @@ _PERSON_RE = re.compile(r"[가-힣]{1,5}(?: ?[가-힣]{1,5})?(?:\s*\([^)]{1,8}\)
 _MASKED_RE = re.compile(r"[가-힣][*＊○●Ｏ][가-힣]")
 
 
+def _split_name_tag(s: str):
+    """'하현빈(점장)' → ('하현빈', '점장'). 명세서 성명에는 괄호 속 직책·메모를 넣지 않는다.
+    괄호가 동명이인 구분이었다면 성명이 같아져 동명이인 검사(생년월일·사번 구분, 없으면 보류)로 넘어간다."""
+    m = re.fullmatch(r"([가-힣]{2,5})\s*\(([^)]{1,8})\)", s)
+    return (m.group(1), m.group(2)) if m else (s, "")
+
+
 def _is_name(v) -> bool:
     if not isinstance(v, str):
         return False
@@ -533,6 +540,12 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year):
         built, skipped = build(cols)
         for r, rec in built:
             _mark_inferred(g, r, rec, inferred, unit)
+    # 표에 생년월일·사번 열이 있고 다른 직원은 채웠는데 이 행만 비어 있음 → 실제 직원인지 확인 (가짜·테스트 줄 방지).
+    # 열이 통째로 비어 있으면 '이 행만'이 아니므로 묻지 않는다 (성명으로 식별, 동명이인이면 judge가 보류).
+    if any(d[1] in ("생년월일", "사번") for d in cols.values()) and             any(rec.employee.birth or rec.employee.emp_no for _, rec in built):
+        for _, rec in built:
+            if not rec.employee.birth and not rec.employee.emp_no:
+                rec.questions.append("표에 생년월일·사번 열이 있는데 이 행만 비어 있음 — 실제 직원인지, 식별 정보가 빠졌는지 확인")
     _check_totals(g, cols, built, totals, layout, unit)
     _check_scale(built, unit, unit_src)
     if not g.transposed:
@@ -1040,12 +1053,16 @@ def _apply_cont(g, r, cont, rec):
 
 def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
                   workplace, wp_src, period, period_src, period_assumed, pay_date, pay_src, year):
-    emp = Employee(name=str(g.get(r, name_col)).strip())
+    raw_name = str(g.get(r, name_col)).strip()
+    name, tag = _split_name_tag(raw_name)
+    emp = Employee(name=name)
     rec = PayrollRecord(record_id="", file=g.file, layout=layout, workplace=workplace,
                         workplace_source=wp_src or "", period=period, period_source=period_src,
                         pay_date=pay_date, pay_date_source=pay_src, employee=emp,
                         income_type=income, section=section,
                         row_source=g.cell(r, name_col).ref)
+    if tag:
+        rec.notes.append(f"성명 칸 '{raw_name}' → 성명 '{name}' (괄호 '{tag}'는 명세서 성명에서 뺌)")
     if _MASKED_RE.search(emp.name):
         rec.questions.append(f"성명 일부가 가려져 있음('{emp.name}') — 명세서에는 실명이 필요하므로 원본 작성자에게 실명 확인")
     if unit_src:
@@ -1114,9 +1131,6 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
             p = parse_amount(v)
             if p.value is not None and p.value != 0:
                 rec.questions.append(f"분류 못 한 열 '{raw}' = {v} ({cell.ref.label()}) — 지급/공제 어느 쪽인지 확인 필요")
-    # 표에 생년월일·사번 열이 있는데 이 행만 비어 있음 → 실제 직원인지 확인 (가짜·테스트 줄 방지)
-    if any(std in ("생년월일", "사번") for _, std, _ in cols.values()) and not emp.birth and not emp.emp_no:
-        rec.questions.append("표에 생년월일·사번 열이 있는데 이 행만 비어 있음 — 실제 직원인지, 식별 정보가 빠졌는지 확인")
     # 헤더가 없는 칸의 숫자 → 빠진 지급·공제 항목일 수 있으니 확정하지 않는다
     for c, v in g.row_values(r):
         if c in cols or c == name_col:

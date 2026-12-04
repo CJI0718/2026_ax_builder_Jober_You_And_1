@@ -51,13 +51,13 @@ def score_probes():
         held = sorted(r.employee.name for r in recs if r.status != Status.CONFIRMED)
         if pr.expect == "confirm":
             want_held = sorted(n for (n, _), (_, st) in truth.items() if st != Status.CONFIRMED)
-            ok = len(recs) == len(truth) and not wrong and held == want_held
-            why = "" if ok else f"읽음 {len(recs)}/{len(truth)}, 보류 {held}"
+            ok = len(recs) == len(base_truth) and not wrong and held == want_held
+            why = "" if ok else f"읽음 {len(recs)}/{len(base_truth)}, 보류 {held}"
         elif pr.expect == "hold":
             ok = not wrong
             why = "" if ok else f"확정되면 안 되는데 확정: {wrong}"
         else:
-            ok = not wrong and held == sorted(pr.who) and len(recs) == len(truth)
+            ok = not wrong and held == sorted(pr.who) and len(recs) == len(base_truth)   # 이름을 겹치게 바꾼 탐침도 사람 수는 원본대로
             why = "" if ok else f"보류 {held} (기대 {sorted(pr.who)}), 읽음 {len(recs)}"
         out.append({"probe": pr.name, "ok": ok, "why": why, "wrong": len(wrong), "n": len(recs),
                     "gap": pr.known_gap, "since": pr.since})

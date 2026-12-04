@@ -283,3 +283,25 @@ def tax_refund_negative(d):
         row[di] = f"{num(row[di]) - 2 * v:,}"
         row[ni] = f"{num(row[ni]) + 2 * v:,}"
     return write_xlsx(d, [[t], h] + b + [tot])
+
+
+# ───────────────────────── 6회차
+
+@probe(since="6")
+def name_with_position(d):
+    """성명 칸에 직책 괄호: '하현빈(점장)' → 명세서 성명은 '하현빈'이어야 함."""
+    t, h, b, tot = _rows()
+    b[0][0] = "하현빈(점장)"
+    return write_xlsx(d, [[t], h] + b + [tot])
+
+
+@probe(since="6", expect="hold_only", who=("김민수", "김민수"), rename={"하현빈": "김민수", "박나우": "김민수"})
+def namesakes_by_paren(d):
+    """괄호로 동명이인을 나눈 경우 '김민수(A)', '김민수(B)' (생년월일 열은 있지만 통째로 빔) → 괄호를 떼면 이름이 같아져 구분 불가 → 둘만 보류.
+    (6회차에 함께 찾음: 열이 통째로 비면 '이 행만 비어 있음'으로 전원을 보류하던 것)"""
+    t, h, b, tot = _rows()
+    bi = h.index("생년월일")
+    b[0][0], b[1][0] = "김민수(A)", "김민수(B)"
+    for r in b:
+        r[bi] = ""
+    return write_xlsx(d, [[t], h] + b + [tot])
