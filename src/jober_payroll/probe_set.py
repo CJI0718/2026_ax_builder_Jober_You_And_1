@@ -437,3 +437,73 @@ def fullwidth_space_in_name(d):
     t, h, b, tot = _rows()
     b[0][0], b[1][0] = "하현빈　", " 박나우"
     return write_xlsx(d, [[t], h] + b + [tot])
+
+
+# ───────────────────────── 11회차: 다른 배포 파일에도 통하나 (카페소라결에만 맞춘 것 아닌지)
+#
+# 지금까지 고친 모양을 다른 배치의 배포 파일에 입힌다. 정답 = 그 파일 원본을 읽은 결과 (직원·귀속월·금액·확정/보류).
+
+def _sample_variant(src, dst, *, blank_after=False, footer=False, dash_zero=False):
+    import openpyxl
+    from .stress import _read
+    names = {r.employee.name for r in _read(src).records}
+    wb = openpyxl.load_workbook(src, data_only=True)
+    out = openpyxl.Workbook()
+    out.remove(out.active)
+    for ws in wb.worksheets:
+        o = out.create_sheet(ws.title)
+        emp = {r for r in range(1, ws.max_row + 1)
+               if any(isinstance(c.value, str) and c.value.strip() in names for c in ws[r])}
+        rm, k = {}, 0
+        for r in range(1, ws.max_row + 1):
+            rm[r] = r + k
+            if blank_after and r in emp:
+                k += 1
+        for row in ws.iter_rows():
+            for c in row:
+                v = c.value
+                if dash_zero and c.row in emp and isinstance(v, (int, float)) and v == 0:
+                    v = "-"
+                if v is not None:
+                    o.cell(rm[c.row], c.column, v)
+        for mr in ws.merged_cells.ranges:
+            v = ws.cell(mr.min_row, mr.min_col).value
+            o.merge_cells(start_row=rm[mr.min_row], end_row=rm[mr.max_row], start_column=mr.min_col, end_column=mr.max_col)
+            o.cell(rm[mr.min_row], mr.min_col).value = v
+        if footer and emp:
+            last = max(rm.values()) + 2
+            o.cell(last, 1, "작성자: 김담당")
+            for j, v in enumerate(["확인", "대표", "(인)"], 1):
+                o.cell(last + 1, j, v)
+    out.save(dst)
+    return dst
+
+
+def _same_as_original(src):
+    def check(recs):
+        from .stress import _read, _key, _sig
+        want = sorted((_key(r), _sig(r), r.status.value) for r in _read(src).records)
+        got = sorted((_key(r), _sig(r), r.status.value) for r in recs)
+        wk = {k: (s, st) for k, s, st in want}
+        wrong = sum(1 for k, s, st in got if st == "확정" and wk.get(k, (None,))[0] != s)
+        ok = got == want
+        why = "" if ok else f"원본과 다름: 읽음 {len(got)}/{len(want)}, " \
+              f"달라진 사람 {sorted({k[0] for k, s, st in set(got) ^ set(want)})[:6]}"
+        return ok, why, wrong
+    return check
+
+
+def _cross(base, label, **kw):
+    import os
+    from .probes import RAW
+    src = os.path.join(RAW, base)
+    def build(d):
+        return _sample_variant(src, os.path.join(d, base), **kw)
+    build.__name__ = f"{label}@{base.split('_')[0]}"
+    probe(since="11", name=build.__name__, validate=_same_as_original(src))(build)
+
+
+for _base in ("말랑솔분식_급여대장_2026-11.xlsx", "새하얀결세탁소_2026.11_급여대장.xlsx", "바로늘편의점_급여대장_2026년_9-11월.xlsx"):
+    _cross(_base, "blank_rows_between", blank_after=True)
+    _cross(_base, "signature_footer", footer=True)
+    _cross(_base, "dash_as_zero", dash_zero=True)

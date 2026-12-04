@@ -532,10 +532,11 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
                     skipped.append(f"'{g.sheet}' {r}행: 금액은 있으나 성명 칸이 비어 있음")
                 r += 1
                 continue
-            if layout in ("가로표", "PDF 가로표") and not any(
+            if "2행1인" not in layout and "전치형" not in layout and not any(
                     parse_amount(g.get(r, c)).value is not None
                     for c, d in cols.items() if d[0] in (H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET)):
-                # 이름처럼 보여도 금액 칸이 하나도 없는 줄 (예: 결재란 '확인 | 대표 | (인)') → 직원 행이 아님
+                # 이름처럼 보여도 금액 칸이 하나도 없는 줄 (예: 결재란 '확인 | 대표 | (인)') → 직원 행이 아님.
+                # 금액이 이름과 같은 줄에 있는 배치(가로표·2단헤더·PDF)만 — 2행1인은 금액이 다음 줄, 전치형은 열이 직원
                 skipped.append(f"'{g.sheet}' {r}행: '{str(name_v).strip()[:20]}' 줄에 금액이 하나도 없음 — 직원 행으로 보지 않음")
                 r += 1
                 continue
