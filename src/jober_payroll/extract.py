@@ -272,10 +272,22 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
         t = _row_text(orig, r)
         if t.startswith("※"):
             foot.append((f"각주({orig.sheet} {r}행)", t))
+    # 페이지 넘김처럼 같은 헤더가 표 중간에 다시 나오면 (바로 위에 블록 제목이 없을 때) 새 표가 아니라 이어지는 표.
+    # 블록 제목이 있으면('[시급제]', '10월 소급분') 따로 표로 둔다 — 제목이 귀속월 등 맥락일 수 있다.
+    repeats = set()
+    if not g.transposed:
+        sig = lambda r: tuple(H.norm(v) if isinstance(v, str) else v for _, v in g.row_values(r))
+        kept = []
+        for h in hdr_rows:
+            if kept and sig(h) == sig(kept[-1]) and not _block_title(g, h, kept[-1]):
+                repeats.add(h)
+            else:
+                kept.append(h)
+        hdr_rows = kept
     for i, h in enumerate(hdr_rows):
         end = (hdr_rows[i + 1] - 1) if i + 1 < len(hdr_rows) else g.nrows
         block = [] if g.transposed else _block_title(g, h, hdr_rows[i - 1] if i else 0)
-        _parse_table(g, h, end, block, top, foot, res, year)
+        _parse_table(g, h, end, block, top, foot, res, year, skip=frozenset(x for x in repeats if h < x <= end))
 
 
 # ───────────────────────── 표 찾기
@@ -359,11 +371,17 @@ def _block_title(g, h, prev_h):
         if not vals:
             break
         if len(vals) == 1 and isinstance(vals[0][1], str) and not _is_total(vals[0][1]):
+            if _PAGE_NO_RE.fullmatch(vals[0][1].strip()):   # '- 2 -', '2/3', 'p.2' 같은 쪽 번호는 제목이 아님
+                r -= 1
+                continue
             out.insert(0, (f"블록 제목({g.sheet} {r}행)", vals[0][1].strip()))
             r -= 1
             continue
         break
     return out
+
+
+_PAGE_NO_RE = re.compile(r"[-–—\s]*\d{1,3}[-–—\s]*|\d{1,3}\s*/\s*\d{1,3}|(?:p\.?|page)\s*\d{1,3}|\d{1,3}\s*쪽", re.I)
 
 
 def _columns(g, h):
@@ -442,7 +460,7 @@ def _coldef(raw, group):
 
 # ───────────────────────── 표 → 레코드
 
-def _parse_table(g, h, end, block, top, foot, res: FileResult, year):
+def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozenset()):
     cols, start, layout, cont = _columns(g, h)
     name_col = next((c for c, d in cols.items() if d[1] == "성명"), None)
     name_by_content = None
@@ -481,7 +499,7 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year):
         r = start
         while r <= end:
             vals = g.row_values(r)
-            if not vals:
+            if not vals or r in skip:   # skip: 표 중간에 반복된 헤더 줄
                 r += 1
                 continue
             name_v = g.get(r, name_col)

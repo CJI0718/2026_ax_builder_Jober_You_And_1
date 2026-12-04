@@ -240,7 +240,7 @@ def duplicate_sheet_copy(d):
     return write_xlsx(d, [[t], h] + b + [tot], after=after)
 
 
-@probe(since="5", known_gap="표 중간에 반복된 헤더를 새 표로 봐 합계 행 대조가 어긋남 → 불필요한 보류 (다음 회차 후보)")
+@probe(since="5")
 def header_repeated(d):
     """페이지 넘김처럼 헤더가 표 중간에 한 번 더."""
     t, h, b, tot = _rows()
@@ -305,3 +305,12 @@ def namesakes_by_paren(d):
     for r in b:
         r[bi] = ""
     return write_xlsx(d, [[t], h] + b + [tot])
+
+
+# ───────────────────────── 7회차
+
+@probe(since="7")
+def header_repeated_with_page_title(d):
+    """반복 헤더 위에 '- 2 -' 같은 쪽 번호 줄 (블록 제목처럼 보이는 한 칸 글자)."""
+    t, h, b, tot = _rows()
+    return write_xlsx(d, [[t], h] + b[:3] + [["- 2 -"], h] + b[3:] + [tot])
