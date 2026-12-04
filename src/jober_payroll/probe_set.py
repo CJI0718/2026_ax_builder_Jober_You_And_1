@@ -350,3 +350,90 @@ def negative_deductions_one_off(d):
     b[0][ni] = f"{wrong:,}"
     return write_xlsx(d, [[t], h] + b + [tot])
 
+
+
+# ───────────────────────── 10회차 (탐색 3)
+
+@probe(since="10")
+def merged_group_header(d):
+    """2단 헤더: 위 줄에 병합된 묶음 이름 (인적사항 / 근태 / 지급내역 / 공제내역)."""
+    t, h, b, tot = _rows()
+    top = [""] * len(h)
+    groups = [(1, 3, "인적사항"), (4, 8, "근태"), (9, 13, "지급내역"), (14, 20, "공제내역")]
+    for a, _, name in groups:
+        top[a - 1] = name
+    def after(ws):
+        for a, z, _ in groups:
+            ws.merge_cells(start_row=2, end_row=2, start_column=a, end_column=z)
+        ws.merge_cells(start_row=2, end_row=3, start_column=21, end_column=21)
+    top[20] = h[20]
+    h2 = list(h)
+    h2[20] = ""
+    return write_xlsx(d, [[t], top, h2] + b + [tot], after=after)
+
+
+def _five_thousand_more(recs):
+    """경조회비 5,000원이 들어간 정답: 공제총액 +5,000 · 실수령 −5,000 (원본 대비), 전원 확정."""
+    from .schema import Status
+    from .stress import _read
+    import os
+    from .probes import RAW, BASE
+    base = {r.employee.name: r for r in _read(os.path.join(RAW, BASE + ".csv")).records}
+    bad = [r.employee.name for r in recs if r.status == Status.CONFIRMED and (
+        r.deduction_total.value != base[r.employee.name].deduction_total.value + 5000
+        or r.net.value != base[r.employee.name].net.value - 5000)]
+    held = [r.employee.name for r in recs if r.status != Status.CONFIRMED]
+    ok = len(recs) == 5 and not bad and not held
+    return ok, "" if ok else f"틀린 값 확정 {bad}, 보류 {held}", len(bad)
+
+
+@probe(since="10", validate=_five_thousand_more)
+def unknown_deduction_column(d):
+    """처음 보는 공제 열 '경조회비' 5,000원(전원), 공제액 계·실수령액·합계에 반영."""
+    t, h, b, tot = _rows()
+    di, ni = h.index("공제액 계"), h.index("실수령액")
+    h = h[:di] + ["경조회비"] + h[di:]
+    out = []
+    for r in b + [tot]:
+        k = 5000 if r is not tot else 5000 * len(b)
+        r = list(r)
+        r[di] = f"{num(r[di]) + k:,}"
+        r[ni] = f"{num(r[ni]) - k:,}"
+        out.append(r[:di] + [f"{k:,}"] + r[di:])
+    return write_xlsx(d, [[t], h] + out)
+
+
+@probe(since="10")
+def units_row_under_header(d):
+    """헤더 밑에 단위 줄 ('', '', '', '원', '시간', ...)."""
+    t, h, b, tot = _rows()
+    units = ["", "", "", "원", "시간", "시간", "시간", "시간"] + ["원"] * (len(h) - 8)
+    return write_xlsx(d, [[t], h, units] + b + [tot])
+
+
+@probe(since="10")
+def period_only_in_sheet_name(d):
+    """제목에 귀속월·지급일이 없고 시트 이름 '2026년 11월'과 지급일 줄만."""
+    t, h, b, tot = _rows()
+    def after(ws):
+        ws.title = "2026년 11월"
+    return write_xlsx(d, [["카페소라결 성수 급여대장 (지급일 2026-11-25)"], h] + b + [tot], after=after)
+
+
+@probe(since="10")
+def empty_first_sheet(d):
+    """첫 시트는 비어 있고(표지) 둘째 시트에 표."""
+    t, h, b, tot = _rows()
+    def after(ws):
+        wb = ws.parent
+        cover = wb.create_sheet("표지", 0)
+        cover["A1"] = "급여대장"
+    return write_xlsx(d, [[t], h] + b + [tot], after=after)
+
+
+@probe(since="10")
+def fullwidth_space_in_name(d):
+    """이름 뒤 전각 공백·앞 공백 ('하현빈　', ' 박나우')."""
+    t, h, b, tot = _rows()
+    b[0][0], b[1][0] = "하현빈　", " 박나우"
+    return write_xlsx(d, [[t], h] + b + [tot])

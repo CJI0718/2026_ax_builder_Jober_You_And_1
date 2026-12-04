@@ -417,6 +417,12 @@ def _columns(g, h):
         gm = group_map(h - 1) if h > 1 else {}
         for c, v in g.row_values(h):
             cols[c] = _coldef(v, gm.get(c))
+        if h > 1:
+            # 위아래로 병합된 헤더 칸 (2단 헤더에서 '실수령액'처럼 두 줄을 차지): 엑셀은 값을 위 줄에만 둔다.
+            # 이 줄이 비고 위 줄 글자가 아는 헤더 이름(묶음 이름 아님)일 때만 쓴다 — 제목 줄은 헤더 이름이 아니라 걸리지 않음.
+            for c, v in g.row_values(h - 1):
+                if c not in cols and g.get(h, c) is None and isinstance(v, str) and H.lookup(v) and not H.group_role(v):
+                    cols[c] = _coldef(v, None)
         if len(lk_n) >= 2 and not has_name_next and not _row_has_money(g, h + 1):
             layout, start = "2행1인", h + 2
             for c, v in g.row_values(h + 1):

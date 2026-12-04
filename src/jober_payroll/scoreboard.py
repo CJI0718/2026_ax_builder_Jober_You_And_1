@@ -45,6 +45,11 @@ def score_probes():
             out.append({"probe": pr.name, "ok": False, "why": f"오류 {type(e).__name__}: {e}"[:160],
                         "wrong": 0, "n": 0, "gap": pr.known_gap, "since": pr.since})
             continue
+        if pr.validate:
+            ok, why, nwrong = pr.validate(recs)
+            out.append({"probe": pr.name, "ok": ok, "why": why, "wrong": nwrong, "n": len(recs),
+                        "gap": pr.known_gap, "since": pr.since})
+            continue
         wrong = [r.employee.name for r in recs if r.status == Status.CONFIRMED
                  and (pr.expect == "hold" or truth.get(_key(r), (None,))[0] != _sig(r)
                       or (pr.expect == "hold_only" and r.employee.name in pr.who))]

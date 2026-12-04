@@ -33,6 +33,7 @@ class Probe:
     known_gap: str = ""        # 못 고친 이유 (있으면 점수표에서 '알려진 구멍')
     since: str = ""            # 추가한 루프 회차
     rename: dict = field(default_factory=dict)   # 탐침이 바꾼 이름 {원래: 새} → 정답 대조에 반영
+    validate: callable = None  # 금액을 일부러 바꾼 탐침: (records) -> (ok, why, 틀린 확정 수). 있으면 기대·정답 대조 대신 이것
 
 
 def cafe():
