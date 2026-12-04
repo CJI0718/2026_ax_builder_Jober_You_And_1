@@ -60,8 +60,7 @@ def foreign_name(d):
     return write_xlsx(d, [[t], h] + b + [tot])
 
 
-@probe(since="0", expect="hold_only", who=("김*우",), rename={"김영우": "김*우"},
-       known_gap="가린 이름 행을 직원으로 안 읽음 → 합계 불일치로 전원 보류 (다음 회차 후보)")
+@probe(since="0", expect="hold_only", who=("김*우",), rename={"김영우": "김*우"})
 def masked_name(d):
     """가운데 글자를 가린 이름 → 명세서에 그대로 쓸 수 없으므로 그 사람만 보류 (다른 사람은 그대로)."""
     t, h, b, tot = _rows()
@@ -197,3 +196,22 @@ def zero_amount_row_kept(d):
         if tot[k] and orig:
             tot[k] = f"{num(tot[k]) - num(orig):,}"
     return write_xlsx(d, [[t], h] + b + [tot])
+
+
+# ───────────────────────── 4회차
+
+@probe(since="4", expect="hold_only", who=("김○우",), rename={"김영우": "김○우"})
+def masked_name_circle(d):
+    """동그라미로 가린 이름 (김○우)."""
+    t, h, b, tot = _rows()
+    b[2][0] = "김○우"
+    return write_xlsx(d, [[t], h] + b + [tot])
+
+
+@probe(since="4")
+def star_note_not_name(d):
+    """성명 칸에 '*퇴사자 제외' 같은 별표 메모 줄 (금액 있음, 합계 행에는 안 들어감) — 가린 이름 규칙에 걸려 직원이 되면 안 됨.
+    기대: 5명은 원본처럼 확정, 메모 줄은 '건너뛴 줄'. (처음엔 '전원 보류'로 잘못 기대했다 — 합계가 맞고 값도 정답이라 확정이 맞음)"""
+    t, h, b, tot = _rows()
+    junk = ["*퇴사자 제외"] + [""] * 7 + ["100,000"] + [""] * (len(h) - 9)
+    return write_xlsx(d, [[t], h] + b + [junk, tot])

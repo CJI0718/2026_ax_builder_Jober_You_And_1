@@ -128,7 +128,9 @@ def _is_total(text) -> bool:
 
 
 # 사람 이름 형식: 한글 2~6자(가운데 띄어쓰기·짧은 괄호 표시 허용) 또는 로마자 이름 (외국인 근로자)
-_PERSON_RE = re.compile(r"[가-힣]{1,5}(?: ?[가-힣]{1,5})?(?:\s*\([^)]{1,8}\))?|[A-Za-z][A-Za-z .'\-]{1,40}")
+_PERSON_RE = re.compile(r"[가-힣]{1,5}(?: ?[가-힣]{1,5})?(?:\s*\([^)]{1,8}\))?|[A-Za-z][A-Za-z .'\-]{1,40}"
+                        r"|[가-힣][*＊○●Ｏ][가-힣]{1,3}")   # 가운데를 가린 이름 (김*우) — 직원으로 읽되 보류
+_MASKED_RE = re.compile(r"[가-힣][*＊○●Ｏ][가-힣]")
 
 
 def _is_name(v) -> bool:
@@ -1044,6 +1046,8 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
                         pay_date=pay_date, pay_date_source=pay_src, employee=emp,
                         income_type=income, section=section,
                         row_source=g.cell(r, name_col).ref)
+    if _MASKED_RE.search(emp.name):
+        rec.questions.append(f"성명 일부가 가려져 있음('{emp.name}') — 명세서에는 실명이 필요하므로 원본 작성자에게 실명 확인")
     if unit_src:
         rec.notes.append(f"금액 단위 천원 → 원 환산 (근거 {unit_src})")
     if period_assumed:
