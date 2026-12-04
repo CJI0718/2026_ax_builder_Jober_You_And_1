@@ -162,11 +162,26 @@ def read_text(path):
     raise ValueError("인코딩 판별 실패 (UTF-8·CP949 아님)")
 
 
+def _csv_rows(text):
+    """구분자 판별: 쉼표·세미콜론·탭 중 '같은 칸 수(3칸 이상)로 나뉘는 줄'이 가장 많은 것.
+    세미콜론 CSV를 쉼표로 나누면 금액('2,920,000')까지 쪼개져 줄마다 칸 수가 달라지므로 가려진다. 같으면 쉼표."""
+    from collections import Counter
+    best = None
+    for delim in (",", ";", "	"):
+        rows = list(csv.reader(io.StringIO(text), delimiter=delim))
+        lens = Counter(len(r) for r in rows if len(r) >= 3)
+        score = lens.most_common(1)[0][1] if lens else 0
+        if best is None or score > best[0]:
+            best = (score, delim, rows)
+    return best[2], best[1]
+
+
 def load_csv(path):
     fname = os.path.basename(path)
     text, enc = read_text(path)
-    rows = list(csv.reader(io.StringIO(text)))
-    g = Grid(fname, f"CSV({enc})", kind="csv", nrows=len(rows),
+    rows, delim = _csv_rows(text)
+    label = f"CSV({enc})" if delim == "," else f"CSV({enc}, {'탭' if delim == chr(9) else delim} 구분)"
+    g = Grid(fname, label, kind="csv", nrows=len(rows),
              ncols=max((len(r) for r in rows), default=0))
     for i, row in enumerate(rows, 1):
         for j, v in enumerate(row, 1):

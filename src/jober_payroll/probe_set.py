@@ -130,7 +130,7 @@ def wrapped_headers(d):
     return write_xlsx(d, [[t], h] + b + [tot], after=after)
 
 
-@probe(since="0", known_gap="세미콜론 CSV를 못 나눠 0건 (다음 회차 후보)")
+@probe(since="0")
 def csv_semicolon(d):
     """세미콜론으로 나뉜 CSV (해외 엑셀 설정)."""
     t, h, b, tot = _rows()
@@ -149,3 +149,27 @@ def dash_not_zero(d):
     t, h, b, tot = _rows()
     b[0][h.index("소득세")] = "-"
     return write_xlsx(d, [[t], h] + b + [tot])
+
+
+# ───────────────────────── 2회차
+
+@probe(since="2")
+def csv_tab(d):
+    """탭으로 나뉜 파일을 .csv로 저장 (엑셀 '텍스트(탭으로 분리)')."""
+    t, h, b, tot = _rows()
+    p = write_csv(d, [])
+    with open(p, "w", encoding="utf-8-sig", newline="") as f:
+        import csv
+        csv.writer(f, delimiter="	").writerows([[t], h] + b + [tot])
+    return p
+
+
+@probe(since="2")
+def csv_semicolon_unquoted_title(d):
+    """세미콜론 CSV인데 제목 줄에 쉼표가 섞임 ('카페소라결, 성수점 급여대장')."""
+    t, h, b, tot = _rows()
+    p = write_csv(d, [])
+    with open(p, "w", encoding="utf-8-sig", newline="") as f:
+        import csv
+        csv.writer(f, delimiter=";").writerows([["카페소라결, 성수점 급여대장 (귀속 2026-11, 지급일 2026-11-25)"], h] + b + [tot])
+    return p
