@@ -39,6 +39,14 @@ def score_probes():
     for pr in P.PROBES:
         truth = {((pr.rename.get(n, n)), per): v for (n, per), v in base_truth.items()}
         d = tempfile.mkdtemp(prefix="probe_")
+        if pr.pair:
+            try:
+                ok, why, nwrong, reask = pr.pair(d)
+            except Exception as e:
+                ok, why, nwrong, reask = False, f"오류 {type(e).__name__}: {e}"[:160], 0, 0
+            out.append({"probe": pr.name, "ok": ok, "why": why, "wrong": nwrong, "n": 0, "reask": reask,
+                        "gap": pr.known_gap, "since": pr.since, "pair": True})
+            continue
         try:
             recs = _read(pr.build(d)).records
         except Exception as e:  # 읽다가 죽는 것도 실패
@@ -127,6 +135,9 @@ def line(s):
     ok = sum(1 for p in pr if p["ok"])
     gaps = sum(1 for p in pr if not p["ok"] and p["gap"])
     t = f" · 테스트 {s['tests']['line']}" if "tests" in s else ""
+    pairs = [p for p in pr if p.get("pair")]
+    if pairs:
+        t = (f" | 두 달 탐침 {sum(1 for p in pairs if p['ok'])}/{len(pairs)} · 재질문 {sum(p['reask'] for p in pairs)}") + t
     return (f"스트레스 {st['files']}개: 틀린 확정 {st['wrong']} · 0건 {st['zero']} · 원본만큼 확정 {st['full']} | "
             f"탐침 {ok}/{len(pr)} 통과 (알려진 구멍 {gaps}){t}")
 

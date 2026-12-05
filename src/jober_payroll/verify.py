@@ -92,8 +92,9 @@ def memo_candidates(memo, diff):
     if not memo or diff is None:
         return []
     out = []
-    for m in re.finditer(r"(\D*?)(\d+(?:\.\d+)?)\s*(만)?", memo):
-        n = Decimal(m.group(2))
+    # 천 단위 쉼표('200,000원')도 한 숫자로 읽는다 — 차이 금액과 정확히 같을 때만 후보가 되므로 넓혀도 안전
+    for m in re.finditer(r"(\D*?)(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(만)?", memo):
+        n = Decimal(m.group(2).replace(",", ""))
         for mult in ((10000,) if m.group(3) else (1, 10000)):
             if n * mult == diff:
                 out.append((re.sub(r"\s", "", m.group(1)) or "메모 항목", n * mult))

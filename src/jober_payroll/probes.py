@@ -34,6 +34,7 @@ class Probe:
     since: str = ""            # 추가한 루프 회차
     rename: dict = field(default_factory=dict)   # 탐침이 바꾼 이름 {원래: 새} → 정답 대조에 반영
     validate: callable = None  # 금액을 일부러 바꾼 탐침: (records) -> (ok, why, 틀린 확정 수). 있으면 기대·정답 대조 대신 이것
+    pair: callable = None      # 두 달 탐침: (dir) -> (ok, why, 틀린 확정 수, 재질문 수). build는 쓰지 않음
 
 
 def cafe():
@@ -88,3 +89,27 @@ def probe(**kw):
         PROBES.append(Probe(name=kw.pop("name", fn.__name__), build=fn, **kw))
         return fn
     return deco
+
+
+# ───────────────────────── 두 달 탐침 (12월~): 지난달 승인을 다음 달에 다시 묻지 않는가
+#
+# 1) 한 달 치 파일을 읽고 2) 담당자처럼 승인(조치·위임 규칙)을 넣은 뒤 3) 다음 달 파일을 같은 저장소로 읽는다.
+# 재질문 = 지난달 위임 규칙으로 풀린 사람·사유가 다음 달에 또 보류된 것. 틀린 확정 = 규칙이 붙으면 안 되는 곳에서 확정된 것.
+
+def month_title(t, ym):
+    y, m = ym.split("-")
+    return t.replace("귀속 2026-11", f"귀속 {ym}").replace("지급일 2026-11-25", f"지급일 {ym}-25")
+
+
+def read_with(store, path):
+    from .pipeline import finish, process_file
+    res = process_file(path, store)
+    finish([res], store)
+    return res.records
+
+
+def by_name(recs):
+    out = {}
+    for r in recs:
+        out.setdefault(r.employee.name, []).append(r)
+    return {k: v[0] for k, v in out.items()}
