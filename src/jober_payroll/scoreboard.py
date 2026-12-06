@@ -8,6 +8,7 @@
   G1 틀린 확정 0 (스트레스 세트 + 탐침)          G2 표를 못 찾아 0건인 파일이 기준보다 늘지 않음
   G3 배포 15개 직원별 판정이 기준과 똑같음        G4 pytest 실패 0 (--tests 일 때)
   G5 원본만큼 확정 파일 수가 기준보다 줄지 않음
+  (G1에는 함정 겹치기 탐침 — combos.py, 버릇 2~4개를 섞은 수백 개 — 의 틀린 확정도 들어간다)
 """
 from __future__ import annotations
 
@@ -105,8 +106,14 @@ def run_tests():
     return {"line": line.strip("= "), "failed": failed, "code": r.returncode}
 
 
+def score_combos():
+    from .combos import score_combos as run, summary
+    res = run()
+    return {**summary(res), "bad": [r for r in res if not r["ok"]]}
+
+
 def collect(tests=False):
-    s = {"stress": score_stress(), "probes": score_probes(), "samples": score_samples()}
+    s = {"stress": score_stress(), "probes": score_probes(), "samples": score_samples(), "combos": score_combos()}
     if tests:
         s["tests"] = run_tests()
     return s
@@ -115,8 +122,9 @@ def collect(tests=False):
 def gate(s, base):
     bad = []
     pw = sum(p["wrong"] for p in s["probes"])
-    if s["stress"]["wrong"] or pw:
-        bad.append(f"G1 틀린 확정: 스트레스 {s['stress']['wrong']} · 탐침 {pw}")
+    cw = s.get("combos", {}).get("wrong", 0)
+    if s["stress"]["wrong"] or pw or cw:
+        bad.append(f"G1 틀린 확정: 스트레스 {s['stress']['wrong']} · 탐침 {pw} · 겹치기 {cw}")
     if base:
         if s["stress"]["zero"] > base["stress"]["zero"]:
             bad.append(f"G2 0건 파일 {base['stress']['zero']} → {s['stress']['zero']}")
@@ -138,6 +146,9 @@ def line(s):
     pairs = [p for p in pr if p.get("pair")]
     if pairs:
         t = (f" | 두 달 탐침 {sum(1 for p in pairs if p['ok'])}/{len(pairs)} · 재질문 {sum(p['reask'] for p in pairs)}") + t
+    if "combos" in s:
+        c = s["combos"]
+        t = f" | 겹치기 {c['n']}개: 틀린 확정 {c['wrong']} · 기대와 다름 {c['off']}" + t
     return (f"스트레스 {st['files']}개: 틀린 확정 {st['wrong']} · 0건 {st['zero']} · 원본만큼 확정 {st['full']} | "
             f"탐침 {ok}/{len(pr)} 통과 (알려진 구멍 {gaps}){t}")
 
@@ -159,6 +170,8 @@ def main():
     for p in s["probes"]:
         if not p["ok"]:
             print(f"  ✗ {p['probe']}: {p['why']}" + (f"  [알려진 구멍: {p['gap']}]" if p["gap"] else ""))
+    for r in s["combos"]["bad"][:10]:
+        print(f"  ✗ 겹치기 {' + '.join(r['combo'])}: {r['why']}")
     bad = gate(s, base)
     print("문지기:", "통과" if not bad else "실패 — " + " / ".join(bad))
     sys.exit(1 if bad else 0)

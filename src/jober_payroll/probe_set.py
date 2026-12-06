@@ -772,3 +772,22 @@ def reuse_weekly_after_raise(d):
         return t, h, b, tot
     return _pair(d, lambda x: _cafe_month(x, "2026-10", _blank_weekly("박나우")), _weekly_rule("박나우", 30),
                  lambda x: _cafe_month(x, "2026-11", raised), _expect(by_rule=("박나우",)))
+
+
+# ───────────────────────── 14회차: 함정 겹치기 (combos.py)에서 찾은 것
+
+@probe(since="14", expect="hold")
+def total_on_top_typo(d):
+    """합계 행이 헤더 바로 밑 + 합계 숫자 오타 → 전원 보류여야 함 (전엔 위쪽 합계 행은 검산을 건너뛰어 전원 확정)."""
+    t, h, b, tot = _rows()
+    gi = h.index("지급액 계")
+    tot[gi] = f"{num(tot[gi]) + 1000:,}"
+    return write_xlsx(d, [[t], h, tot] + b)
+
+
+@probe(since="14", expect="hold")
+def total_on_top_missing_row(d):
+    """합계 행이 위 + 박나우 성명 칸이 빔 (그 행을 못 읽음) → 남은 4명도 조용히 확정되면 안 됨."""
+    t, h, b, tot = _rows()
+    b[1][0] = ""
+    return write_xlsx(d, [[t], h, tot] + b)

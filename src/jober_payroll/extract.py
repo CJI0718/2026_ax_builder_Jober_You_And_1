@@ -611,7 +611,11 @@ def _check_totals(g, cols, built, totals, layout, unit):
         cum = [(r, rec) for r, rec in built if r < t]
         prev = t
         if not cum:
-            continue
+            # 합계 행이 표 맨 위(헤더 바로 밑)에 있는 양식 → 아래 직원 전체와 대조 (14회차: 전엔 건너뛰어
+            # 합계 오타·빠진 행이 있어도 조용히 확정됐다)
+            seg, cum = [], [(r, rec) for r, rec in built if r > t]
+            if not cum:
+                continue
         ok, bad = [], []
         for c in money:
             tv = val(t, c)
