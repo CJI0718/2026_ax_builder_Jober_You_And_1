@@ -1096,3 +1096,80 @@ def attendance_sheet_code_mismatch(d):
     pay = {n: f"E{i:03d}" for i, n in enumerate(_MAL, 1)}
     att = dict(pay, 안예혁="E009")
     return _mallang(_code_names({"급여대장": pay, "근태집계": att}))(d)
+
+
+# ───────────────────────── 22회차: 2행1인 결재란 (다른 배포 파일 겹치기에서 찾음)
+#
+# 급여대장출력(2행1인 — 이름 줄 + 근무일수 줄)의 아래에 '작성자 / 확인 | 대표 | (인)' 결재란을 붙이면 '확인'을 직원으로 읽어
+# 5명이 됨 (금액이 없어 보류 — 안전한 쪽). 가로표에는 '금액 없는 이름 줄은 직원 아님' 규칙이 있었는데 2행1인은 빠져 있었다.
+# 이제 2행1인은 이름 줄과 (다음 사람 줄이 아니면) 그다음 줄까지 보고 금액이 하나도 없으면 직원으로 보지 않는다.
+
+def _raw_file(key):
+    import glob as _g
+    import os
+    from .probes import RAW
+    return [p for p in _g.glob(os.path.join(RAW, "*.xlsx")) if key in p][0]
+
+
+def _raw_edit(key, edit):
+    def build(d):
+        import os
+        import openpyxl
+        src = _raw_file(key)
+        wb = openpyxl.load_workbook(src)
+        edit(wb)
+        p = os.path.join(d, os.path.basename(src))
+        wb.save(p)
+        return p
+    return build
+
+
+def _same_as_raw(key, changed=()):
+    """원본과 같은 사람·금액·상태. changed: 금액을 일부러 바꾼 사람 — 읽혀만 있으면 되고 확정이면 금액이 바뀐 값이어야."""
+    def check(recs):
+        from .stress import _read, _sig
+        base = {r.employee.name: (_sig(r), r.status.value) for r in _read(_raw_file(key)).records}
+        got = {r.employee.name: (_sig(r), r.status.value) for r in recs}
+        wrong = sum(1 for n, (s, st) in got.items() if st == "확정" and n not in changed and base.get(n, (None,))[0] != s)
+        wrong += sum(1 for n, (s, st) in got.items() if st == "확정" and n in changed and s == base[n][0])
+        ok = (set(got) == set(base) and not wrong
+              and all(got[n] == base[n] for n in base if n not in changed))
+        return ok, "" if ok else f"읽음 {sorted((n, st) for n, (s, st) in got.items())}", wrong
+    return check
+
+
+def _signoff(ws, rows):
+    last = ws.max_row + 2
+    for i, row in enumerate(rows):
+        for j, v in enumerate(row, 1):
+            ws.cell(last + i, j, v)
+
+
+@probe(since="22", validate=_same_as_raw("급여대장출력"))
+def two_row_signoff_footer(d):
+    """2행1인 아래 결재란 '작성자: 김담당' / '확인 | 대표 | (인)' → 직원 아님, 원본 4명 그대로."""
+    return _raw_edit("급여대장출력", lambda wb: _signoff(wb.worksheets[0], [["작성자: 김담당"], ["확인", "대표", "(인)"]]))(d)
+
+
+@probe(since="22", validate=_same_as_raw("급여대장출력"))
+def two_row_signoff_two_lines(d):
+    """결재란이 두 줄 ('담당 | 팀장 | 대표' / '확인 | 검토 | 승인') → 둘째 줄이 첫 줄의 '다음 줄'로 보여도 금액이 없으니 직원 아님."""
+    return _raw_edit("급여대장출력", lambda wb: _signoff(wb.worksheets[0], [["담당", "팀장", "대표"], ["확인", "검토", "승인"]]))(d)
+
+
+def _zero_first(wb):
+    """반대 함정: 첫 직원(임상재) 금액 칸을 모두 0으로 (무급 휴직 같은 0원 줄) → 직원으로 남아야 함."""
+    import re
+    ws = wb.worksheets[0]
+    r = next(c.row for row in ws.iter_rows() for c in row if c.value == "임상재")
+    for c in ws[r]:
+        v = c.value
+        if c.column > 3 and (isinstance(v, int) and not isinstance(v, bool) and v >= 1000
+                             or isinstance(v, str) and re.fullmatch(r"\d{1,3}(,\d{3})+", v.strip())):
+            c.value = "0" if isinstance(v, str) else 0     # 금액만 (시간 '209:00'·날짜는 그대로)
+
+
+@probe(since="22", validate=_same_as_raw("급여대장출력", changed=("임상재",)))
+def two_row_zero_amount_employee(d):
+    """반대 함정: 2행1인에서 금액이 모두 0인 직원 → 금액 '없음'이 아니라 0원이므로 직원으로 읽어야 함."""
+    return _raw_edit("급여대장출력", _zero_first)(d)
