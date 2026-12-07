@@ -9,6 +9,7 @@
   G3 배포 15개 직원별 판정이 기준과 똑같음        G4 pytest 실패 0 (--tests 일 때)
   G5 원본만큼 확정 파일 수가 기준보다 줄지 않음
   (G1에는 함정 겹치기 탐침 — combos.py, 버릇 2~4개를 섞은 수백 개 — 의 틀린 확정도 들어간다)
+  (22회차~ 다른 배포 파일 11개 바탕 겹치기 — combos_x.py, 568개 — 의 틀린 확정도 G1)
 """
 from __future__ import annotations
 
@@ -112,8 +113,17 @@ def score_combos():
     return {**summary(res), "bad": [r for r in res if not r["ok"]]}
 
 
+def score_combos_x():
+    """다른 배포 파일 11개 바탕 겹치기 (22회차~): 원본 그대로 읽은 결과와 같아야 함."""
+    from .combos_x import score
+    res = score()
+    return {"n": len(res), "wrong": sum(1 for r in res if r["wrong"]), "off": sum(1 for r in res if not r["ok"]),
+            "bad": [r for r in res if not r["ok"]]}
+
+
 def collect(tests=False):
-    s = {"stress": score_stress(), "probes": score_probes(), "samples": score_samples(), "combos": score_combos()}
+    s = {"stress": score_stress(), "probes": score_probes(), "samples": score_samples(), "combos": score_combos(),
+         "combos_x": score_combos_x()}
     if tests:
         s["tests"] = run_tests()
     return s
@@ -123,8 +133,9 @@ def gate(s, base):
     bad = []
     pw = sum(p["wrong"] for p in s["probes"])
     cw = s.get("combos", {}).get("wrong", 0)
-    if s["stress"]["wrong"] or pw or cw:
-        bad.append(f"G1 틀린 확정: 스트레스 {s['stress']['wrong']} · 탐침 {pw} · 겹치기 {cw}")
+    xw = s.get("combos_x", {}).get("wrong", 0)
+    if s["stress"]["wrong"] or pw or cw or xw:
+        bad.append(f"G1 틀린 확정: 스트레스 {s['stress']['wrong']} · 탐침 {pw} · 겹치기 {cw} · 다른 파일 겹치기 {xw}")
     if base:
         if s["stress"]["zero"] > base["stress"]["zero"]:
             bad.append(f"G2 0건 파일 {base['stress']['zero']} → {s['stress']['zero']}")
@@ -148,7 +159,9 @@ def line(s):
         t = (f" | 두 달 탐침 {sum(1 for p in pairs if p['ok'])}/{len(pairs)} · 재질문 {sum(p['reask'] for p in pairs)}") + t
     if "combos" in s:
         c = s["combos"]
-        t = f" | 겹치기 {c['n']}개: 틀린 확정 {c['wrong']} · 기대와 다름 {c['off']}" + t
+        x = s.get("combos_x")
+        xs = f" | 다른 파일 겹치기 {x['n']}개: 틀린 확정 {x['wrong']} · 원본과 다름 {x['off']}" if x else ""
+        t = f" | 겹치기 {c['n']}개: 틀린 확정 {c['wrong']} · 기대와 다름 {c['off']}" + xs + t
     return (f"스트레스 {st['files']}개: 틀린 확정 {st['wrong']} · 0건 {st['zero']} · 원본만큼 확정 {st['full']} | "
             f"탐침 {ok}/{len(pr)} 통과 (알려진 구멍 {gaps}){t}")
 
@@ -172,6 +185,8 @@ def main():
             print(f"  ✗ {p['probe']}: {p['why']}" + (f"  [알려진 구멍: {p['gap']}]" if p["gap"] else ""))
     for r in s["combos"]["bad"][:10]:
         print(f"  ✗ 겹치기 {' + '.join(r['combo'])}: {r['why']}")
+    for r in s.get("combos_x", {}).get("bad", [])[:10]:
+        print(f"  ✗ 다른 파일 겹치기 {r['file'][:20]} | {' + '.join(r['combo'])}: {r['why']}")
     bad = gate(s, base)
     print("문지기:", "통과" if not bad else "실패 — " + " / ".join(bad))
     sys.exit(1 if bad else 0)
