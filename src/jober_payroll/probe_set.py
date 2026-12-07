@@ -791,3 +791,133 @@ def total_on_top_missing_row(d):
     t, h, b, tot = _rows()
     b[1][0] = ""
     return write_xlsx(d, [[t], h, tot] + b)
+
+
+# ───────────────────────── 15회차 (탐색 4, 밤샘 루프): 숫자·표기·라벨의 실무 변형
+
+def _csv_with(d, rows, delim=","):
+    import csv as _csv
+    p = write_csv(d, [])
+    with open(p, "w", encoding="utf-8-sig", newline="") as f:
+        _csv.writer(f, delimiter=delim).writerows(rows)
+    return p
+
+
+@probe(since="15", expect="hold")
+def european_thousands_semicolon(d):
+    """유럽식 엑셀 설정의 세미콜론 CSV: 천 단위가 마침표 ('2.920.000') → 소수로 읽어 확정되면 안 됨."""
+    t, h, b, tot = _rows()
+    conv = lambda r: [x.replace(",", ".") if k >= 3 else x for k, x in enumerate(r)]
+    return _csv_with(d, [[t], h] + [conv(r) for r in b] + [conv(tot)], ";")
+
+
+def _refund(fmt):
+    def build(d):
+        t, h, b, tot = _rows()
+        r = next(x for x in b if x[0] == "윤동우")
+        ti, di, ni = h.index("소득세"), h.index("공제액 계"), h.index("실수령액")
+        v = num(r[ti])
+        r[ti] = fmt(f"{v:,}")
+        for row in (r, tot):
+            row[di] = f"{num(row[di]) - 2 * v:,}"
+            row[ni] = f"{num(row[ni]) + 2 * v:,}"
+        return write_xlsx(d, [[t], h] + b + [tot], numeric=False)
+    return build
+
+
+probe(since="15", expect="hold_only", who=("윤동우",), name="accounting_paren_refund")(_refund(lambda s: f"({s})"))
+probe(since="15", expect="hold_only", who=("윤동우",), name="trailing_minus_refund")(_refund(lambda s: f"{s}-"))
+
+
+@probe(since="15")
+def decimal_zero_cents(d):
+    """금액에 '.00' ('2,920,000.00') — 회계 프로그램 CSV 내보내기."""
+    t, h, b, tot = _rows()
+    m = lambda r: [f"{x}.00" if k >= 8 and x else x for k, x in enumerate(r)]
+    return write_csv(d, [[t], h] + [m(r) for r in b] + [m(tot)])
+
+
+def _total_label(label):
+    def build(d):
+        t, h, b, tot = _rows()
+        tot = [label] + tot[1:]
+        return write_xlsx(d, [[t], h] + b + [tot])
+    return build
+
+
+for _lab, _nm in (("합 계", "total_label_spaced"), ("총계", "total_label_chonggye")):
+    probe(since="15", name=_nm)(_total_label(_lab))
+probe(since="15", name="total_label_english", known_gap="영문 'Total' 합계 행을 로마자 이름 직원으로 읽음 → 17회차")(_total_label("Total"))
+
+
+@probe(since="15")
+def total_label_merged(d):
+    """'합계'가 A~H 병합 칸에."""
+    t, h, b, tot = _rows()
+    def after(ws):
+        r = 3 + len(b)
+        ws.merge_cells(start_row=r, end_row=r, start_column=1, end_column=8)
+    return write_xlsx(d, [[t], h] + b + [tot], after=after)
+
+
+@probe(since="15", known_gap="'A001 하현빈' 성명 칸을 이름으로 못 알아봐 0건 → 18회차")
+def emp_code_prefix_in_name(d):
+    """성명 칸에 사번이 앞에 ('A001 하현빈') → 명세서 성명은 '하현빈'이어야 함 (확정된다면)."""
+    t, h, b, tot = _rows()
+    for i, r in enumerate(b):
+        r[0] = f"A{i + 1:03d} {r[0]}"
+    return write_xlsx(d, [[t], h] + b + [tot])
+
+
+@probe(since="15")
+def rrn_masked_birth(d):
+    """생년월일 열 대신 '주민번호' 앞자리+뒤 첫 자리 ('801003-1******')."""
+    t, h, b, tot = _rows()
+    bi = h.index("생년월일")
+    h = list(h); h[bi] = "주민등록번호"
+    for r in b:
+        yy, mm, dd = r[bi].split(".")
+        sex = "1" if int(yy) > 30 else "3"
+        r[bi] = f"{yy}{mm}{dd}-{sex}******"
+    return write_xlsx(d, [[t], h] + b + [tot])
+
+
+@probe(since="15")
+def title_month_no_year(d):
+    """제목은 '11월분 급여대장'뿐, 연도는 지급일에만."""
+    t, h, b, tot = _rows()
+    return write_xlsx(d, [["카페소라결 성수 11월분 급여대장 (지급일 2026-11-25)"], h] + b + [tot])
+
+
+@probe(since="15")
+def title_dot_period(d):
+    """제목의 귀속을 '2026.11'로, 지급일은 '2026.11.25'."""
+    t, h, b, tot = _rows()
+    return write_xlsx(d, [["카페소라결 성수 급여대장 (귀속 2026.11, 지급일 2026.11.25)"], h] + b + [tot])
+
+
+@probe(since="15")
+def bilingual_header_rows(d):
+    """헤더 두 줄: 위 한글, 아래 영문 번역 (외국인 직원용)."""
+    t, h, b, tot = _rows()
+    en = ["Name", "Birth", "Type", "Hourly wage", "Weekly hours", "Monthly hours", "Weekly holiday hours", "Overtime hours",
+          "Base pay", "Weekly holiday pay", "Overtime pay", "Meal allowance", "Gross pay", "National pension",
+          "Health insurance", "Long-term care", "Employment insurance", "Income tax", "Local income tax",
+          "Total deductions", "Net pay"]
+    return write_xlsx(d, [[t], h, en] + b + [tot])
+
+
+@probe(since="15")
+def left_notes_column(d):
+    """표 왼쪽 A열에 담당자 메모 ('※ 확인', '신규') — 표는 B열부터."""
+    t, h, b, tot = _rows()
+    notes = ["※ 확인", "", "신규", "", ""]
+    return write_xlsx(d, [["", t], [""] + h] + [[n] + r for n, r in zip(notes, b)] + [[""] + tot])
+
+
+@probe(since="15", known_gap="'하현빈\n점장' 성명 칸 줄바꿈 → 그 행을 못 읽음 → 19회차")
+def name_linebreak_position(d):
+    """성명 칸 줄바꿈 직책 ('하현빈\n점장')."""
+    t, h, b, tot = _rows()
+    b[0][0] = "하현빈\n점장"
+    return write_xlsx(d, [[t], h] + b + [tot])

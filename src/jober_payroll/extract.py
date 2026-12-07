@@ -575,6 +575,7 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
     _check_block_month(block, period, built)
     _check_totals(g, cols, built, totals, layout, unit)
     _check_scale(built, unit, unit_src)
+    _check_fraction(built)
     if not g.transposed:
         _formula_evidence(g, cols, built)
     _check_marks(g, cols, built, name_col)
@@ -699,6 +700,19 @@ def _check_scale(built, unit, unit_src):
         why = (f"제목·각주의 '천원' 표기({unit_src})로 1000배 했는데 원본 금액이 이미 원 단위일 수 있음"
                if unit == 1000 else "자릿수를 잘못 적었거나 읽었을 수 있음")
         rec.questions.append(f"월 지급액 {_w(a.value)}원이 1억 원 이상 — {why}. 금액 단위를 원본과 확인")
+
+
+def _check_fraction(built):
+    """원 단위 아래 소수가 있는 금액 (16회차). 유럽식 설정의 CSV는 천 단위를 마침표로 적어 '614.040'이 614.04가 되는데,
+    모든 금액이 같은 비율로 줄어 검산은 그대로 맞는다 → 값은 그대로 두고 묻는다. '.00'·부동소수 잡음은 정수라 해당 없음."""
+    for _, rec in built:
+        amts = [("지급총액", rec.gross), ("공제총액", rec.deduction_total), ("실지급액", rec.net)]
+        amts += [(i.name_raw, i.amount) for i in rec.items]
+        frac = [(n, a) for n, a in amts if a is not None and a.value is not None and a.value != a.value.to_integral_value()]
+        if frac:
+            n, a = frac[0]
+            rec.questions.append(f"금액에 원 단위 아래 소수가 있음 — '{n}' {a.value} ({a.source.label()}) 외 {len(frac) - 1}칸. "
+                                 f"천 단위 구분을 마침표로 적은 파일(예: 2.920.000)일 수 있어 원본과 금액 단위 확인")
 
 
 def _w(v) -> str:
