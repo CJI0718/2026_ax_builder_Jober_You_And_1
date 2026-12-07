@@ -1015,3 +1015,84 @@ def bilingual_header_repeated_total_typo(d):
     tot = list(tot); tot[gi] = f"{num(tot[gi]) + 1000:,}"
     return write_xlsx(d, [[t], h, _EN] + b[:3] + [h] + b[3:] + [tot])
 
+
+
+# ───────────────────────── 21회차: 근태 보조 시트 이름 맞추기 (다른 배포 파일 겹치기에서 찾음)
+#
+# 말랑솔분식 파일은 '급여대장' 시트 + '근태집계' 시트(이름·시간)다. 시간은 이름으로 붙는다.
+# 성명 칸에 사번·직책이 붙으면 ('E001 강채훈', '강채훈⏎매니저') 급여 표 쪽만 이름을 다듬고 근태 쪽은 안 다듬어서
+# 시간이 안 붙고 보류됐다 (안전한 쪽이지만 원본은 확정). 이제 양쪽이 같은 규칙(_clean_name)으로 다듬는다.
+
+def _mallang(edit):
+    """말랑솔분식 원본 엑셀을 복사해 edit(wb) 적용."""
+    import glob as _g
+    import os
+    from .probes import RAW
+    src = [p for p in _g.glob(os.path.join(RAW, "*.xlsx")) if "말랑솔" in p][0]
+
+    def build(d):
+        import openpyxl
+        wb = openpyxl.load_workbook(src)
+        edit(wb)
+        p = os.path.join(d, os.path.basename(src))
+        wb.save(p)
+        return p
+    return build
+
+
+def _mallang_same(who_held=()):
+    """원본과 같은 금액·상태여야 함. who_held: 보류여야 하는 사람 (그 사람은 확정되면 틀린 확정)."""
+    def check(recs):
+        import glob as _g
+        import os
+        from .probes import RAW
+        from .stress import _read, _sig
+        src = [p for p in _g.glob(os.path.join(RAW, "*.xlsx")) if "말랑솔" in p][0]
+        base = {r.employee.name: (_sig(r), r.status.value) for r in _read(src).records}
+        got = {r.employee.name: (_sig(r), r.status.value) for r in recs}
+        wrong = sum(1 for n, (s, st) in got.items() if st == "확정" and (n in who_held or base.get(n, (None,))[0] != s))
+        want = {n: (s, "보류" if n in who_held else st) for n, (s, st) in base.items()}
+        ok = got == want and not wrong
+        return ok, "" if ok else f"읽음 {sorted((n, st) for n, (s, st) in got.items())}", wrong
+    return check
+
+
+def _code_names(sheet_codes):
+    def edit(wb):
+        for ws in wb.worksheets:
+            codes = sheet_codes.get(ws.title, {})
+            for row in ws.iter_rows():
+                for c in row:
+                    if isinstance(c.value, str) and c.value.strip() in codes:
+                        c.value = f"{codes[c.value.strip()]} {c.value.strip()}"
+    return edit
+
+
+_MAL = ["강채훈", "명수석", "안예혁", "박성혁"]
+
+
+@probe(since="21", validate=_mallang_same())
+def attendance_sheet_coded_names(d):
+    """급여대장·근태집계 두 시트 모두 'E001 강채훈' 꼴 → 이름·사번이 같으니 시간이 붙고 원본처럼 확정."""
+    codes = {n: f"E{i:03d}" for i, n in enumerate(_MAL, 1)}
+    return _mallang(_code_names({"급여대장": codes, "근태집계": codes}))(d)
+
+
+@probe(since="21", validate=_mallang_same())
+def attendance_sheet_plain_names(d):
+    """급여대장만 'E001 강채훈'·'강채훈⏎매니저', 근태집계는 그냥 이름 → 같은 사람이니 시간이 붙어야 함."""
+    def edit(wb):
+        _code_names({"급여대장": {n: f"E{i:03d}" for i, n in enumerate(_MAL[1:], 2)}})(wb)
+        for row in wb["급여대장"].iter_rows():
+            for c in row:
+                if c.value == "강채훈":
+                    c.value = "강채훈\n매니저"
+    return _mallang(edit)(d)
+
+
+@probe(since="21", validate=_mallang_same(who_held=("안예혁",)))
+def attendance_sheet_code_mismatch(d):
+    """반대 함정: 급여대장 'E003 안예혁', 근태집계 'E009 안예혁' → 사번이 다르면 다른 사람일 수 있어 시간을 붙이지 않음 → 안예혁 보류."""
+    pay = {n: f"E{i:03d}" for i, n in enumerate(_MAL, 1)}
+    att = dict(pay, 안예혁="E009")
+    return _mallang(_code_names({"급여대장": pay, "근태집계": att}))(d)

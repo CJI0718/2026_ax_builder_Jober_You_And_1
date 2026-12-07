@@ -259,7 +259,8 @@ def _aux_attendance(g: Grid):
                         a = _money(g.cell(rr, c), 1) if std == "시급" else _hours(g.cell(rr, c))
                         if a and a.value is not None:
                             att[std] = a
-                rows.append({"name": str(name).strip(), "month": month, "att": att})
+                nm, code, _ = _clean_name(name)     # 'E001 강채훈'·줄바꿈 직책도 급여 표와 같은 이름으로
+                rows.append({"name": nm, "code": code, "month": month, "att": att})
             return {"sheet": g.sheet, "rows": rows}
     return None
 
@@ -268,7 +269,9 @@ def _join_aux(res: FileResult):
     for aux in res.aux:
         for rec in res.records:
             m = int(rec.period[5:]) if rec.period else None
-            same = [x for x in aux["rows"] if x["name"] == rec.employee.name and (x["month"] in (None, m))]
+            mine = {str(c) for c in (rec.employee.emp_no, getattr(rec, "name_code", None)) if c}
+            same = [x for x in aux["rows"] if x["name"] == rec.employee.name and (x["month"] in (None, m))
+                    and not (x.get("code") and mine and str(x["code"]) not in mine)]   # 코드가 양쪽에 있으면 같아야
             dup = sum(1 for r in res.records if r.employee.name == rec.employee.name and r.period == rec.period)
             if len(same) != 1 or dup != 1:
                 continue  # 같은 이름이 둘 이상이면 붙이지 않는다
@@ -1198,13 +1201,18 @@ def _apply_cont(g, r, cont, rec):
             rec.attendance[std] = a
 
 
+def _clean_name(raw):
+    """성명 칸 → (성명, 사번 같은 코드, 직책·메모). 급여 표와 근태 보조 시트가 같은 규칙으로 이름을 다듬는다."""
+    unwrapped, wrap_tag = _unwrap_name(str(raw).strip())
+    no_code, code = _strip_code(unwrapped)
+    name, tag = _split_name_tag(no_code)
+    return name, code, tag or wrap_tag
+
+
 def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
                   workplace, wp_src, period, period_src, period_assumed, pay_date, pay_src, year):
     raw_name = str(g.get(r, name_col)).strip()
-    unwrapped, wrap_tag = _unwrap_name(raw_name)
-    no_code, code = _strip_code(unwrapped)
-    name, tag = _split_name_tag(no_code)
-    tag = tag or wrap_tag
+    name, code, tag = _clean_name(raw_name)
     emp = Employee(name=name)
     rec = PayrollRecord(record_id="", file=g.file, layout=layout, workplace=workplace,
                         workplace_source=wp_src or "", period=period, period_source=period_src,
@@ -1216,6 +1224,7 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
     if code:
         rec.notes.append(f"성명 칸 '{raw_name}' → 성명 '{name}' (앞뒤의 '{code}'는 사번으로 보고 명세서 성명에서 뺌)")
         emp.emp_no = code          # 사번 열이 따로 있으면 아래에서 그 값으로 덮어씀
+        rec.name_code = code       # 근태 보조 시트와 맞출 때 쓴다 (사번 열 값과 다를 수 있음)
     if _MASKED_RE.search(emp.name):
         rec.questions.append(f"성명 일부가 가려져 있음('{emp.name}') — 명세서에는 실명이 필요하므로 원본 작성자에게 실명 확인")
     if unit_src:
