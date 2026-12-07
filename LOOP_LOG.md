@@ -71,3 +71,4 @@
 |---|---|---|---|---|
 | 15 | 탐색 4 (숫자·표기·라벨 실무 변형) 15개 중 4개 실패: `european_thousands_semicolon`(**틀린 확정** — 유럽식 CSV '614.040'을 614.04원으로, 모든 금액이 같은 비율이라 검산 통과), `total_label_english`('Total' 행을 로마자 이름 직원으로), `emp_code_prefix_in_name`('A001 하현빈' → 0건), `name_linebreak_position`('하현빈⏎점장' → 그 행 누락) | — (탐색). 통과 11개: 괄호 음수·뒤 마이너스 환급, '.00', '합 계'·'총계'·병합 합계 칸, 주민번호 앞자리 생년월일, '11월분'·'2026.11' 제목, 한영 2줄 헤더, 왼쪽 메모 열 | 74/77 | — |
 | 16 | `european_thousands_semicolon` (틀린 확정) | 원 단위 아래 소수가 있는 금액은 값은 그대로 두고 보류 '소수 금액 확인' (`extract._check_fraction`). '.00'·부동소수 잡음은 정수라 해당 없음(`decimal_zero_cents` 통과 유지). 나머지 3개는 알려진 구멍으로 두고 다음 회차 | 74/77 (구멍 3) · 테스트 378 | 통과 |
+| 17 | `total_label_english` ('Total' 행을 로마자 이름 직원으로 → 6명) | 합계 행 라벨에 영문 'Total'·'Subtotal'·'Grand total'·'Sum' (공백 지우고 통째로 같을 때만, `headers.TOTAL_ROW_RE`). 반대 함정 `foreign_name_sum`('SUM SOPHEA' 캄보디아 성 → 직원으로 남아야 함) 통과 | 77/79 (구멍 2) · 테스트 381 | 통과 |

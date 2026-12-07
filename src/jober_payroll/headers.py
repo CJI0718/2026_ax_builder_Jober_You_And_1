@@ -103,7 +103,8 @@ GROUP_LABELS = {
     "공제": DED, "공제내역": DED, "공제항목": DED, "인적사항": ID, "기본사항": ID,
 }
 
-TOTAL_ROW_RE = re.compile(r"^(합\s*계|총\s*계|계|소\s*계)$|소계$|합계$|총계$")
+TOTAL_ROW_RE = re.compile(r"^(합\s*계|총\s*계|계|소\s*계)$|소계$|합계$|총계$"
+                          r"|(?i:^(grand|sub)?total$|^sum$)")   # 영문 내보내기 'Total'·'Subtotal' (17회차, 공백은 지우고 봄)
 
 # 통상시급 후보에 넣어 볼 고정수당 (std_items의 ordinary 표시에서 만든다)
 from .std_items import ORDINARY_ALLOWANCES as FIXED_ALLOWANCES  # noqa: E402

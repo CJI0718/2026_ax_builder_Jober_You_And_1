@@ -847,7 +847,16 @@ def _total_label(label):
 
 for _lab, _nm in (("합 계", "total_label_spaced"), ("총계", "total_label_chonggye")):
     probe(since="15", name=_nm)(_total_label(_lab))
-probe(since="15", name="total_label_english", known_gap="영문 'Total' 합계 행을 로마자 이름 직원으로 읽음 → 17회차")(_total_label("Total"))
+probe(since="15", name="total_label_english")(_total_label("Total"))
+probe(since="17", name="total_label_grand_total")(_total_label("GRAND TOTAL"))
+
+
+@probe(since="17", rename={"윤동우": "SUM SOPHEA"})
+def foreign_name_sum(d):
+    """반대 함정: 'Sum'으로 시작하는 실제 이름 (캄보디아 성) → 합계 행으로 버리면 안 됨."""
+    t, h, b, tot = _rows()
+    b[-1][0] = "SUM SOPHEA"
+    return write_xlsx(d, [[t], h] + b + [tot])
 
 
 @probe(since="15")
@@ -915,7 +924,7 @@ def left_notes_column(d):
     return write_xlsx(d, [["", t], [""] + h] + [[n] + r for n, r in zip(notes, b)] + [[""] + tot])
 
 
-@probe(since="15", known_gap="'하현빈\n점장' 성명 칸 줄바꿈 → 그 행을 못 읽음 → 19회차")
+@probe(since="15", known_gap="성명 칸 줄바꿈 직책 → 그 행을 못 읽음 → 19회차")
 def name_linebreak_position(d):
     """성명 칸 줄바꿈 직책 ('하현빈\n점장')."""
     t, h, b, tot = _rows()
