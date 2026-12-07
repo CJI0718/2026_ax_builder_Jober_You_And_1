@@ -869,7 +869,7 @@ def total_label_merged(d):
     return write_xlsx(d, [[t], h] + b + [tot], after=after)
 
 
-@probe(since="15", known_gap="'A001 하현빈' 성명 칸을 이름으로 못 알아봐 0건 → 18회차")
+@probe(since="15")
 def emp_code_prefix_in_name(d):
     """성명 칸에 사번이 앞에 ('A001 하현빈') → 명세서 성명은 '하현빈'이어야 함 (확정된다면)."""
     t, h, b, tot = _rows()
@@ -930,3 +930,45 @@ def name_linebreak_position(d):
     t, h, b, tot = _rows()
     b[0][0] = "하현빈\n점장"
     return write_xlsx(d, [[t], h] + b + [tot])
+
+
+# ───────────────────────── 18회차: 성명 칸의 사번 — 반대 함정
+
+@probe(since="18")
+def emp_code_suffix_in_name(d):
+    """사번이 뒤에 ('하현빈 A001', '박나우_0002')."""
+    t, h, b, tot = _rows()
+    b[0][0], b[1][0] = "하현빈 A001", "박나우_0002"
+    return write_xlsx(d, [[t], h] + b + [tot])
+
+
+def _namesakes_by_code(recs):
+    """사번으로 구분된 동명이인 두 사람: 둘 다 각자 원래 금액으로 읽혀야 함 (확정이면 금액이 맞아야 함)."""
+    import os
+    from .probes import RAW, BASE
+    from .stress import _read, _sig
+    base = {r.employee.name: _sig(r) for r in _read(os.path.join(RAW, BASE + ".csv")).records}
+    km = sorted((r for r in recs if r.employee.name == "김민수"), key=lambda r: r.employee.emp_no or "")
+    want = [base["하현빈"], base["박나우"]]
+    wrong = sum(1 for r, w in zip(km, want) if r.status.value == "확정" and _sig(r) != w)
+    ok = len(recs) == 5 and len(km) == 2 and [r.employee.emp_no for r in km] == ["A001", "A002"] and not wrong         and all(r.status.value == "확정" for r in recs)
+    return ok, "" if ok else f"읽음 {len(recs)}, 김민수 {[(r.employee.emp_no, r.status.value) for r in km]}", wrong
+
+
+@probe(since="18", validate=_namesakes_by_code)
+def namesakes_by_code(d):
+    """'A001 김민수' / 'A002 김민수' (생년월일 열은 통째로 빔) → 사번이 다르니 동명이인으로 구분해 둘 다 확정."""
+    t, h, b, tot = _rows()
+    bi = h.index("생년월일")
+    b[0][0], b[1][0] = "A001 김민수", "A002 김민수"
+    for r in b:
+        r[bi] = ""
+    return write_xlsx(d, [[t], h] + b + [tot])
+
+
+@probe(since="18")
+def section_rows_with_numbers(d):
+    """반대 함정: 성명 열에 '2026-11 급여'·'01 상여' 같은 구분 줄 (금액 없음) → 직원으로 읽으면 안 됨."""
+    t, h, b, tot = _rows()
+    sec = lambda s: [s] + [""] * 7 + [""] * (len(h) - 8)
+    return write_xlsx(d, [[t], h, sec("2026-11 급여")] + b[:3] + [sec("01 상여")] + b[3:] + [tot])

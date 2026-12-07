@@ -140,10 +140,31 @@ def _split_name_tag(s: str):
     return (m.group(1), m.group(2)) if m else (s, "")
 
 
+# 성명 칸에 사번이 붙은 경우 ('A001 하현빈', '하현빈 (2024-031)', '0012_하현빈') — 18회차. 숫자가 2자리 이상 있는 덩어리만 사번으로 본다
+_CODE = r"[A-Za-z]{0,4}[-_]?\d{2,10}(?:-\d{1,6})?"
+_CODE_PRE_RE = re.compile(rf"\[?({_CODE})\]?(?:\s*[-_/.:]\s*|\s+)(\S.*)")      # 사이에 공백·구분 기호가 꼭 있어야 ('12월분'은 아님)
+_CODE_SUF_RE = re.compile(rf"(.*\S)(?:\s*[-_/]\s*|\s+)[\(\[]?({_CODE})[\)\]]?")
+
+
+def _strip_code(s: str):
+    """'A001 하현빈' → ('하현빈', 'A001'). 사번을 떼고 남은 것이 사람 이름 형식일 때만, 아니면 (s, '')."""
+    s = s.strip()
+    for rx, ni, ci in ((_CODE_PRE_RE, 2, 1), (_CODE_SUF_RE, 1, 2)):
+        m = rx.fullmatch(s)
+        if not m:
+            continue
+        rest, code = m.group(ni).strip(), m.group(ci)
+        if re.fullmatch(r"(19|20)\d{2}[-.]?\d{1,2}", code) or rest[:1] in "월일년차회주" or H.lookup(rest)                 or re.search(r"급여|상여|수당|소급|분$", rest):
+            continue                                  # '2026-11 급여', '12 월분' 같은 날짜·제목 줄은 이름이 아님
+        if re.search(r"[가-힣A-Za-z]{2}", rest) and _PERSON_RE.fullmatch(rest):
+            return rest, code
+    return s, ""
+
+
 def _is_name(v) -> bool:
     if not isinstance(v, str):
         return False
-    s = v.strip()
+    s = _strip_code(v)[0]
     if not s or _is_total(s) or s.startswith("※"):
         return False
     if re.fullmatch(r"[\d,.\-:]+(일|시간)?", s):
@@ -567,7 +588,11 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
             _mark_inferred(g, r, rec, inferred, unit)
     # 표에 생년월일·사번 열이 있고 다른 직원은 채웠는데 이 행만 비어 있음 → 실제 직원인지 확인 (가짜·테스트 줄 방지).
     # 열이 통째로 비어 있으면 '이 행만'이 아니므로 묻지 않는다 (성명으로 식별, 동명이인이면 judge가 보류).
-    if any(d[1] in ("생년월일", "사번") for d in cols.values()) and             any(rec.employee.birth or rec.employee.emp_no for _, rec in built):
+    id_cols = {d[1] for d in cols.values()} & {"생년월일", "사번"}
+    from_col = lambda rec: rec.employee.birth if "생년월일" in id_cols else None
+    from_no = lambda rec: rec.employee.emp_no if "사번" in id_cols else None
+    # 성명 칸에서 뗀 사번(18회차)은 '표의 식별 열'이 아니므로 다른 직원에게 식별 정보를 요구하는 근거로 쓰지 않는다
+    if id_cols and any(from_col(rec) or from_no(rec) for _, rec in built):
         for _, rec in built:
             if not rec.employee.birth and not rec.employee.emp_no:
                 rec.questions.append("표에 생년월일·사번 열이 있는데 이 행만 비어 있음 — 실제 직원인지, 식별 정보가 빠졌는지 확인")
@@ -1144,7 +1169,8 @@ def _apply_cont(g, r, cont, rec):
 def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
                   workplace, wp_src, period, period_src, period_assumed, pay_date, pay_src, year):
     raw_name = str(g.get(r, name_col)).strip()
-    name, tag = _split_name_tag(raw_name)
+    no_code, code = _strip_code(raw_name)
+    name, tag = _split_name_tag(no_code)
     emp = Employee(name=name)
     rec = PayrollRecord(record_id="", file=g.file, layout=layout, workplace=workplace,
                         workplace_source=wp_src or "", period=period, period_source=period_src,
@@ -1153,6 +1179,9 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
                         row_source=g.cell(r, name_col).ref)
     if tag:
         rec.notes.append(f"성명 칸 '{raw_name}' → 성명 '{name}' (괄호 '{tag}'는 명세서 성명에서 뺌)")
+    if code:
+        rec.notes.append(f"성명 칸 '{raw_name}' → 성명 '{name}' (앞뒤의 '{code}'는 사번으로 보고 명세서 성명에서 뺌)")
+        emp.emp_no = code          # 사번 열이 따로 있으면 아래에서 그 값으로 덮어씀
     if _MASKED_RE.search(emp.name):
         rec.questions.append(f"성명 일부가 가려져 있음('{emp.name}') — 명세서에는 실명이 필요하므로 원본 작성자에게 실명 확인")
     if unit_src:
