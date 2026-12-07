@@ -133,6 +133,25 @@ _PERSON_RE = re.compile(r"[가-힣]{1,5}(?: ?[가-힣]{1,5})?(?:\s*\([^)]{1,8}\)
 _MASKED_RE = re.compile(r"[가-힣][*＊○●Ｏ][가-힣]")
 
 
+# 성명 칸 줄바꿈 (19회차): '하현빈⏎점장'(직책) vs '남궁⏎민수'(좁은 칸에서 이름이 접힘). 직책·상태 낱말일 때만 떼고, 아니면 잇는다
+_ROLE_WORDS = re.compile(r"[(\[]?(대표|원장|점장|부점장|매니저|실장|팀장|과장|차장|부장|대리|주임|사원|이사|상무|전무|"
+                         r"알바|아르바이트|파트|파트타임|정규직?|계약직?|수습|인턴|신규|신입|퇴사|퇴사자|휴직|주간|야간|주말|평일|"
+                         r"홀|주방|카운터|매장|배달)[)\]]?")
+
+
+def _unwrap_name(s: str):
+    """줄바꿈이 있는 성명 칸 → (이어 붙인 이름, 뗀 직책). 줄바꿈이 없으면 (s, '')."""
+    parts = [p.strip() for p in str(s).splitlines() if p.strip()]
+    if len(parts) < 2:
+        return str(s).strip(), ""
+    tags = [p for p in parts[1:] if _ROLE_WORDS.fullmatch(p)]
+    if len(tags) == len(parts) - 1:
+        return parts[0], " ".join(t.strip("()[]") for t in tags)
+    if all(re.fullmatch(r"[가-힣]+", p) for p in parts):
+        return "".join(parts), ""
+    return " ".join(parts), ""
+
+
 def _split_name_tag(s: str):
     """'하현빈(점장)' → ('하현빈', '점장'). 명세서 성명에는 괄호 속 직책·메모를 넣지 않는다.
     괄호가 동명이인 구분이었다면 성명이 같아져 동명이인 검사(생년월일·사번 구분, 없으면 보류)로 넘어간다."""
@@ -154,7 +173,7 @@ def _strip_code(s: str):
         if not m:
             continue
         rest, code = m.group(ni).strip(), m.group(ci)
-        if re.fullmatch(r"(19|20)\d{2}[-.]?\d{1,2}", code) or rest[:1] in "월일년차회주" or H.lookup(rest)                 or re.search(r"급여|상여|수당|소급|분$", rest):
+        if re.fullmatch(r"(19|20)\d{2}[-.]?\d{1,2}", code) or rest[:1] in "월일년차회주" or H.lookup(rest) or re.search(r"급여|상여|수당|소급|분$", rest):
             continue                                  # '2026-11 급여', '12 월분' 같은 날짜·제목 줄은 이름이 아님
         if re.search(r"[가-힣A-Za-z]{2}", rest) and _PERSON_RE.fullmatch(rest):
             return rest, code
@@ -164,7 +183,7 @@ def _strip_code(s: str):
 def _is_name(v) -> bool:
     if not isinstance(v, str):
         return False
-    s = _strip_code(v)[0]
+    s = _strip_code(_unwrap_name(v)[0])[0]
     if not s or _is_total(s) or s.startswith("※"):
         return False
     if re.fullmatch(r"[\d,.\-:]+(일|시간)?", s):
@@ -1169,8 +1188,10 @@ def _apply_cont(g, r, cont, rec):
 def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
                   workplace, wp_src, period, period_src, period_assumed, pay_date, pay_src, year):
     raw_name = str(g.get(r, name_col)).strip()
-    no_code, code = _strip_code(raw_name)
+    unwrapped, wrap_tag = _unwrap_name(raw_name)
+    no_code, code = _strip_code(unwrapped)
     name, tag = _split_name_tag(no_code)
+    tag = tag or wrap_tag
     emp = Employee(name=name)
     rec = PayrollRecord(record_id="", file=g.file, layout=layout, workplace=workplace,
                         workplace_source=wp_src or "", period=period, period_source=period_src,
@@ -1178,7 +1199,7 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
                         income_type=income, section=section,
                         row_source=g.cell(r, name_col).ref)
     if tag:
-        rec.notes.append(f"성명 칸 '{raw_name}' → 성명 '{name}' (괄호 '{tag}'는 명세서 성명에서 뺌)")
+        rec.notes.append(f"성명 칸 '{raw_name}' → 성명 '{name}' ('{tag}'는 직책·메모로 보고 명세서 성명에서 뺌)")
     if code:
         rec.notes.append(f"성명 칸 '{raw_name}' → 성명 '{name}' (앞뒤의 '{code}'는 사번으로 보고 명세서 성명에서 뺌)")
         emp.emp_no = code          # 사번 열이 따로 있으면 아래에서 그 값으로 덮어씀

@@ -924,7 +924,7 @@ def left_notes_column(d):
     return write_xlsx(d, [["", t], [""] + h] + [[n] + r for n, r in zip(notes, b)] + [[""] + tot])
 
 
-@probe(since="15", known_gap="성명 칸 줄바꿈 직책 → 그 행을 못 읽음 → 19회차")
+@probe(since="15")
 def name_linebreak_position(d):
     """성명 칸 줄바꿈 직책 ('하현빈\n점장')."""
     t, h, b, tot = _rows()
@@ -972,3 +972,21 @@ def section_rows_with_numbers(d):
     t, h, b, tot = _rows()
     sec = lambda s: [s] + [""] * 7 + [""] * (len(h) - 8)
     return write_xlsx(d, [[t], h, sec("2026-11 급여")] + b[:3] + [sec("01 상여")] + b[3:] + [tot])
+
+
+# ───────────────────────── 19회차: 성명 칸 줄바꿈 — 반대 함정 (좁은 칸에서 이름이 접힌 것은 이어 붙여야 함)
+
+@probe(since="19", rename={"박나우": "남궁민수", "윤동우": "NGUYEN VAN AN"})
+def name_wrapped_narrow_cell(d):
+    """'남궁⏎민수', 'NGUYEN⏎VAN AN' (칸이 좁아 이름이 접힘) → '남궁민수', 'NGUYEN VAN AN'."""
+    t, h, b, tot = _rows()
+    b[1][0], b[4][0] = "남궁\n민수", "NGUYEN\nVAN AN"
+    return write_xlsx(d, [[t], h] + b + [tot])
+
+
+@probe(since="19")
+def name_linebreak_paren_status(d):
+    """'김영우⏎(신규)', '민하석⏎알바'."""
+    t, h, b, tot = _rows()
+    b[2][0], b[3][0] = "김영우\n(신규)", "민하석\n알바"
+    return write_xlsx(d, [[t], h] + b + [tot])
