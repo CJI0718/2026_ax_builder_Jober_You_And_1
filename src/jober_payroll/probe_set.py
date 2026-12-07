@@ -951,7 +951,7 @@ def _namesakes_by_code(recs):
     km = sorted((r for r in recs if r.employee.name == "김민수"), key=lambda r: r.employee.emp_no or "")
     want = [base["하현빈"], base["박나우"]]
     wrong = sum(1 for r, w in zip(km, want) if r.status.value == "확정" and _sig(r) != w)
-    ok = len(recs) == 5 and len(km) == 2 and [r.employee.emp_no for r in km] == ["A001", "A002"] and not wrong         and all(r.status.value == "확정" for r in recs)
+    ok = len(recs) == 5 and len(km) == 2 and [r.employee.emp_no for r in km] == ["A001", "A002"] and not wrong and all(r.status.value == "확정" for r in recs)
     return ok, "" if ok else f"읽음 {len(recs)}, 김민수 {[(r.employee.emp_no, r.status.value) for r in km]}", wrong
 
 
@@ -990,3 +990,28 @@ def name_linebreak_paren_status(d):
     t, h, b, tot = _rows()
     b[2][0], b[3][0] = "김영우\n(신규)", "민하석\n알바"
     return write_xlsx(d, [[t], h] + b + [tot])
+
+
+# ───────────────────────── 20회차: 겹치기에서 찾은 것 — 한영 2줄 헤더 + 표 중간 반복 헤더
+
+_EN = ["Name", "Birth", "Type", "Hourly wage", "Weekly hours", "Monthly hours", "Weekly holiday hours", "Overtime hours",
+       "Base pay", "Weekly holiday pay", "Overtime pay", "Meal allowance", "Gross pay", "National pension",
+       "Health insurance", "Long-term care", "Employment insurance", "Income tax", "Local income tax",
+       "Total deductions", "Net pay"]
+
+
+@probe(since="20")
+def bilingual_header_repeated(d):
+    """한영 2줄 헤더 + 페이지 넘김 반복 헤더(한글 줄만) → 표 하나로 5명 확정."""
+    t, h, b, tot = _rows()
+    return write_xlsx(d, [[t], h, _EN] + b[:3] + [h] + b[3:] + [tot])
+
+
+@probe(since="20", expect="hold")
+def bilingual_header_repeated_total_typo(d):
+    """위 모양 + 합계 행 오타 → 전원 보류 (전엔 표가 쪼개져 위쪽 3명이 합계 검산 없이 확정)."""
+    t, h, b, tot = _rows()
+    gi = h.index("지급액 계")
+    tot = list(tot); tot[gi] = f"{num(tot[gi]) + 1000:,}"
+    return write_xlsx(d, [[t], h, _EN] + b[:3] + [h] + b[3:] + [tot])
+

@@ -314,12 +314,17 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
             foot.append((f"각주({orig.sheet} {r}행)", t))
     # 페이지 넘김처럼 같은 헤더가 표 중간에 다시 나오면 (바로 위에 블록 제목이 없을 때) 새 표가 아니라 이어지는 표.
     # 블록 제목이 있으면('[시급제]', '10월 소급분') 따로 표로 둔다 — 제목이 귀속월 등 맥락일 수 있다.
+    # 헤더 바로 밑 줄이 같은 열을 다른 말로 부르는 헤더(한영 2줄 헤더 'Base pay' 등)면 별도 표가 아니라 같은 헤더의 둘째 줄 (20회차).
+    # 전엔 둘째 줄을 새 표로 봐서, 표 중간에 반복된 첫 줄 헤더를 이어지는 표로 알아보지 못하고 표가 쪼개졌다
+    # → 합계 행이 없는 위쪽 조각 직원들이 합계 검산 없이 확정됐다.
     repeats = set()
     if not g.transposed:
         sig = lambda r: tuple(H.norm(v) if isinstance(v, str) else v for _, v in g.row_values(r))
         kept = []
         for h in hdr_rows:
-            if kept and sig(h) == sig(kept[-1]) and not _block_title(g, h, kept[-1]):
+            if kept and h == kept[-1] + 1 and _same_header_meaning(g, kept[-1], h):
+                repeats.add(h)
+            elif kept and any(sig(h) == sig(k) for k in kept) and not _block_title(g, h, kept[-1]):
                 repeats.add(h)
             else:
                 kept.append(h)
@@ -331,6 +336,14 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
 
 
 # ───────────────────────── 표 찾기
+
+def _same_header_meaning(g, a, b) -> bool:
+    """두 헤더 줄이 같은 열마다 같은 표준 항목을 가리키는가 (번역·다른 표기 줄). 5열 이상 겹치고 90% 이상 일치할 때만."""
+    la = {c: d[1] for c, d in _row_lookups(g, a).items()}
+    lb = {c: d[1] for c, d in _row_lookups(g, b).items()}
+    both = set(la) & set(lb)
+    return len(both) >= 5 and sum(la[c] == lb[c] for c in both) >= 0.9 * len(both)
+
 
 def _row_lookups(g, r):
     out = {}

@@ -59,6 +59,7 @@ class State:
     fmt: str = "xlsx"                             # xlsx | csv | csv; | csv\t
     sheet: str = "급여대장"
     cover: bool = False
+    total_label: str = "합계"
     dup_sheet: bool = False
     # 기대
     rename: dict = field(default_factory=dict)    # 원래 이름 → 새 이름 (정답 대조)
@@ -369,10 +370,144 @@ def duplicate_sheet_copy(s):
     s.hold_all = True
 
 
+# ── 15~19회차 버릇 (밤샘 루프에서 낱개로 먼저 통과시킨 것)
+
+ALL_NAMES = ("name:하현빈", "name:박나우", "name:김영우", "name:민하석", "name:윤동우")
+
+
+@quirk(0.5, tags=ALL_NAMES + ("names:code",))
+def emp_code_prefix(s):
+    """성명 칸 앞에 사번 ('A001 하현빈')."""
+    for i, r in enumerate(_rows(s)):
+        r.cells.setdefault("_orig", r.cells[NAME])
+        if r.cells[NAME]:
+            r.cells[NAME] = f"A{i + 1:03d} {r.cells[NAME]}"
+
+
+@quirk(0, tags=("name:하현빈",), xlsx_only=True)
+def name_linebreak_position(s):
+    _emp(s, "하현빈").cells.setdefault("_orig", "하현빈")
+    _emp(s, "하현빈").cells[NAME] = "하현빈\n점장"
+
+
+@quirk(0, tags=("name:박나우",), xlsx_only=True)
+def name_wrapped_narrow(s):
+    _rename(s, "박나우", "남궁\n민수")
+    s.rename["박나우"] = "남궁민수"
+
+
+@quirk(0, tags=("ded:sign", "ded:윤동우"), kind="hold")
+def accounting_paren_refund(s):
+    r = _emp(s, "윤동우").cells
+    v = num(r["소득세"])
+    r["소득세"] = f"({v:,})"
+    for row in (r, s.tot):
+        row["공제액 계"] = f"{num(row['공제액 계']) - 2 * v:,}"
+        row["실수령액"] = f"{num(row['실수령액']) + 2 * v:,}"
+    s.who.add("윤동우")
+
+
+@quirk(0.8, tags=("money:suffix",))
+def decimal_zero_cents(s):
+    for r in [x.cells for x in _rows(s)] + [s.tot]:
+        for c in MONEY:
+            if r.get(c) and _NUMLIKE.match(str(r[c])) and "." not in str(r[c]):
+                r[c] = f"{r[c]}.00"
+
+
+@quirk(0.8, tags=("money:suffix", "fmt:euro", "unit"), kind="hold_all")   # '천원' 함정과는 같이 안 씀: 두 오류가 서로 상쇄돼
+                                                                        # '614.040'(천원) = 614,040원으로 값이 실제로 맞아짐 (20회차 확인)
+def european_thousands(s):
+    """천 단위를 마침표로 ('2.920.000') — 확정되면 안 됨."""
+    for r in [x.cells for x in _rows(s)] + [s.tot]:
+        for c in NUMERIC:
+            if r.get(c) and _NUMLIKE.match(str(r[c])):
+                r[c] = str(r[c]).replace(",", ".")
+    s.hold_all = True
+
+
+@quirk(0, tags=("totlabel",))
+def total_label_english(s):
+    s.total_label = "Total"
+
+
+@quirk(0, tags=("totlabel",))
+def total_label_spaced(s):
+    s.total_label = "합 계"
+
+
+@quirk(0, tags=("birth",))
+def rrn_masked_birth(s):
+    s.head["생년월일"] = "주민등록번호"
+    for r in _rows(s):
+        yy, mm, dd = r.cells["생년월일"].split(".")
+        r.cells["생년월일"] = f"{yy}{mm}{dd}-{'1' if int(yy) > 30 else '3'}******"
+
+
+@quirk(0, tags=("title",))
+def title_dot_period(s):
+    s.title = s.title.replace("귀속 2026-11", "귀속 2026.11").replace("지급일 2026-11-25", "지급일 2026.11.25")
+
+
+@quirk(4, tags=("rows:under",))
+def bilingual_header(s):
+    s.under = "en"
+
+
+@quirk(4, tags=("lead:col",))
+def left_notes_column(s):
+    s.lead_blank_col = "notes"
+
+
+@quirk(4, tags=("rows:sub", "rows:total"))
+def dept_subtotals(s):
+    """부서별 소계 행 2개 (+ 맨 아래 총계)."""
+    rows = [i for i, r in enumerate(s.body) if isinstance(r, Row)]
+    k = rows[1] + 1
+    s.body[k:k] = [("SUB", 0)]
+    s.body.insert(0, ("SEC", "[홀]"))
+    k = [i for i, r in enumerate(s.body) if isinstance(r, tuple) and r[0] == "SUB"][0] + 1
+    s.body.insert(k, ("SEC", "[주방]"))
+    s.body.append(("SUB", 1))
+
+
 BY_NAME = {q.name: q for q in QUIRKS}
 
 
 # ───────────────────────── 조합 → 파일
+
+EN = dict(zip(ORIG[1], ["Name", "Birth", "Type", "Hourly wage", "Weekly hours", "Monthly hours", "Weekly holiday hours",
+                        "Overtime hours", "Base pay", "Weekly holiday pay", "Overtime pay", "Meal allowance", "Gross pay",
+                        "National pension", "Health insurance", "Long-term care", "Employment insurance", "Income tax",
+                        "Local income tax", "Total deductions", "Net pay"]))
+
+
+def _n(v):
+    """버릇이 바꾼 금액 글자 → 숫자 (소계 계산용). 못 읽으면 None."""
+    if v in (None, ""):
+        return None
+    t = str(v).replace("원", "").replace(",", "")
+    neg = t.startswith("(") and t.endswith(")")
+    t = t.strip("()")
+    if t.endswith(".00"):
+        t = t[:-3]
+    try:
+        x = int(t)
+    except ValueError:
+        return None
+    return -x if neg else x
+
+
+def _fmt_like(sample, v):
+    """소계 값을 같은 열 직원 칸의 표기대로 ('원'·'.00')."""
+    t = f"{v:,}"
+    sample = str(sample or "")
+    if sample.endswith(".00"):
+        t += ".00"
+    if sample.endswith("원"):
+        t += "원"
+    return t
+
 
 def _unit(c):
     if c in MONEY or c == "시급":
@@ -391,10 +526,12 @@ def render(s):
             rows += [(pad + ["담당", "팀장", "대표"], None), (pad + ["김담당", "", ""], None)]
     hdr = [s.head[c] for c in s.cols]
     rows.append((hdr, "HEAD"))
-    if s.under:
+    if s.under == "en":
+        rows.append(([EN.get(c, "") for c in s.cols], None))
+    elif s.under:
         rows.append(([_unit(c) for c in s.cols], None))
     tot = [s.tot.get(c, "") for c in s.cols]
-    tot[s.cols.index(NAME)] = "합계"
+    tot[s.cols.index(NAME)] = s.total_label
     if s.total_top:
         rows.append((tot, "VAL"))
     for r in s.body:
@@ -406,6 +543,25 @@ def render(s):
             rows.append((list(hdr), "HEAD"))
         elif r[0] == "PAGE":
             rows.append(([r[1]], None))
+        elif r[0] == "SEC":
+            rows.append(([r[1]], None))
+        elif r[0] == "SUB":
+            grp, cur = [], []
+            for x in s.body:
+                if isinstance(x, Row):
+                    cur.append(x)
+                elif isinstance(x, tuple) and x[0] == "SUB":
+                    grp.append(cur)
+                    cur = []
+            g = grp[r[1]]
+            v = [""] * n
+            v[s.cols.index(NAME)] = "소계"
+            for c in MONEY:
+                vals = [_n(x.cells.get(c)) for x in g]
+                vals = [x for x in vals if x is not None]
+                if vals and c in s.cols:
+                    v[s.cols.index(c)] = _fmt_like(g[0].cells.get(c), sum(vals))
+            rows.append((v, "VAL"))
         elif r[0] == "NOTE":
             v = [""] * n
             v[s.cols.index(NAME)] = r[1]
@@ -415,7 +571,9 @@ def render(s):
         rows.append((tot, "VAL"))
     rows += [(p, None) for p in s.post]
     if s.lead_blank_col:
-        rows = [([""] + v if v else v, m) for v, m in rows]
+        notes = iter(["※ 확인", "신규"])
+        rows = [(([next(notes, "") if isinstance(m, Row) and s.lead_blank_col == "notes" else ""] + v) if v else v, m)
+                for v, m in rows]
     return rows
 
 
