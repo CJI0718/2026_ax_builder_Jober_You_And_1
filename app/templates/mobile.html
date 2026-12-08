@@ -23,15 +23,21 @@
     <b>{{ '대화 기록' if view == 'chat' and stage == 'ready' else '자버 급여' }}</b>{% if not (view == 'chat' and stage == 'ready') %}<span class="hrtag">인사관리</span>{% endif %}
     <span class="mco">{{ m.profile.company or '' }}</span>
     <details class="mmenu">
-      <summary aria-label="메뉴"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+      <summary aria-label="메뉴" data-tour="menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
       <div class="mmenu-panel">
         {% if view == 'chat' and stage == 'ready' %}
         <a class="mmenu-item" href="{{ url_for('mobile.home') }}">홈<span>이번 달 · 할 일</span></a>
         {% else %}
-        <a class="mmenu-item" href="{{ url_for('mobile.home', v='chat') }}#end">대화 기록<span>비서와 주고받은 말 전체</span></a>
+        <a class="mmenu-item" data-tour="chat" href="{{ url_for('mobile.home', v='chat') }}#end">대화 기록<span>비서와 주고받은 말 전체</span></a>
+        {% endif %}
+        {% if stage == 'ready' and m.profile.office_addr %}
+        <form action="{{ url_for('mobile.act') }}" method="post" class="mmenu-item" data-tour="mail"><input type="hidden" name="action" value="mail_check"><input type="hidden" name="args" value="{}">
+          <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
+          <button class="mmenu-btn">새 메일 확인<span>{{ m.profile.office_name }} 메일 · 30분마다 자동{% if m.mail_checked_at %} · 마지막 {{ m.mail_checked_at[11:16] }}{% endif %}</span></button></form>
         {% endif %}
         {% if stage == 'ready' %}
-        <a class="mmenu-item" href="{{ url_for('mobile.archive') }}">보관함<span>몇 월에 무엇을 받고 보냈는지 · 연말정산</span></a>
+        <a class="mmenu-item" data-tour="archive" href="{{ url_for('mobile.archive') }}">보관함<span>몇 월에 무엇을 받고 보냈는지 · 연말정산</span></a>
+        <a class="mmenu-item" href="{{ url_for('mobile.home', tour=1) }}">기능 소개 다시 보기<span>화면 어디에 무엇이 있는지</span></a>
         <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mmenu-item">
           <label>급여대장 직접 올리기<span>메일로 안 온 파일 · xlsx·csv·pdf</span>
             <input type="file" name="file" multiple accept=".xlsx,.csv,.pdf" onchange="this.form.submit()" hidden></label>
@@ -79,7 +85,7 @@
 
     {% if hero and hero.focus %}<a class="mlink mfocus-back" href="{{ url_for('mobile.home') }}">← 이번 달로</a>{% endif %}
     {% if hero %}
-    <section class="mhero tone-{{ hero.tone }}" id="hero">
+    <section class="mhero tone-{{ hero.tone }}" id="hero" data-tour="hero">
       <a class="mhero-top" href="{{ url_for('mobile.month', period=hero.period) }}">
         <span class="mhero-k">{{ hero.year }}년 {{ hero.label }} 급여 · {{ hero.n }}명</span>
         <span class="mhero-v">{{ hero.amount }}</span>
@@ -92,10 +98,10 @@
       </div>{% endif %}
     </section>
     {% else %}
-    <section class="mhero tone-gray"><span class="mhero-k">아직 받은 급여대장이 없어요</span><span class="mhero-s">메일이 오면 여기에 이번 달이 보여요</span></section>
+    <section class="mhero tone-gray" data-tour="hero"><span class="mhero-k">아직 받은 급여대장이 없어요</span><span class="mhero-s">메일이 오면 여기에 이번 달이 보여요</span></section>
     {% endif %}
 
-    <div class="msec" id="todo">할 일 {{ todos|length }}</div>
+    <div class="msec" id="todo" data-tour="todo">할 일 {{ todos|length }}</div>
     {% for t in todos %}
       {% if t.type == 'alert' %}{% set a = t.a %}
       <section class="mtodo alert">
@@ -115,7 +121,7 @@
       </section>
       {% elif t.type == 'msg' %}
       <section class="mtodo{{ ' rev' if t.m.kind == 'revision' }}">
-        <div class="mtodo-t">{{ {'question': '확인이 필요해요', 'revision': '수정본 도착', 'reply': '작성처 답장 · 담당자 확인'}.get(t.m.kind, '보내기 전에 확인') }}</div>
+        <div class="mtodo-t">{{ {'question': '확인이 필요해요', 'revision': '수정본 도착', 'reply': '작성처 답장 · 담당자 확인', 'mailnote': '작성처 메일 본문 · 원문 그대로'}.get(t.m.kind, '보내기 전에 확인') }}</div>
         <div class="mtodo-b">{{ t.m.text }}</div>
         {% if t.m.law %}
         <div class="mchips">
@@ -194,7 +200,7 @@
   </main>
   {% endif %}
 
-  <form class="minput" action="{{ url_for('mobile.say') }}" method="post" id="sayform">
+  <form class="minput" data-tour="say" action="{{ url_for('mobile.say') }}" method="post" id="sayform">
     <input type="hidden" name="voice" id="voice" value="">
     <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
     <input name="text" id="saytext" autocomplete="off" placeholder="{{ '말하거나 입력하세요 (예: 10월 얼마 나갔어?)' if stage == 'ready' else '위 버튼으로 차례로 설정해요' }}" aria-label="비서에게 말하기">
@@ -220,5 +226,73 @@ var chat = document.getElementById('chat'); if (chat) chat.scrollTop = 1e9;
 })();
 document.querySelectorAll('.mnote').forEach(function (n) { setTimeout(function () { n.classList.add('fade'); }, 6000); });
 </script>
+
+{% if tour %}
+{% if tour == 'intro' %}
+<div class="tsplash" id="tsplash" role="dialog" aria-label="설정 끝">
+  <div class="tsplash-in">
+    <div class="tsplash-check">✓</div>
+    <div class="tsplash-t">설정 끝!</div>
+    <p class="tline">이제 메일만 오면 제가 알아서 읽을게요.</p>
+    <p class="tline">달마다 이번 달 카드가 위에 쌓여요.</p>
+    <p class="tline">막히면 아래 칸에 이렇게 말해 보세요<br><span class="small muted">‘10월 얼마 나갔어?’ · ‘이의제기 보여줘’ · ‘멈춰’</span></p>
+    <button class="chip dark mbig tline" id="tgo">화면 둘러보기</button>
+    <button class="tskip tline" id="tskip0">건너뛰기</button>
+  </div>
+</div>
+{% endif %}
+<div class="tspot" id="tspot" hidden></div>
+<div class="ttip" id="ttip" hidden role="dialog" aria-live="polite">
+  <div class="ttip-n" id="tn"></div>
+  <div class="ttip-b" id="tb"></div>
+  <div class="ttip-a"><button class="tskip" id="tskip">건너뛰기</button><button class="chip dark" id="tnext">다음</button></div>
+</div>
+<script>
+(function () {
+  var steps = [
+    {t: 'hero', b: '<b>이번 달 급여</b><br>금액·인원·상태가 한눈에 보여요. 누르면 그 달 내역을 크게 봐요.'},
+    {t: 'todo', b: '<b>할 일</b><br>확인이 필요한 것만 여기 쌓여요. 확인 전에는 명세서를 보내지 않아요.'},
+    {t: 'say', b: '<b>비서에게 말하기</b><br>막히면 여기에 적거나 🎤 눌러 말해요. 예: ‘10월 얼마 나갔어?’'},
+    {t: 'menu', b: '<b>메뉴</b><br>오른쪽 위 이 버튼을 누르면 메뉴가 열려요.'},
+    {t: 'chat', menu: true, b: '<b>채팅으로 보기</b><br>‘대화 기록’을 누르면 비서와 주고받은 말 전체를 채팅으로 봐요.'},
+    {t: 'mail', menu: true, b: '<b>새 메일 확인</b><br>30분마다 저절로 확인해요. 바로 보고 싶을 때 눌러요.'},
+    {t: 'archive', menu: true, b: '<b>보관함</b><br>몇 월에 무엇을 받고 보냈는지 모아 둬요. 이 안내는 메뉴의 ‘기능 소개 다시 보기’로 다시 볼 수 있어요.'}
+  ].filter(function (s) { return document.querySelector('[data-tour="' + s.t + '"]'); });
+  var i = -1, spot = document.getElementById('tspot'), tip = document.getElementById('ttip'), menu = document.querySelector('.mmenu');
+  function done() {
+    spot.hidden = tip.hidden = true; if (menu) menu.open = false;
+    var sp = document.getElementById('tsplash'); if (sp) sp.remove();
+    fetch('{{ url_for("mobile.tour_done") }}', {method: 'POST'});
+  }
+  function place() {
+    var s = steps[i], el = document.querySelector('[data-tour="' + s.t + '"]');
+    if (menu) menu.open = !!s.menu;
+    el.scrollIntoView({block: 'center'});
+    var r = el.getBoundingClientRect(), pad = 6;
+    spot.style.left = (r.left - pad) + 'px'; spot.style.top = (r.top - pad) + 'px';
+    spot.style.width = (r.width + pad * 2) + 'px'; spot.style.height = (r.height + pad * 2) + 'px';
+    document.getElementById('tn').textContent = (i + 1) + ' / ' + steps.length;
+    document.getElementById('tb').innerHTML = s.b;
+    document.getElementById('tnext').textContent = i === steps.length - 1 ? '시작하기' : '다음';
+    spot.hidden = tip.hidden = false;
+    var below = r.bottom + 14 + tip.offsetHeight < window.innerHeight;
+    tip.style.top = (below ? r.bottom + 14 : Math.max(8, r.top - 14 - tip.offsetHeight)) + 'px';
+    tip.className = 'ttip ' + (below ? 'down' : 'up');
+    var ax = Math.min(Math.max(r.left + r.width / 2, 24), window.innerWidth - 24);
+    tip.style.setProperty('--ax', (ax - tip.getBoundingClientRect().left) + 'px');
+  }
+  function next() { i += 1; if (i >= steps.length) return done(); setTimeout(place, 60); }
+  document.getElementById('tnext').onclick = next;
+  document.getElementById('tskip').onclick = done;
+  window.addEventListener('resize', function () { if (i >= 0 && !tip.hidden) place(); });
+  var sp = document.getElementById('tsplash');
+  if (sp) {
+    requestAnimationFrame(function () { sp.classList.add('on'); });
+    document.getElementById('tskip0').onclick = done;
+    document.getElementById('tgo').onclick = function () { sp.classList.add('out'); setTimeout(function () { sp.remove(); next(); }, 450); };
+  } else { next(); }
+})();
+</script>
+{% endif %}
 </body>
 </html>

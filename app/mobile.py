@@ -1,14 +1,20 @@
 """모바일 급여 비서 화면 (/m) · 직원 명세서·이의제기 (/e/<token>).
 
 run.py가 register(app_module)로 붙인다. 엔진·검토·사무소 기능은 run.py 것을 그대로 쓴다.
-메일 연결·알림톡·음성은 모의 (실제로 보내지 않음). 시연 메일함 = data/demo/*.csv (데모카페 7~12월).
+메일 연결: 실제 메일함(IMAP, 읽기 전용 — mailconn.py) 또는 시연 메일함 = data/demo/*.csv (데모카페 7~12월).
+알림톡·음성은 모의 (실제로 보내지 않음).
 """
 from __future__ import annotations
 
 import glob
 import json
 import os
+import secrets
 import shutil
+import sys
+import threading
+import time
+import datetime as dt
 from decimal import Decimal
 from urllib.parse import quote
 
@@ -17,6 +23,9 @@ from flask import Blueprint, abort, redirect, render_template, request, url_for
 from jober_payroll import assistant as AS
 from jober_payroll import offices as OF
 from jober_payroll.schema import Status
+
+import gmailconn as GC
+import mailconn as MC
 
 bp = Blueprint("mobile", __name__)
 R = None                      # run 모듈 (register에서 받음)
@@ -29,6 +38,63 @@ def register(run_module):
     global R
     R = run_module
     run_module.app.register_blueprint(bp)
+    if "pytest" not in sys.modules and os.environ.get("JOBER_MAIL_POLL_MIN", "30") != "0":
+        threading.Thread(target=_poll_loop, args=(run_module.app,), daemon=True, name="mail-poll").start()
+
+
+# ───────────────────────── 메일 자동 확인 — 앱 열 때 + 켜져 있는 동안 주기적으로. 보내기는 하지 않는다 (사람이 누름)
+
+LOCK = threading.RLock()                 # 자동 확인과 화면 요청이 상태 파일을 동시에 고치지 않게
+OPEN_GAP_MIN = 10                         # 앱을 열 때: 마지막 확인이 이보다 오래됐으면 확인
+
+
+@bp.before_request
+def _hold():
+    LOCK.acquire()
+
+
+@bp.teardown_request
+def _release(exc=None):
+    try:
+        LOCK.release()
+    except RuntimeError:
+        pass
+
+
+def _poll_min():
+    try:
+        return max(1, int(os.environ.get("JOBER_MAIL_POLL_MIN", "30")))
+    except ValueError:
+        return 30
+
+
+def auto_check(mst, gap_min, why):
+    """연결된 실제 메일함을 확인한다 (gap_min분 안에 확인했으면 건너뜀). 받은 급여대장 수, 건너뛰면 None."""
+    P = mst.profile
+    if mst.stage != "ready" or not P.get("office_addr") or P.get("mail_auth") not in ("imap", "google"):
+        return None
+    last = mst.data.get("mail_checked_at")
+    if last and (dt.datetime.now() - dt.datetime.fromisoformat(last)).total_seconds() < gap_min * 60:
+        return None
+    mst.data["mail_checked_at"] = AS._now()
+    mst.data["mail_checked_why"] = why
+    n = mail_receive(mst, quiet=True)
+    if n:
+        mst.data.setdefault("hr_pings", []).append({"at": AS._now(), "period": None,
+                                                    "text": f"[자버 급여] {P.get('office_name')}에서 급여대장 메일이 왔어요. 앱에서 확인해 주세요."})
+    mst.save()
+    return n
+
+
+def _poll_loop(app):
+    """앱이 켜져 있는 동안 JOBER_MAIL_POLL_MIN분(기본 30)마다 확인."""
+    while True:
+        time.sleep(_poll_min() * 60)
+        try:
+            with LOCK, app.test_request_context("/m"):
+                auto_check(M(), _poll_min() - 1, "자동")
+        except Exception as e:                       # 자동 확인이 죽어도 앱은 계속
+            print(f"[메일 자동 확인] 실패: {type(e).__name__}")
 
 
 def M():
@@ -82,6 +148,212 @@ def _after_saved(mst, name, sender):
                               "revision_of": olds[-1] if olds else None})
     mst.data["last_rev"] = rev
     return wp, period, key
+
+
+# ───────────────────────── 실제 메일 (IMAP, 읽기 전용) — 첨부는 엔진으로, 본문은 원문 그대로 담당자에게
+
+MAIL_DIR = "mail_files"         # 같이 온 첨부 중 급여대장이 아닌 것 (R.OUT 아래)
+
+
+def _mail_fetch(P, **kw):
+    """연결 방식에 따라: Gmail 구글 로그인(OAuth) 또는 IMAP. kw = sender, skip, days, limit."""
+    if P.get("mail_auth") == "google":
+        return GC.fetch(P["mail_addr"], **kw)
+    pw = MC.load_secret(P["mail_addr"])
+    if not pw:
+        raise MC.MailError("저장된 비밀번호가 없어요. 메일을 다시 연결해 주세요.")
+    return MC.fetch(P["mail"], P["mail_addr"], pw, P.get("mail_host", ""), **kw)
+
+
+def _safe_name(n, data):
+    n = os.path.basename(n).replace("/", "_").replace("\\", "_").strip() or "첨부"
+    base, ext = os.path.splitext(n)
+    i = 1
+    while os.path.exists(os.path.join(R.UPLOADS, n)):
+        with open(os.path.join(R.UPLOADS, n), "rb") as f:
+            if f.read() == data:
+                return n, False             # 같은 파일이 이미 있음
+        i += 1
+        n = f"{base} ({i}){ext}"
+    return n, True
+
+
+PAIR_RANK = {".xlsx": 0, ".xlsm": 0, ".xls": 0, ".csv": 0, ".hwpx": 1, ".docx": 1, ".hwp": 1, ".pdf": 2}   # 칸 위치가 정확한 형식 먼저
+
+
+def _keep_aside(n, data):
+    """급여대장으로 쓰지 않는 첨부: R.OUT/mail_files 에 보관만."""
+    d = os.path.join(R.OUT, MAIL_DIR)
+    os.makedirs(d, exist_ok=True)
+    base, ext = os.path.splitext(n)
+    i, out = 1, n
+    while os.path.exists(os.path.join(d, out)):
+        with open(os.path.join(d, out), "rb") as f:
+            if f.read() == data:
+                return os.path.join(d, out)
+        i += 1
+        out = f"{base} ({i}){ext}"
+    with open(os.path.join(d, out), "wb") as f:
+        f.write(data)
+    return os.path.join(d, out)
+
+
+def _cross_check(main_recs, path):
+    """같은 메일에 같이 온 같은 이름의 다른 형식 파일(PDF↔엑셀)로 대조만 한다. 금액은 바꾸지 않는다.
+    → {"file", "same": True/False/None(못 읽음), "detail"}"""
+    from jober_payroll.extract import extract_file
+    name = os.path.basename(path)
+    try:
+        other = [r for r in extract_file(path).records if r.status != Status.EXCLUDED]
+    except Exception:
+        other = []
+    main = [r for r in main_recs if r.status != Status.EXCLUDED]
+    if not other:
+        return {"file": name, "same": None, "detail": f"{name}은(는) 엔진이 직원을 읽지 못해서 대조하지 못했어요 (보관만)."}
+    net = lambda rs: sum((r.net.value for r in rs if r.net and r.net.value is not None), Decimal(0))
+    n_main, n_oth = sorted(r.employee.name for r in main), sorted(r.employee.name for r in other)
+    s_main, s_oth = net(main), net(other)
+    if n_main == n_oth and s_main == s_oth:
+        return {"file": name, "same": True,
+                "detail": f"같이 온 {name}과(와) 직원 {len(main)}명·실지급 합계 {AS.won(s_main)}원이 같아요 (대조용으로 보관)."}
+    diff = []
+    if n_main != n_oth:
+        only_m = sorted(set(n_main) - set(n_oth))
+        only_o = sorted(set(n_oth) - set(n_main))
+        diff.append(f"직원 {len(main)}명 vs {len(other)}명"
+                    + (f" (엑셀에만: {', '.join(only_m[:3])})" if only_m else "") + (f" ({name}에만: {', '.join(only_o[:3])})" if only_o else ""))
+    if s_main != s_oth:
+        diff.append(f"실지급 합계 {AS.won(s_main)}원 vs {AS.won(s_oth)}원")
+    return {"file": name, "same": False, "detail": f"같이 온 {name}과(와) 내용이 달라요: " + " · ".join(diff) + "."}
+
+
+def mail_ingest(mst, m):
+    """메일 하나: 읽을 수 있는 첨부를 엔진에 넣는다. 직원이 나온 파일만 '급여대장', 나머지는 같이 온 파일로 따로 둔다.
+    이름이 같고 형식만 다른 첨부(예: 급여대장.pdf + 급여대장.xlsx)는 **한 장부**: 엑셀을 기준으로 읽고 나머지는 대조용으로만."""
+    os.makedirs(R.UPLOADS, exist_ok=True)
+    got, other, pairs = [], [], []
+    groups = {}
+    for name, data in m.files():
+        groups.setdefault(os.path.splitext(os.path.basename(name))[0].strip().lower(), []).append((name, data))
+    for files in groups.values():
+        files.sort(key=lambda x: PAIR_RANK.get(os.path.splitext(x[0])[1].lower(), 3))
+        main_key = None
+        rest = []
+        for name, data in files:
+            if main_key:                    # 같은 장부의 다른 형식 → 대조용
+                rest.append((name, data))
+                continue
+            n, new = _safe_name(name, data)
+            if new:
+                with open(os.path.join(R.UPLOADS, n), "wb") as f:
+                    f.write(data)
+            wp, period, key = _after_saved(mst, n, m.from_name)
+            if wp:
+                entry = mst.data["mails"][-1]
+                entry.update({"msg_id": m.msg_id, "subject": m.subject, "mail_at": m.date})
+                got.append((wp, period, mst.data.pop("last_rev", None), entry))
+                main_key = key
+            else:                           # 국민연금 고지서 등: 급여대장이 아님 → 목록에서 빼고 보관
+                mst.data["mails"].pop()
+                mst.data["uploads"].remove(n)
+                with open(os.path.join(R.UPLOADS, n), "rb") as f:
+                    raw = f.read()
+                os.remove(os.path.join(R.UPLOADS, n))
+                _keep_aside(n, raw)
+                other.append(n)
+        for name, data in rest:
+            p = _keep_aside(os.path.basename(name), data)
+            res = R.STATE["results"].get(main_key)
+            c = _cross_check(res.records if res else [], p)
+            got[-1][3].setdefault("pairs", []).append(c)
+            pairs.append(c)
+    if got:
+        _hide_samples(mst, {wp for wp, *_ in got})
+        R.load_all()
+        entry = got[-1][3]
+        names = sorted({r.employee.name for _, r in company_recs(got[-1][0], got[-1][1])})
+        lines = MC.note_lines(m.body, names)
+        entry["note"] = {"from": m.from_name, "addr": m.from_addr, "subject": m.subject, "at": m.date, "lines": lines,
+                         "body": MC.body_lines(m.body, limit=40), "others": other, "pairs": pairs}
+    mst.data.setdefault("mail_seen", []).append(m.msg_id)
+    return got
+
+
+def _hide_samples(mst, wps):
+    """실제 메일로 받은 회사의 '미리 불러온 시험 파일'(--samples)은 목록에서 뺀다 — 같은 회사 장부가 겹쳐 사람 수가 불어나지 않게.
+    시험 파일은 지우지 않는다 (PC 화면의 '파일 빼기'와 같은 방식, 되돌릴 수 있음)."""
+    hid = mst.data.setdefault("hidden_samples", [])
+    for wp in wps:
+        for k, _ in R._co_records(wp, None):
+            if k.startswith("sample:") and k not in R.STORE.hidden_files:
+                R.STORE.hide_file(k)
+                hid.append(k)
+
+
+def mail_receive(mst, only_latest=False, quiet=False):
+    """사무소 주소에서 온 새 메일을 읽는다 (오래된 것부터). 받은 급여대장 수, 연결 오류면 None.
+    quiet: 자동 확인 — 같은 연결 오류는 한 번만 말한다."""
+    P = mst.profile
+    try:
+        mails = _mail_fetch(P, sender=P["office_addr"], skip=set(mst.data.get("mail_seen", [])))
+    except MC.MailError as e:
+        if not (quiet and mst.data.get("mail_err") == str(e)):
+            again = (url_for("mobile.mail_google") if P.get("mail_auth") == "google"
+                     else url_for("mobile.mail_connect", provider=P.get("mail") or "네이버 메일"))
+            mst.say(str(e), link={"href": again, "label": "메일 다시 연결"})
+        mst.data["mail_err"] = str(e)
+        return None
+    mst.data.pop("mail_err", None)
+    mails = [m for m in mails if m.files()]
+    if only_latest:
+        mails = [m for m in mails if m.looks_payroll()][:1] or mails[:1]
+    n = 0
+    for m in reversed(mails):
+        got = mail_ingest(mst, m)
+        if not got:
+            if not m.files() or mst.stage != "ready":
+                continue
+            mst.say(f"[메일 도착] {m.from_name}: “{m.subject}” — 첨부를 읽어 봤는데 급여대장은 없었어요. 원문은 보관함에 남겨 둘게요.")
+            continue
+        n += 1
+        if mst.stage != "ready":            # 초기 설정 중: 설정이 끝나면 rules_ok에서 이어서 본다
+            continue
+        for wp, period, rev, entry in got:
+            if rev:
+                mst.say(f"[메일 도착] {m.from_name}에서 {month_label(period)} 급여대장 수정본이 왔어요 ({entry['file']}). 이전 판과 비교해 봤어요.")
+                revision_card(mst, rev)
+            else:
+                mst.say(f"[메일 도착] {m.from_name}에서 {month_label(period)}분 급여대장이 왔어요 ({entry['file']}). 읽어 봤어요.")
+            review_period(mst, wp, period)
+        mail_note(mst, got[-1][3])
+    return n
+
+
+def mail_note(mst, entry):
+    """메일 본문 중 특이사항으로 보이는 줄을 원문 그대로 할 일 카드로. 금액을 바꾸지 않고, 이름만 같다고 그 직원으로 확정하지 않는다."""
+    nt = entry.get("note") or {}
+    for c in nt.get("pairs") or []:       # 같은 장부의 다른 형식(PDF↔엑셀) 대조 결과 — 다르면 '평소와 다른 점'으로 막힘
+        mst.say(("[같은 장부 대조] " if c["same"] is not False else "[같은 장부 대조 · 확인 필요] ") + c["detail"]
+                + (" 엑셀 기준으로 읽었고, 확인 전에는 보내지 않아요." if c["same"] is False else ""))
+    if not nt.get("lines") and not nt.get("others"):
+        return
+    rows = []
+    for x in nt.get("lines", []):
+        rows.append("· " + x["text"] + (f"  ← {', '.join(x['names'])} 님 이야기 같아요" if x["names"] else ""))
+    others = nt.get("others") or []
+    text = (f"{nt['from']} 메일 본문에 이런 내용이 있어요 (원문 그대로):\n" + "\n".join(rows) if rows else
+            f"{nt['from']} 메일에 급여대장 말고도 파일이 같이 왔어요.")
+    if others:
+        text += f"\n같이 온 파일 {len(others)}개 (급여대장 아님, 보관만): " + ", ".join(others[:4]) + (" …" if len(others) > 4 else "")
+    text += "\n본문 숫자로 명세서 금액을 바꾸지는 않아요 — 다르면 원본 확인이나 작성처 문의로 처리해요."
+    chips = [chip("확인했어요", "mailnote_ok", dark=True, msg_id=entry.get("msg_id"))]
+    link = None
+    for x in nt.get("lines", []):
+        for nm in x["names"]:
+            recs = [r for _, r in company_recs(entry["company"], entry["period"]) if r.employee.name == nm]
+            if len(recs) == 1 and not link:   # 그 달에 그 이름이 한 명일 때만 바로가기 (동명이인이면 안 붙임). 링크라 카드는 닫히지 않음
+                link = {"href": f"/m/row/{recs[0].record_id}", "label": f"{nm} 님 원본 보기"}
+    mst.say(text, chips, kind="mailnote", link=link)
 
 
 # ───────────────────────── 수정본: 이전 판과 비교 · 문의한 건의 결과 · 묻지 않았는데 바뀐 것
@@ -579,11 +851,11 @@ def todos(mst):
              for x in v["items"] if x["state"] == "new" and p not in mst.data["sent"] and not _merged_live(mst, x)]
     seen, msgs = set(), []
     for x in reversed(mst.data["messages"]):          # 같은 질문이 여러 번 남았으면 마지막 것만, 지난 판·보낸 달 질문은 빼기
-        if x["who"] == "bot" and x["chips"] and not x["used"] and x.get("kind") in ("revision", "reply", "question", "lock")                 and x["text"] not in seen and _live_q(mst, x):
+        if x["who"] == "bot" and x["chips"] and not x["used"] and x.get("kind") in ("revision", "reply", "question", "lock", "mailnote")                 and x["text"] not in seen and _live_q(mst, x):
             seen.add(x["text"])
             msgs.append(x)
     msgs.reverse()
-    top = ("revision", "reply")                    # 수정본 도착 · 작성처 답장이 맨 위
+    top = ("revision", "reply", "mailnote")        # 수정본 도착 · 작성처 답장 · 메일 본문 특이사항이 맨 위
     cards = [{"type": "msg", "m": x} for x in msgs if x.get("kind") in top] + cards
     cards += [{"type": "msg", "m": x} for x in msgs if x.get("kind") not in top]
     cards += [{"type": "dispute", "d": d} for d in mst.data["disputes"] if d["status"] != "정정 완료" and not d.get("mailed")]
@@ -663,6 +935,12 @@ def detect_alerts(mst, wp, p):
     before = [x for x in ps if x < p]
     out = []
     files = [x["file"] for x in mst.data["mails"] if x["period"] == p]
+    for x in mst.data["mails"]:
+        if x["period"] == p and x["company"] == wp and x.get("file") in mst.data.get("uploads", []):
+            for c in x.get("pairs") or []:
+                if c["same"] is False:
+                    out.append({"code": f"pair:{c['file']}", "title": f"같이 온 {c['file']}과(와) 내용이 달라요",
+                                "detail": c["detail"] + " 엑셀 기준으로 읽었어요. 어느 쪽이 맞는지 작성처에 확인해 주세요."})
     if is_yearend(cur, files):
         out.append({"code": "yearend", "title": "연말정산분이 들어 있어요",
                     "detail": "연말정산 결과(환급·추가 납부)가 이번 급여에 반영된 것 같아요. 보관함 ‘연말정산’ 폴더에도 넣어 둘게요."})
@@ -782,6 +1060,7 @@ def home():
         mst.save()
     if mst.data.get("reserved") and fire_reservations(mst) is not None:   # 사람이 예약한 시각이 지났으면 그때 보냄
         mst.save()
+    auto_check(mst, OPEN_GAP_MIN, "앱 열 때")                # 실제 메일 연결: 마지막 확인이 10분 넘었으면 새 메일 확인
     demo_left = len(demo_files()) - mst.data["demo_next"]
     view = "chat" if mst.stage != "ready" or request.args.get("v") == "chat" else "home"
     bl = blocks(mst)
@@ -789,13 +1068,29 @@ def home():
     if focus not in {b["period"] for b in bl}:
         focus = None
     note = notices(mst) if view == "home" else []
+    tour = None
+    if view == "home" and mst.stage == "ready":
+        tour = "intro" if mst.data.get("tour") == "intro" else ("tour" if request.args.get("tour") == "1" else None)
+    if tour == "intro":                     # '설정 끝' 화면에서 이미 말했으니 위 알림에서는 뺀다
+        note = [n for n in note if not n["text"].startswith("설정 끝!")]
     if mst.data.get("flash") is not None and view == "home":
         mst.data["flash"] = None
         mst.save()
     return render_template("mobile.html", m=mst.data, stage=mst.stage, view=view, help=AS.HELP,
                            hero=hero(mst, focus) if view == "home" else None, todos=todos(mst), waits=waiting(mst), notes=note,
                            past=[b for b in bl if b["period"] != (focus or (bl[0]["period"] if bl else None))], blocks=bl, demo_left=demo_left, demo_next=_demo_label(mst.data["demo_next"]),
-                           back=request.args.get("back") or "")
+                           back=request.args.get("back") or "", tour=tour)
+
+
+@bp.post("/m/tour/done")
+def tour_done():
+    """기능 소개를 끝까지 봤거나 건너뜀 → 다음부터 저절로 안 뜸 (메뉴에서 다시 보기 가능)."""
+    R._ensure()
+    mst = M()
+    if mst.data.get("tour") != "done":
+        mst.data["tour"] = "done"
+        mst.save()
+    return ("", 204)
 
 
 def _back(default="home"):
@@ -815,6 +1110,97 @@ def _demo_label(i):
     name = os.path.basename(fs[i])
     lab = name.split("_")[2][:7] if "_" in name else name
     return lab + (" 수정본" if "수정본" in name else "월분")
+
+
+@bp.route("/m/mail/connect", methods=["GET", "POST"])
+def mail_connect():
+    """메일 로그인 정보 넣기 — 비밀번호는 여기서 사장님이 직접. 저장은 윈도우 자격 증명 관리자에만."""
+    R._ensure()
+    mst = M()
+    prov = request.values.get("provider") or "네이버 메일"
+    if prov not in MC.PROVIDERS:
+        prov = "다른 메일"
+    err, addr, host = None, (request.form.get("addr") or "").strip(), (request.form.get("host") or "").strip()
+    if request.method == "POST":
+        pw = request.form.get("pw") or ""
+        if prov == "네이버 메일" and addr and "@" not in addr:
+            addr += "@naver.com"                    # 네이버는 아이디만 넣어도 됨
+        if "@" not in addr or not pw:
+            err = "아이디(메일 주소)와 비밀번호를 넣어 주세요."
+        else:
+            try:
+                mails = MC.fetch(prov, addr, pw, host, days=120, limit=80)
+            except MC.MailError as e:
+                err = str(e)
+            else:
+                MC.save_secret(addr, pw)
+                mst.profile.update({"mail": prov, "mail_addr": addr, "mail_host": host, "mail_auth": "imap"})
+                mst.data["flash"] = len(mst.data["messages"])
+                mst.me(f"{prov} 로그인 정보를 넣었어요 ({addr})")
+                _connected(mst, prov, mails)
+                return redirect(url_for("mobile.home") + "#end")
+    return render_template("mobile_mailconnect.html", title="메일 연결", provider=prov, how=MC.PROVIDERS[prov]["how"],
+                           need_host=(prov == "다른 메일"), err=err, addr=addr, host=host,
+                           nogoogle=bool(request.args.get("nogoogle")))
+
+
+def _connected(mst, prov, mails):
+    """연결 직후: 급여대장을 보내는 곳 후보를 찾아 묻는다."""
+    cands = MC.find_offices(mails)
+    mst.data["mail_cands"] = [{"addr": c["addr"], "name": c["name"], "n": c["n"],
+                               "subject": c["last"].subject, "at": c["last"].date[:10]} for c in cands[:3]]
+    if cands:
+        mst.set_stage("office")
+        lst = "\n".join(f"· {c['name']} <{c['addr']}> — 급여 메일 {c['n']}통, 최근 “{c['subject'][:40]}” ({c['at']})"
+                         for c in mst.data["mail_cands"])
+        mst.say(f"{prov}에 연결했어요 (읽기만 해요). 최근 4개월 메일 {len(mails)}통을 살펴보니 급여대장을 보내는 곳이 있어요:\n{lst}\n"
+                "어느 곳이 ‘급여 계산 담당’인가요?",
+                [chip(f"{c['name']}이에요", "office_pick", dark=(i == 0), i=i) for i, c in enumerate(mst.data["mail_cands"])]
+                + [chip("여기 없어요", "office_none")])
+    else:
+        mst.say(f"{prov}에 연결했어요 (읽기만 해요). 그런데 최근 4개월 메일 {len(mails)}통에서 급여대장으로 보이는 첨부를 못 찾았어요.",
+                [chip("시연 메일함으로 대신 해 보기", "connect_demo", provider="시연 메일함")])
+    mst.save()
+
+
+@bp.get("/m/mail/google")
+def mail_google():
+    """'Google로 계속하기' → 구글 허용 화면으로. 구글 앱 정보가 없으면 앱 비밀번호 화면으로 안내."""
+    R._ensure()
+    if not GC.enabled():
+        return redirect(url_for("mobile.mail_connect", provider="Gmail", nogoogle=1))
+    mst = M()
+    st = secrets.token_urlsafe(24)
+    mst.data["oauth_state"] = st
+    mst.save()
+    return redirect(GC.auth_url(st, GC.redirect_uri(request.host.rsplit(":", 1)[-1] if ":" in request.host else None)))
+
+
+@bp.get(GC.CALLBACK_PATH)
+def mail_google_cb():
+    """구글이 돌려보내는 곳. state를 맞춰 보고(위조 요청 방지) 토큰을 받는다."""
+    R._ensure()
+    mst = M()
+    want = mst.data.pop("oauth_state", None)
+    mst.data["flash"] = len(mst.data["messages"])
+    if request.args.get("error"):
+        mst.say("구글 연결을 취소했어요. 다시 하려면 ‘Google로 계속하기’를 눌러 주세요.",
+                link={"href": url_for("mobile.mail_google"), "label": "Google로 계속하기"})
+    elif not want or request.args.get("state") != want:
+        mst.say("구글 연결 요청이 맞지 않아요 (오래됐거나 다른 창에서 온 요청). 다시 ‘Google로 계속하기’를 눌러 주세요.",
+                link={"href": url_for("mobile.mail_google"), "label": "Google로 계속하기"})
+    else:
+        try:
+            addr = GC.connect(request.args.get("code", ""), GC.redirect_uri(request.host.rsplit(":", 1)[-1] if ":" in request.host else None))
+            mst.profile.update({"mail": "Gmail", "mail_addr": addr, "mail_host": "", "mail_auth": "google"})
+            mst.me(f"Google 계정으로 연결했어요 ({addr})")
+            mails = GC.fetch(addr, days=120, limit=80)
+        except MC.MailError as e:
+            mst.say(str(e), link={"href": url_for("mobile.mail_google"), "label": "Google로 계속하기"})
+        else:
+            _connected(mst, "Gmail", mails)
+    mst.save()
+    return redirect(url_for("mobile.home") + "#end")
 
 
 @bp.post("/m/act")
@@ -1309,9 +1695,26 @@ def handle(mst, a, g):
         mst.set_stage("mail")
         mst.say("급여대장이 오는 메일을 연결할게요. 어떤 메일을 쓰세요?",
                 [chip("네이버 메일", "connect", provider="네이버 메일", dark=True), chip("Gmail", "connect", provider="Gmail"),
-                 chip("다른 메일", "connect", provider="다른 메일")])
-    elif a == "connect":
-        P["mail"] = g.get("provider")
+                 chip("다른 메일", "connect", provider="다른 메일"), chip("시연 메일함으로 해 보기", "connect_demo", provider="시연 메일함")])
+    elif a == "connect":           # 실제 메일 (IMAP + 앱 비밀번호) — 비밀번호는 채팅이 아니라 입력 화면에서 사장님이 직접
+        prov = g.get("provider") or "네이버 메일"
+        demo = [chip("시연 메일함으로 대신 해 보기", "connect_demo", provider="시연 메일함")]
+        if prov == "Gmail" and GC.enabled():     # 구글 로그인 한 번: 비밀번호를 우리 앱에 넣지 않음
+            mst.say("Gmail은 구글 계정으로 바로 연결해요. 구글 화면에서 ‘허용’만 누르면 돼요.\n"
+                    "받는 권한은 ‘메일 보기’뿐이에요 — 읽음 표시·삭제·보내기는 못 해요.",
+                    demo, link={"href": url_for("mobile.mail_google"), "label": "Google로 계속하기"})
+        elif prov == "네이버 메일":
+            mst.say("네이버 메일은 한 번만 설정해 주세요: 네이버 메일 → 환경설정 → POP3/IMAP 설정 → IMAP ‘사용함’.\n"
+                    "그다음 아래 화면에 네이버 아이디·비밀번호를 넣으면 돼요 (채팅에는 쓰지 마세요). 받은편지함을 읽기만 해요.",
+                    demo, link={"href": url_for("mobile.mail_connect", provider=prov), "label": "네이버 로그인"})
+        else:
+            how = "\n".join(f"{i + 1}. {t}" for i, t in enumerate(MC.PROVIDERS.get(prov, MC.PROVIDERS["다른 메일"])["how"]))
+            mst.say(f"{prov}을(를) 연결할게요. 먼저 메일 설정에서 한 번만 해 주세요:\n{how}\n"
+                    "비밀번호는 채팅에 쓰지 말고 아래 ‘로그인 정보 넣기’ 화면에 넣어 주세요. 받은편지함을 읽기만 해요 "
+                    "(읽음 표시·삭제 안 함).",
+                    demo, link={"href": url_for("mobile.mail_connect", provider=prov), "label": "로그인 정보 넣기"})
+    elif a == "connect_demo":
+        P["mail"] = g.get("provider") or "시연 메일함"
         fs = demo_files()
         if not fs:
             mst.say("시연 메일함(data/demo)이 비어 있어요.")
@@ -1320,7 +1723,7 @@ def handle(mst, a, g):
         mst.data["demo_next"] = 1
         P["company"] = wp
         mst.set_stage("office")
-        mst.say(f"{P['mail']}을(를) 연결했어요 (시안: 모의 연결 — 실제 로그인은 사장님이 직접 해요).\n"
+        mst.say(f"{P['mail']}을(를) 연결했어요 (시연용 가상 메일함).\n"
                 f"지난 메일을 살펴보니 급여대장을 보내는 곳이 있어요:\n· {OFFICE_NAME} → {wp} {month_label(period)}분 급여대장\n"
                 "이곳을 ‘급여 계산 담당’으로 둘까요?",
                 [chip("맞아요", "office_ok", dark=True), chip("다른 곳도 있어요", "office_more")])
@@ -1328,10 +1731,11 @@ def handle(mst, a, g):
         mst.say("다른 사무소는 설정에서 더 넣을 수 있어요 (시안). 우선 이곳으로 진행할게요.", [chip("좋아요", "office_ok", dark=True)])
     elif a == "office_ok":
         wp = P["company"]
-        if not OF.match(R.STORE, wp, {"name": OFFICE_NAME}):
-            OF.add_office(R.STORE, wp, OFFICE_NAME, "세무사", ["급여 계산", "원천세 신고", "4대보험 신고"], "", "담당자",
+        oname = P.get("office_name") or OFFICE_NAME
+        if not OF.match(R.STORE, wp, {"name": oname}):
+            OF.add_office(R.STORE, wp, oname, "세무사", ["급여 계산", "원천세 신고", "4대보험 신고"], P.get("office_addr", ""), "담당자",
                           "모바일 비서 초기 설정 (메일 보낸 사람)")
-        P["office"] = OFFICE_NAME
+        P["office"] = oname
         mst.set_stage("roster")
         names = sorted({r.employee.name for _, r in company_recs(wp, None)})
         mst.say(f"직원 {len(names)}명을 찾았어요: {' · '.join(names)}.\n알림톡 받을 휴대폰 번호가 필요해요.",
@@ -1346,11 +1750,45 @@ def handle(mst, a, g):
                 [chip("좋아요", "rules_ok", dark=True)])
     elif a == "rules_ok":
         mst.set_stage("ready")
+        mst.data["tour"] = "intro"                 # 홈 카드로 넘어가며 '설정 끝' 화면 → 기능 소개(화살표 안내)
+        mst.data["goto"] = url_for("mobile.home")
         mst.say("설정 끝! 이제 메일만 오면 제가 알아서 읽을게요. 달마다 위에 블록이 쌓여요.\n" + AS.HELP)
         m0 = mst.data["mails"][0] if mst.data["mails"] else None
         if m0:
             mst.say(f"[메일] 아까 찾은 {m0['from']}의 {month_label(m0['period'])}분 급여대장부터 볼게요.")
             review_period(mst, m0["company"], m0["period"])
+            if m0.get("note"):
+                mail_note(mst, m0)
+    elif a == "office_pick":       # 실제 메일함에서 찾은 후보 중 하나
+        c = (mst.data.get("mail_cands") or [])[int(g.get("i", 0))]
+        P["office_addr"], P["office_name"] = c["addr"], c["name"]
+        got = mail_receive(mst, only_latest=True)
+        if got is None:                 # 연결 오류: mail_receive가 이미 말함
+            return
+        if got:
+            P["company"] = mst.data["mails"][-1]["company"]
+        else:
+            mst.say(f"{c['name']}의 메일에서 읽을 수 있는 급여대장을 찾지 못했어요. 파일 형식을 확인해 주세요.",
+                    [chip("시연 메일함으로 대신 해 보기", "connect_demo", provider="시연 메일함")])
+            return
+        handle(mst, "office_ok", {})
+    elif a == "office_none":
+        mst.say("최근 4개월 메일에서 급여대장으로 보이는 첨부를 못 찾았어요. 사무소에서 급여대장 메일이 오면 메뉴의 ‘새 메일 확인’을 눌러 주세요. "
+                "지금은 시연 메일함으로 이어 갈 수 있어요.", [chip("시연 메일함으로 대신 해 보기", "connect_demo", provider="시연 메일함")])
+    elif a == "mail_check":
+        if not P.get("office_addr"):
+            mst.say("실제 메일이 연결돼 있지 않아요. 시연 메일함은 ‘다음 메일’로 받아요.")
+            return
+        mst.data["mail_checked_at"], mst.data["mail_checked_why"] = AS._now(), "직접"
+        if mail_receive(mst) == 0:
+            mst.say(f"{P.get('office_name')}에서 새로 온 메일이 없어요.")
+    elif a == "mailnote_ok":
+        x = next((m for m in mst.data["mails"] if m.get("msg_id") == g.get("msg_id")), None)
+        if x and x.get("note"):
+            x["note"]["seen"] = AS._now()
+        mst.say("메일 본문 확인했어요. 원문은 보관함에 그대로 남겨 둘게요.")
+    elif a == "mailnote_row":
+        mst.data["goto"] = f"/m/row/{g['rid']}"
     elif a == "next_mail":
         fs = demo_files()
         i = mst.data["demo_next"]
@@ -1647,6 +2085,8 @@ def reset():
                 keep = [l for l in f if l.strip() and json.loads(l).get("workplace") != wp]
             with open(R.SEND_LOG, "w", encoding="utf-8") as f:
                 f.writelines(keep)
+    for k in mst.data.get("hidden_samples", []):      # 실제 메일 때문에 목록에서 뺐던 시험 파일은 되돌린다
+        R.STORE.unhide_file(k)
     shutil.rmtree(os.path.join(R.OUT, "mobile"), ignore_errors=True)
     R.load_all()
     return redirect(url_for("mobile.home"))

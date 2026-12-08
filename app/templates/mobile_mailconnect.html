@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ title }} · {{ provider }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body class="mbody">
+{% set naver = provider == '네이버 메일' %}
+<div class="mapp">
+  <header class="mhead"><a class="mback" href="{{ url_for('mobile.home') }}#end" aria-label="대화로">←</a><b>{{ provider }} 연결</b><span class="mco">읽기 전용</span></header>
+  <main class="mhome">
+    {% if nogoogle %}<div class="mnote">구글 로그인 연결 준비(구글 앱 정보)가 아직 없어서, 이번엔 Gmail 앱 비밀번호로 연결해요.</div>{% endif %}
+    <section class="mtodo">
+      <div class="mtodo-t">{{ '처음 한 번만' if naver else '먼저 메일 설정에서 한 번만' }}</div>
+      <ol class="mhow">{% for t in how %}<li>{{ t }}</li>{% endfor %}</ol>
+    </section>
+    {% if err %}<div class="mnote" role="alert">{{ err }}</div>{% endif %}
+    <form method="post" class="eform" autocomplete="off">
+      <input type="hidden" name="provider" value="{{ provider }}">
+      {% if need_host %}
+      <label class="small muted" for="host">IMAP 서버 주소</label>
+      <input id="host" name="host" class="minp" placeholder="예: imap.daum.net" value="{{ host }}" autocapitalize="off" spellcheck="false" required>
+      {% endif %}
+      {% if naver %}
+      <label class="small muted" for="addr">네이버 아이디</label>
+      <input id="addr" name="addr" class="minp" placeholder="아이디 (또는 ○○@naver.com)" value="{{ addr }}" autocapitalize="off" spellcheck="false" required>
+      <label class="small muted" for="pw">네이버 비밀번호</label>
+      <input id="pw" name="pw" class="minp" type="password" autocomplete="new-password" required>
+      <p class="small muted">네이버 2단계 인증을 쓰면 비밀번호 대신 ‘애플리케이션 비밀번호’를 넣어요 (네이버 내정보 → 보안설정 → 2단계 인증).</p>
+      {% else %}
+      <label class="small muted" for="addr">메일 주소</label>
+      <input id="addr" name="addr" class="minp" type="email" inputmode="email" placeholder="{{ 'example@gmail.com' if provider == 'Gmail' else 'example@daum.net' }}" value="{{ addr }}" autocapitalize="off" spellcheck="false" required>
+      <label class="small muted" for="pw">{{ '앱 비밀번호 (16자리)' if provider == 'Gmail' else '비밀번호' }}</label>
+      <input id="pw" name="pw" class="minp" type="password" autocomplete="new-password" required>
+      {% endif %}
+      <button class="chip dark mbig">연결하고 급여 메일 찾기</button>
+      <p class="small muted">받은편지함을 읽기만 해요 — 읽음 표시·삭제·이동·보내기를 하지 않아요. 비밀번호는 이 PC의 윈도우 자격 증명 관리자에만 저장돼요.
+        급여대장을 보내는 곳을 고르면 그 주소에서 온 메일만 읽어요.</p>
+    </form>
+  </main>
+</div>
+</body>
+</html>

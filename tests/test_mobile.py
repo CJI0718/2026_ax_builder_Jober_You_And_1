@@ -65,7 +65,7 @@ def test_mobile_full_flow(env):
     assert "초기 설정" in _msgs(mobile)[0]["text"]
 
     # 초기 설정: 시작 → 메일 → 사무소 → 직원 연락처 → 보내기 규칙
-    for lab in ["네, 시작", "네이버", "맞아요", "시연용 번호", "좋아요"]:
+    for lab in ["네, 시작", "네이버", "시연 메일함", "맞아요", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
     st = mobile.M().data
     assert st["stage"] == "ready" and st["profile"]["roster"]
@@ -164,7 +164,7 @@ def test_home_cards_month_upload_and_mail_draft(env):
     run, mobile, c = env
     c.post("/m/reset")
     c.get("/m")
-    for lab in ["네, 시작", "네이버", "맞아요", "시연용 번호", "좋아요"]:
+    for lab in ["네, 시작", "네이버", "시연 메일함", "맞아요", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
 
     # 평소 화면: 채팅 대신 이번 달 카드 + 할 일
@@ -272,7 +272,7 @@ def test_alerts_and_archive(env):
     run, mobile, c = env
     c.post("/m/reset")
     c.get("/m")
-    for lab in ["네, 시작", "네이버", "맞아요", "시연용 번호", "좋아요"]:
+    for lab in ["네, 시작", "네이버", "시연 메일함", "맞아요", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
     assert mobile.detect_alerts(mobile.M(), "데모카페", "2026-07") == []      # 첫 달: 비교 대상 없음
     c.post("/m/confirm/2026-07", data={"do": "now"})
@@ -396,3 +396,24 @@ def test_alerts_and_archive(env):
     assert "찾은 결과 1건" in pg
     assert mobile.is_yearend([], ["데모카페_2027-02_연말정산.xlsx"])
     c.post("/m/reset")
+
+
+def test_setup_done_splash_and_tour(env):
+    """설정 끝 → 홈 카드로 바로 넘어가며 '설정 끝' 화면 + 기능 소개. 한 번 보면 다시 안 뜸, 메뉴에서 다시 보기."""
+    run, mobile, c = env
+    c.post("/m/reset")
+    c.get("/m")
+    for lab in ["네, 시작", "네이버", "시연 메일함", "맞아요", "시연용 번호"]:
+        _press(c, mobile, lab)
+    m = next(x for x in reversed(_msgs(mobile)) if any(ch["label"] == "좋아요" for ch in x["chips"]))
+    ch = next(ch for ch in m["chips"] if ch["label"] == "좋아요")
+    r = c.post("/m/act", data={"action": ch["action"], "args": json.dumps(ch["args"]), "label": ch["label"], "mid": m["id"], "back": "chat"})
+    assert r.headers["Location"].endswith("/m")                    # 대화 기록이 아니라 홈 카드로
+    home = c.get("/m").get_data(as_text=True)
+    assert 'id="tsplash"' in home and "설정 끝!" in home and 'id="ttip"' in home
+    assert 'data-tour="hero"' in home and 'data-tour="chat"' in home and 'data-tour="say"' in home
+    assert c.post("/m/tour/done").status_code == 204
+    home = c.get("/m").get_data(as_text=True)
+    assert 'id="ttip"' not in home and "기능 소개 다시 보기" in home
+    again = c.get("/m?tour=1").get_data(as_text=True)
+    assert 'id="ttip"' in again and 'id="tsplash"' not in again
