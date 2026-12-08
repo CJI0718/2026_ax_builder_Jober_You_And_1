@@ -113,6 +113,13 @@ def scene1_2(br):
     quiet()
     m.go("/m")
     m.shot("2_평소화면", {"hero": m.p.locator("section.mhero"), "bar": m.p.locator("form.minput")})
+    # 오른쪽 위 메뉴 → '대화 기록'(채팅으로 보기)
+    m.p.locator('summary[aria-label="메뉴"]').click(); m.p.wait_for_timeout(400)
+    m.shot("2c_메뉴", {"btn": m.p.locator('summary[aria-label="메뉴"]'),
+                      "item": m.p.locator("a.mmenu-item", has_text="대화 기록")})
+    m.click(m.p.locator("a.mmenu-item", has_text="대화 기록"))
+    m.p.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+    m.shot("2d_대화기록", {"head": m.p.locator("header.mhead"), "chat": m.p.locator("main.mchat")})
 
 
 def offcamera_jul_sep():

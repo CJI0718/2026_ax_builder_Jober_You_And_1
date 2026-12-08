@@ -244,7 +244,7 @@ def single(cur, num, title, sub, color, shot, calls):
     return sl
 
 
-def two(cur, num, title, left_shot, right_shot, lkey, rkey, lcall, rcall, mid):
+def two(cur, num, title, left_shot, right_shot, lkey, rkey, lcall, rcall, mid, labels=(("직원 폰", None), ("담당자 폰", None)), tcolor=None):
     """직원 폰 + 담당자 폰 가운데 나란히. 클릭 1 = 직원 쪽, 클릭 2 = 화살표 + 담당자 쪽."""
     sl = prs.slides.add_slide(BLANK)
     x = 70
@@ -255,7 +255,7 @@ def two(cur, num, title, left_shot, right_shot, lkey, rkey, lcall, rcall, mid):
         else:
             pill(sl, x / 144, 34 / 144, w / 144, 44 / 144, f"{i + 1}  {nm}", 10, GRAYCARD, MUTE, bold=False)
         x += w + 12
-    shape(sl, MSO_SHAPE.OVAL, 70 / 144, 104 / 144, 64 / 144, 64 / 144, LAV)
+    shape(sl, MSO_SHAPE.OVAL, 70 / 144, 104 / 144, 64 / 144, 64 / 144, tcolor or LAV)
     text(sl, 70 / 144, 104 / 144, 64 / 144, 64 / 144, num, 19, bold=True, align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE)
     text(sl, 152 / 144, 108 / 144, 700 / 144, 60 / 144, title, 19, bold=True)
     PH, TOPY, GAP = 850, 200, 270
@@ -263,9 +263,11 @@ def two(cur, num, title, left_shot, right_shot, lkey, rkey, lcall, rcall, mid):
     x1 = (1920 - (2 * PW + GAP)) / 2
     x2 = x1 + PW + GAP
     k = PW / 390
-    for xx, shot, lab, lc in ((x1, left_shot, "직원 폰", LIME), (x2, right_shot, "담당자 폰", HR)):
+    (l1, c1), (l2, c2) = labels
+    for xx, shot, lab, lc in ((x1, left_shot, l1, c1 or LIME), (x2, right_shot, l2, c2 or HR)):
         add_phone(sl, shot, xx, TOPY, PH)
-        pill(sl, (xx + PW / 2 - 85) / 144, (TOPY - 75) / 144, 170 / 144, 46 / 144, lab, 13, lc)
+        pw_ = max(170, 34 * len(lab) + 50)
+        pill(sl, (xx + PW / 2 - pw_ / 2) / 144, (TOPY - 75) / 144, pw_ / 144, 46 / 144, lab, 13, lc)
 
     def bx(xx, shot, key):
         b = BOXES[shot][key]
@@ -276,7 +278,7 @@ def two(cur, num, title, left_shot, right_shot, lkey, rkey, lcall, rcall, mid):
     rect(sl, *bM, "c2_box")
     ay = (bM[1] + bM[3]) / 2
     line(sl, bE[2] + 20, ay, bM[0] - 8, ay, "c2_line", arrow=True, w=4)
-    p = pill(sl, ((bE[2] + bM[0]) / 2 - 120) / 144, (ay - 66) / 144, 240 / 144, 44 / 144, mid, 12, BLUE, WHITE)
+    p = pill(sl, ((bE[2] + bM[0]) / 2 - 120) / 144, ((ay + 18) if ay < TOPY + 150 else (ay - 66)) / 144, 240 / 144, 44 / 144, mid, 12, BLUE, WHITE)
     p.name = "c2_mid"
     bubble(sl, x2 + PW + 15 + 30, 420, 370, 240, "2", rcall[0], rcall[1], HR, "c2")
     text(sl, (x1 - 415) / 144, 690 / 144, 380 / 144, 60 / 144, "실제 앱 화면 · 가상 데이터(데모카페)\n알림톡은 모의", 9.5, color=MUTE)
@@ -350,6 +352,11 @@ single(0, "1", "초기 설정", "처음 한 번만\n채팅으로 하나씩", HR,
 single(1, "2", "평소 화면", "채팅이 아니라\n카드로 본다", LIME, "2_평소화면", [
     ("hero", "이번 달 카드", "금액·인원·언제 나가는지\n보내기는 사람이 눌러요", LIME),
     ("bar", "막히면 말로", "아래 채팅·음성 칸은\n어느 화면에서나 늘 있어요", MINT)])
+_m = BOXES["2c_메뉴"]; _m["both"] = [min(_m["btn"][0], _m["item"][0]), _m["btn"][1], max(_m["btn"][2], _m["item"][2]), _m["item"][3]]
+two(1, "2", "필요하면 채팅으로", "2c_메뉴", "2d_대화기록", "both", "head",
+    ("오른쪽 위 메뉴", "≡ 를 누르면\n'대화 기록'이 있어요"),
+    ("채팅으로 보기", "비서와 주고받은 말을\n채팅처럼 모아 보고,\n이어서 말할 수 있어요"), "대화 기록",
+    labels=(("메뉴 열기", LIME), ("채팅으로 보기", HR)), tcolor=LIME)
 video_slide(1, "2", "평소 화면", "지난 달 카드를\n누르면 그 달로", LIME, "2b_지난달카드",
             "달마다 쌓이는 카드", "지난 달 카드를 누르면\n그 달 금액·발송을 크게 봐요", LIME)
 two(2, "3", "이의제기가 왔을 때", "3a_직원_이의제기", "3b_담당자_이의제기카드", "ask", "card",
