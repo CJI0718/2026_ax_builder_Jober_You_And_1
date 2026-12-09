@@ -299,6 +299,19 @@ class Store:
         if changed:
             self.log({"event": "명세서 설정 변경", "by": by or "담당자", "workplace": workplace, "changed": changed})
 
+    # docs/20: 사업장 정보 (4대보험 맞춰보기 탭) — 상시근로자 수·사업자 형태·두루누리 지원
+    @property
+    def profiles(self) -> dict:
+        return self.data.setdefault("profiles", {})
+
+    def save_profile(self, workplace: str, values: dict, by: str):
+        before = dict(self.profiles.get(workplace, {}))
+        self.profiles[workplace] = values
+        self._save()
+        changed = {k: v for k, v in values.items() if before.get(k) != v}
+        if changed:
+            self.log({"event": "사업장 정보 변경", "by": by or "담당자", "workplace": workplace, "changed": changed})
+
     # 사무소 확인 요청
     def record_inquiry(self, file: str, workplace: str, channel: str, n: int, by: str, text: str, kind: str = "보류 사유",
                        to: str = ""):

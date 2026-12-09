@@ -175,6 +175,7 @@ def reconcile(records: list[PayrollRecord], rows: list[NoticeRow], period: str |
     """직원·항목별 대조 결과. 레코드에도 Audit(layer='고지대조')로 붙인다."""
     month = (period or "")[5:7]
     out: list[Line] = []
+    attach = []      # (레코드, 항목, 줄, 고지 행) — 상태를 다 정한 뒤 레코드에 붙인다
     used = set()
     for rec in records:
         if rec.income_type == IncomeType.BUSINESS:
@@ -203,14 +204,16 @@ def reconcile(records: list[PayrollRecord], rows: list[NoticeRow], period: str |
             else:
                 ln = _compare(rec, k, p or D(0), n, month, period)
             out.append(ln)
-            rec.audits.append(Audit("고지대조", k, ln.state,
-                                    f"명세서 공제 {won(ln.payslip)}원 / 공단 고지(근로자분) {won(ln.notice)}원 — {ln.why}",
-                                    f"고지내역 {nr.line}행 '{nr.raw.get(k, ('', ''))[1]}'"))
+            attach.append((rec, k, ln, nr))
     # 장기요양은 건강보험료에 비율을 곱해 나오므로, 같은 사람의 건강보험이 다르면 그 차이를 따라 움직인다
     bad_hi = {(l.name, l.record_id) for l in out if l.item == "건강보험" and l.state == CHECK}
     for l in out:
         if l.item == "장기요양보험" and l.state == CHECK and (l.name, l.record_id) in bad_hi:
             l.state, l.why = INFO, "건강보험 차이를 따라 같이 달라짐 — 건강보험 쪽을 먼저 확인하면 함께 풀림"
+    for rec, k, ln, nr in attach:
+        rec.audits.append(Audit("고지대조", k, ln.state,
+                                f"명세서 공제 {won(ln.payslip)}원 / 공단 고지(근로자분) {won(ln.notice)}원 — {ln.why}",
+                                f"고지내역 {nr.line}행 '{nr.raw.get(k, ('', ''))[1]}'"))
     for nr in rows:
         if id(nr) in used:
             continue

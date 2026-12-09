@@ -45,7 +45,8 @@ def finish(results: list[FileResult], store=None):
     from .audit import audit_all
     cross_check(results)
     apply_post([r for res in results for r in res.records], store)
-    audit_all([r for res in results for r in res.records])   # docs/20: 공제 검산·유형 신호·달력 (판정은 바꾸지 않음)
+    audit_all([r for res in results for r in res.records],   # docs/20: 공제 검산·유형 신호·달력 (판정은 바꾸지 않음)
+              profiles=getattr(store, "profiles", None) if store is not None else None)
 
 
 def process_folder(root: str, store=None) -> list[FileResult]:

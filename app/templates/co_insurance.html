@@ -15,6 +15,18 @@
 {% endif %}
 
 <section class="card">
+  <h4>사업장 정보 <span class="muted small">적어 두면 5인 기준·대표자 보험·두루누리 안내가 정확해져요 (명세서에는 안 나가요)</span></h4>
+  <form method="post" class="mini">
+    <input type="hidden" name="do" value="profile">
+    <label>상시근로자 수 <input name="headcount" size="4" class="r" value="{{ prof.headcount or '' }}" placeholder="예: 6"> 명</label>
+    <span class="muted small">(한 달 연인원 ÷ 가동일수, 단시간·일용 포함)</span>
+    <label>사업자 <select name="form"><option value="">모름</option>{% for f in ['개인', '법인'] %}<option {% if prof.form == f %}selected{% endif %}>{{ f }}</option>{% endfor %}</select></label>
+    <label><input type="checkbox" name="durunuri" {% if prof.durunuri %}checked{% endif %}> 두루누리 지원 받는 중</label>
+    <button class="btn small">저장하고 다시 계산</button>
+  </form>
+</section>
+
+<section class="card">
   <h4>① 요율표로 다시 계산 <span class="muted small">일치 = 원 단위까지 같음 · 근사 = 10원 이내 끝수 · 참고 = 다르지만 정상일 수 있음 · 확인 필요 = 설명 안 됨 — 칸에 마우스를 올리면 계산 근거</span></h4>
   <div class="tablebox"><table class="grid compact">
     <thead><tr><th>직원</th>{% for c in cols %}<th class="r">{{ c|replace('보험', '') }}</th>{% endfor %}<th>보수월액</th><th>살펴볼 점</th></tr></thead>

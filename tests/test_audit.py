@@ -144,7 +144,9 @@ def test_no_pension_over_60_is_info():
 
 def test_business_income_is_not_audited():
     r = _rec(pay={"강사료": 1000000}, ded={"소득세": 30000, "지방소득세": 3000}, income=IncomeType.BUSINESS)
-    assert audit_insurance(r) == [] and audit_signals(r) == []
+    assert audit_insurance(r) == []
+    sig = audit_signals(r)
+    assert [a.state for a in sig] == [INFO] and "3.3%" in sig[0].name   # 근로자성 안내만 (판단하지 않음)
 
 
 def test_audit_does_not_change_status_or_amounts():
@@ -215,3 +217,36 @@ def test_workplace_size_and_unpaid_premium():
     audit_workplace(recs)
     assert any(a.name == "상시근로자 5인 기준" and "5명" in a.detail for a in recs[1].audits)
     assert any(a.name == "가산수당" and a.state == CHECK for a in recs[0].audits)
+
+
+# ───────── 사업장 정보 (회사가 입력) — 5인 기준·대표자·두루누리
+
+def _five(n=3):
+    recs = []
+    for i in range(n):
+        r = _rec(pay={"기본급": 2000000}, ded={"국민연금": 95000, "고용보험": 18000})
+        r.employee = Employee(name=f"직원{i}")
+        recs.append(r)
+    return recs
+
+
+def test_profile_headcount_overrides_file_count():
+    recs = _five(3)
+    recs[0].notes.append("연장근로수당: 가산율 없이(1.0) 재현됨")
+    audit_workplace(recs, {"테스트": {"headcount": 7}})
+    a = next(a for a in recs[1].audits if a.name == "상시근로자 5인 기준")
+    assert "회사가 입력한 상시근로자 7명" in a.detail
+    assert any(a.name == "가산수당" and a.state == CHECK for a in recs[0].audits)
+
+
+def test_profile_form_and_durunuri():
+    recs = _five(2)
+    audit_workplace(recs, {"테스트": {"form": "개인", "durunuri": True}})
+    assert any(a.name == "개인사업자 대표" for a in recs[0].audits)
+    assert all(any(a.name == "두루누리" for a in r.audits) for r in recs)   # 과세 200만 < 270만
+
+
+def test_no_profile_no_owner_or_durunuri_notes():
+    recs = _five(2)
+    audit_workplace(recs, None)
+    assert not any(a.name in ("개인사업자 대표", "두루누리") for r in recs for a in r.audits)

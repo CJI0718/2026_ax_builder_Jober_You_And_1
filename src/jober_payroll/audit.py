@@ -313,6 +313,15 @@ def audit_signals(rec: PayrollRecord) -> list[Audit]:
                          "고용보험은 근로내용확인신고(다음 달 15일)로 신고. 소득세는 (일급 − 15만원) × 6% × 45%",
                          "리서치 §일용근로자 (국민연금 8일·60시간 요건의 and/or는 미확인)"))
         return out
+    if rec.income_type == IncomeType.BUSINESS:
+        ev = [f"{k} {won(a.value)}" for k, a in rec.attendance.items() if a.value]
+        out.append(Audit("유형신호", "3.3% 사업소득", INFO,
+                         "사업소득(3.3%)으로 처리 — 근로자인지는 계약 이름이 아니라 실제 일하는 방식으로 판단해요"
+                         "(업무 지시·감독, 근무시간·장소 구속, 고정급 성격 등). 3.3%로 처리했다는 사실만으로 근로자가 아니라고 볼 수 없어요."
+                         + (f" 원본에 시간 단위 기록이 있음({', '.join(ev)}) — 정해진 시간표에 따라 일하면 근로자 판단 요소가 될 수 있음" if ev else "")
+                         + " 판단은 노무사·세무사에게 (2026-03 고용노동부 '가짜 3.3' 기획감독: 108곳 중 72곳에서 1,070명 적발)",
+                         "대법원 2006.12.7. 선고 2004다29736, 고용노동부 보도자료 2026-03-19 (리서치 §근로자성)"))
+        return out
     if rec.income_type != IncomeType.WAGE:
         return out
     if _pos(np_) or _pos(hi):
@@ -468,35 +477,77 @@ def audit_min_wage(rec: PayrollRecord) -> list[Audit]:
     return []   # 환산액의 80% 미만 → 단시간 근로로 보고 판단하지 않음 (근로시간 근거 없음)
 
 
-def audit_workplace(records: list[PayrollRecord]):
-    """사업장·귀속월별 인원 → 5인 분기 안내. 상시근로자 수(연인원 ÷ 가동일수)의 대용치라 '참고'로만 쓴다."""
+def audit_workplace(records: list[PayrollRecord], profiles: dict | None = None):
+    """사업장·귀속월별 인원 → 5인 분기 안내. 회사가 '사업장 정보'에 상시근로자 수를 적었으면 그 값을 쓴다.
+    적지 않았으면 급여대장 인원(상시근로자 수 = 연인원 ÷ 가동일수의 대용치)이라 '참고'로만 쓴다."""
+    profiles = profiles or {}
     groups = defaultdict(list)
     for r in records:
         if r.period and r.income_type in (IncomeType.WAGE, IncomeType.DAILY):
             groups[(r.file, r.workplace, r.period)].append(r)   # 파일별 (같은 장부의 PDF·엑셀을 두 번 세지 않게)
+    base = ("근로기준법 제11조·시행령 제7조의2 (상시근로자 수 = 산정기간 연인원 ÷ 가동일수, 단시간·일용 포함), "
+            "시행령 별표1 (5인 미만 적용 범위) — 2026-12-08 시행령 개정 내용 미확인")
     for (_f, wp, m), recs in groups.items():
-        n = len({(r.employee.name, r.employee.birth or "", r.employee.emp_no or "") for r in recs})
-        base = ("근로기준법 제11조·시행령 제7조의2 (상시근로자 수 = 산정기간 연인원 ÷ 가동일수, 단시간·일용 포함), "
-                "시행령 별표1 (5인 미만 적용 범위) — 2026-12-08 시행령 개정 내용 미확인")
-        if n >= 5:
-            msg = (f"이 급여대장 기준 {n}명 — 상시 5인 이상이면 연장·야간·휴일 가산(50%), 연차유급휴가, 해고 제한이 적용돼요. "
-                   "정확한 상시근로자 수는 한 달 연인원 ÷ 가동일수로 따로 산정")
+        prof = profiles.get(wp) or {}
+        hc = prof.get("headcount")
+        n_file = len({(r.employee.name, r.employee.birth or "", r.employee.emp_no or "") for r in recs})
+        if isinstance(hc, int) and hc > 0:
+            n, src = hc, f"회사가 입력한 상시근로자 {hc}명 (사업장 정보)"
         else:
-            msg = (f"이 급여대장 기준 {n}명 — 상시 5인 미만이면 연장·야간·휴일 가산수당과 연차유급휴가 의무가 없어요"
-                   "(주휴수당·최저임금·퇴직금·임금명세서는 적용). 다른 급여대장에 직원이 더 있으면 합쳐서 판단")
+            n, src = n_file, f"이 급여대장 기준 {n_file}명"
+        if n >= 5:
+            msg = f"{src} — 상시 5인 이상: 연장·야간·휴일 가산(50%), 연차유급휴가, 해고 제한이 적용돼요."
+        else:
+            msg = (f"{src} — 상시 5인 미만: 연장·야간·휴일 가산수당과 연차유급휴가 의무가 없어요"
+                   "(주휴수당·최저임금·퇴직금·임금명세서는 적용).")
+        if not hc:
+            msg += " 정확한 상시근로자 수(한 달 연인원 ÷ 가동일수)는 '4대보험 맞춰보기 → 사업장 정보'에 적어 주세요"
         for r in recs:
             r.audits.append(Audit("사업장", "상시근로자 5인 기준", INFO, msg, base))
             if n >= 5 and any("가산율 없이(1.0) 재현됨" in x for x in r.notes):
                 r.audits.append(Audit("법정하한", "가산수당", CHECK,
-                                      f"이 급여대장에 {n}명인데 연장·야간·휴일 수당이 가산 없이(1.0배) 계산됨 — 상시 5인 이상이면 50% 가산 필요",
+                                      f"{src}인데 연장·야간·휴일 수당이 가산 없이(1.0배) 계산됨 — 상시 5인 이상이면 50% 가산 필요",
                                       "근로기준법 제56조"))
+        audit_profile(recs, prof)
 
 
-def audit_all(records: list[PayrollRecord]):
+DURUNURI_PAY_CAP = {"2026": D(2700000)}   # 두루누리 2026 월평균보수 기준 (리서치 §두루누리, 2차 자료)
+
+
+def audit_profile(recs: list[PayrollRecord], prof: dict):
+    """사업자 형태·두루누리 지원 여부를 회사가 적었을 때만 붙는 안내."""
+    form = prof.get("form")
+    if form in ("개인", "법인") and recs:
+        if form == "개인":
+            msg = ("개인사업자 — 월 60시간 이상 일하는 직원이 1명이라도 있으면 대표도 건강보험·국민연금 직장가입자예요. "
+                   "대표 보험료는 급여가 아니라 사업소득 기준(매년 5/31 신고, 6월~다음 해 5월 적용)이고, 가장 많이 받는 직원보다 낮게 잡을 수 없어요. "
+                   "대표 본인은 고용·산재보험 대상이 아니고(임의가입 가능), 대표 급여는 비용(필요경비)으로 인정되지 않아요")
+            basis = "국민건강보험법 시행령 제9조·제38조, 리서치 §개인사업자 대표"
+        else:
+            msg = ("법인 — 대표이사도 보수를 받으면 건강보험·국민연금 직장가입자예요. 근로자가 아니라 고용·산재보험은 적용되지 않아요. "
+                   "무보수 대표의 처리는 공단 확인이 필요해요")
+            basis = "리서치 §법인 대표이사 (무보수 대표 처리는 미확인)"
+        recs[0].audits.append(Audit("사업장", f"{form}사업자 대표", INFO, msg, basis))
+    if prof.get("durunuri"):
+        for r in recs:
+            m = r.period or ""
+            cap = DURUNURI_PAY_CAP.get(m[:4])
+            t = (taxable_estimates(r) or [(None, "")])[0][0]
+            if not cap or t is None or t >= cap or r.income_type != IncomeType.WAGE:
+                continue
+            if _pos(_val(r, "국민연금")) or _pos(_val(r, "고용보험")):
+                r.audits.append(Audit("공제검산", "두루누리", INFO,
+                                      f"회사가 두루누리 지원을 받는다고 적었어요. 이 직원은 월 과세급여 약 {won(t)}원(< {won(cap)}원)이라 지원 대상일 수 있어요 — "
+                                      "지원받는 직원은 공단 고지가 국민연금·고용보험의 80%만큼 줄어드니, 급여에서도 줄어든 금액만 떼야 해요. "
+                                      "고지내역을 올리면 직원별로 맞춰 봐요",
+                                      "두루누리 사회보험료 지원 2026: 10인 미만, 월평균보수 270만원 미만 신규가입자, 80%·최대 36개월 (리서치, 2차)"))
+
+
+def audit_all(records: list[PayrollRecord], profiles: dict | None = None):
     for r in records:
         r.audits = audit_insurance(r) + audit_signals(r) + audit_min_wage(r) + audit_calendar(r)
     audit_months(records)
-    audit_workplace(records)
+    audit_workplace(records, profiles)
 
 
 def summary(records: list[PayrollRecord]) -> dict:

@@ -245,7 +245,19 @@ def co_home(wp, period):
         ("발송", f"{len(sent_ok)}명 모의 발송" if sent_ok else "대기", "done" if sent_ok and len(sent_ok) >= len(s["ok"]) else ("now" if check_done else "todo")),
         ("보관", "결과 저장 가능" if s["ok"] else "대기", "todo"),
     ]
+    # docs/20: 4대보험 맞춰보기 요약 — 확인 필요만 할 일로 올리고, 나머지는 숫자로
+    from collections import Counter as _C
+    _ln, _nn, _nr, _saved, _rows = _notice_lines(wp, period, recs)
+    ins_layers = ("공제검산", "유형신호", "법정하한", "고지대조")
+    ins = _C(a.state for _, r in recs for a in r.audits if a.layer in ins_layers)
+    ins_checks = []          # 직원별로 묶어 한 줄씩: (레코드, [확인 필요 결과])
+    for _, r in recs:
+        bad = [a for a in r.audits if a.layer in ins_layers and a.state == "확인 필요"]
+        if bad:
+            ins_checks.append((r, bad))
+    has_notice = bool(_saved)
     return _co_render("co_home.html", wp, period, s=s, keys=keys, locked=locked, asked=asked, todos=todos, memos=memos,
+                      ins=ins, ins_checks=ins_checks, has_notice=has_notice,
                       steps=steps, ledgers=ledgers, office=office, classify=RV.classify, staff=RV.OWNER_STAFF, locked_n=locked_n,
                       msg=request.args.get("msg"))
 
@@ -301,6 +313,21 @@ def co_check(wp, period):
     return _co_render("co_check.html", wp, period, rows=rows, s=_summary(recs), classify=RV.classify)
 
 
+def _notice_lines(wp, period, recs):
+    """docs/20: 저장된 공단 고지내역이 있으면 대조해 레코드에 '고지대조' 확인 결과를 다시 붙인다."""
+    from jober_payroll import notice as NT
+    rows = [r for _, r in recs if r.income_type.value != "사업소득"]
+    for r in rows:
+        r.audits = [a for a in r.audits if a.layer != "고지대조"]
+    saved = NT.load_saved(OUT, wp, period)
+    if not saved:
+        return [], [], 0, None, rows
+    nr, notes = NT.read_notice(saved)
+    order = {"확인 필요": 0, "참고": 1}
+    lines = sorted(NT.reconcile(rows, nr, period), key=lambda l: (order.get(l.state, 2), l.name))
+    return lines, notes, len(nr), saved, rows
+
+
 @app.route("/c/<wp>/<period>/insurance", methods=["GET", "POST"])
 def co_insurance(wp, period):
     """docs/20: 4대보험 맞춰보기 — 공제 검산(요율표 재계산) + 공단 고지내역 대조 + 이번 달 일정."""
@@ -312,6 +339,15 @@ def co_insurance(wp, period):
     msg = request.args.get("msg")
     saved = NT.load_saved(OUT, wp, period)
     if request.method == "POST":
+        if request.form.get("do") == "profile":
+            from jober_payroll.audit import audit_all
+            hc = (request.form.get("headcount") or "").strip()
+            vals = {"headcount": int(hc) if hc.isdigit() and 0 < int(hc) < 100000 else None,
+                    "form": request.form.get("form") if request.form.get("form") in ("개인", "법인") else "",
+                    "durunuri": request.form.get("durunuri") == "on"}
+            STORE.save_profile(wp, vals, reviewer())
+            audit_all([r for res in STATE["results"].values() for r in res.records], profiles=STORE.profiles)
+            return redirect(url_for("co_insurance", wp=wp, period=period, msg="사업장 정보를 저장하고 다시 계산했어요."))
         if request.form.get("do") == "clear":
             if saved:
                 os.remove(saved)
@@ -329,15 +365,7 @@ def co_insurance(wp, period):
                 os.remove(old)
         f.save(base + (".csv" if ext == ".csv" else ".xlsx"))
         return redirect(url_for("co_insurance", wp=wp, period=period, msg=f"'{f.filename}'을(를) 대조했어요."))
-    rows = [r for _, r in recs if r.income_type.value != "사업소득"]
-    for r in rows:
-        r.audits = [a for a in r.audits if a.layer != "고지대조"]
-    lines, nnotes, nrows = [], [], 0
-    if saved:
-        nr, nnotes = NT.read_notice(saved)
-        nrows = len(nr)
-        order = {A_CHECK: 0, A_INFO: 1}
-        lines = sorted(NT.reconcile(rows, nr, period), key=lambda l: (order.get(l.state, 2), l.name))
+    lines, nnotes, nrows, saved, rows = _notice_lines(wp, period, recs)
     cols = ("국민연금", "건강보험", "장기요양보험", "고용보험", "지방소득세")
     table = []
     for r in sorted(rows, key=lambda x: x.employee.name):
@@ -346,7 +374,7 @@ def co_insurance(wp, period):
             a = next((x for x in r.audits if x.layer == "공제검산" and x.name == c), None)
             v = next((i.amount.value for i in r.items if i.name_std == c and i.amount.value is not None), None)
             cell[c] = (v, a)
-        flags = [a for a in r.audits if a.layer in ("유형신호", "법정하한") and a.state in (A_CHECK, A_INFO)]
+        flags = [a for a in r.audits if (a.layer in ("유형신호", "법정하한") or a.name == "두루누리") and a.state in (A_CHECK, A_INFO)]
         pair = next((a for a in r.audits if a.name == "연금·건보 보수월액"), None)
         table.append({"r": r, "cell": cell, "flags": flags, "pair": pair})
     seen, cal = set(), []
@@ -360,6 +388,7 @@ def co_insurance(wp, period):
     from collections import Counter
     stat = Counter(l.state for l in lines)
     return _co_render("co_insurance.html", wp, period, table=table, cols=cols, lines=lines, stat=stat, nnotes=nnotes,
+                      prof=STORE.profiles.get(wp, {}),
                       nrows=nrows, saved=os.path.basename(saved) if saved else None, cal=cal, nxt=nxt, msg=msg)
 
 
@@ -456,6 +485,9 @@ def dashboard():
         s["office"] = RV.office_inquiry(res)["n"]
         s["asked"] = bool(STORE.inquiries_for(res.file))
         s["ledger"] = ledgers.get(k)
+        # docs/20: 세무사무소가 거래처를 한눈에 — 4대보험 공제 검산 결과
+        from collections import Counter as _C
+        s["ins"] = _C(a.state for r in res.records for a in r.audits if a.layer in ("공제검산", "유형신호", "법정하한"))
         rows.append(s)
     tot = {x: sum(r[x] for r in rows) for x in ("n", "확정", "보류", "제외")}
     allrecs = [r for res in STATE["results"].values() for r in res.records]
