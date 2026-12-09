@@ -310,3 +310,4 @@ tr.st-보류 { background: #fffaf4; }
 .au-확인필요 { background: #fde8e8; color: var(--bad); }
 .au-group { margin: 6px 0 10px; }
 .au-group .ckrow { margin: 3px 0; }
+.grid td.why { white-space: normal; min-width: 320px; line-height: 1.45; }

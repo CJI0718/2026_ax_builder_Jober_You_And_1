@@ -69,7 +69,7 @@
 {% if rec.audits %}
 <section class="card" id="audit">
   <h4>공단 계산과 맞나요? <span class="muted small">4대보험·지방소득세 공제를 요율표로 다시 계산해 본 결과 — 확인용이고, 확정·보류 판정이나 금액은 바꾸지 않아요</span></h4>
-  {% for layer, title in [('공제검산', '공제 검산'), ('법정하한', '최저임금·가산수당'), ('유형신호', '근로자 유형 신호'), ('사업장', '사업장 규모'), ('시점', '시점'), ('달력', '이번 달 일정')] %}
+  {% for layer, title in [('공제검산', '공제 검산'), ('고지대조', '공단 고지내역 대조'), ('법정하한', '최저임금·가산수당'), ('유형신호', '근로자 유형 신호'), ('사업장', '사업장 규모'), ('시점', '시점'), ('달력', '이번 달 일정')] %}
     {% set rows = rec.audits|selectattr('layer', 'equalto', layer)|list %}
     {% if rows %}<div class="au-group"><div class="small muted">{{ title }}</div>
       {% for a in rows %}<div class="ckrow"><span class="au au-{{ a.state|replace(' ', '') }}">{{ a.state }}</span> <b class="small">{{ a.name }}</b>

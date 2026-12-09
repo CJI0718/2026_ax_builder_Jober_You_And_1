@@ -301,6 +301,68 @@ def co_check(wp, period):
     return _co_render("co_check.html", wp, period, rows=rows, s=_summary(recs), classify=RV.classify)
 
 
+@app.route("/c/<wp>/<period>/insurance", methods=["GET", "POST"])
+def co_insurance(wp, period):
+    """docs/20: 4대보험 맞춰보기 — 공제 검산(요율표 재계산) + 공단 고지내역 대조 + 이번 달 일정."""
+    from jober_payroll import notice as NT
+    from jober_payroll.audit import CHECK as A_CHECK, INFO as A_INFO
+    recs = _co_or_404(wp, period)
+    if not isinstance(recs, list):
+        return recs
+    msg = request.args.get("msg")
+    saved = NT.load_saved(OUT, wp, period)
+    if request.method == "POST":
+        if request.form.get("do") == "clear":
+            if saved:
+                os.remove(saved)
+            return redirect(url_for("co_insurance", wp=wp, period=period, msg="고지내역을 지웠어요."))
+        f = request.files.get("notice")
+        if not f or not f.filename:
+            return redirect(url_for("co_insurance", wp=wp, period=period, msg="고지내역 파일을 골라 주세요."))
+        ext = os.path.splitext(f.filename)[1].lower()
+        if ext not in (".csv", ".xlsx", ".xlsm"):
+            return redirect(url_for("co_insurance", wp=wp, period=period, msg="CSV 또는 엑셀(xlsx) 파일만 받아요."))
+        base = NT.store_path(OUT, wp, period)
+        os.makedirs(os.path.dirname(base), exist_ok=True)
+        for old in (base + ".csv", base + ".xlsx"):
+            if os.path.exists(old):
+                os.remove(old)
+        f.save(base + (".csv" if ext == ".csv" else ".xlsx"))
+        return redirect(url_for("co_insurance", wp=wp, period=period, msg=f"'{f.filename}'을(를) 대조했어요."))
+    rows = [r for _, r in recs if r.income_type.value != "사업소득"]
+    for r in rows:
+        r.audits = [a for a in r.audits if a.layer != "고지대조"]
+    lines, nnotes, nrows = [], [], 0
+    if saved:
+        nr, nnotes = NT.read_notice(saved)
+        nrows = len(nr)
+        order = {A_CHECK: 0, A_INFO: 1}
+        lines = sorted(NT.reconcile(rows, nr, period), key=lambda l: (order.get(l.state, 2), l.name))
+    cols = ("국민연금", "건강보험", "장기요양보험", "고용보험", "지방소득세")
+    table = []
+    for r in sorted(rows, key=lambda x: x.employee.name):
+        cell = {}
+        for c in cols:
+            a = next((x for x in r.audits if x.layer == "공제검산" and x.name == c), None)
+            v = next((i.amount.value for i in r.items if i.name_std == c and i.amount.value is not None), None)
+            cell[c] = (v, a)
+        flags = [a for a in r.audits if a.layer in ("유형신호", "법정하한") and a.state in (A_CHECK, A_INFO)]
+        pair = next((a for a in r.audits if a.name == "연금·건보 보수월액"), None)
+        table.append({"r": r, "cell": cell, "flags": flags, "pair": pair})
+    seen, cal = set(), []
+    for r in rows:
+        for a in r.audits:
+            if a.layer in ("달력", "사업장") and (a.name, a.detail) not in seen:
+                seen.add((a.name, a.detail))
+                cal.append(a)
+    y, m = (int(period[:4]), int(period[5:7])) if period[:4].isdigit() else (None, None)
+    nxt = (f"{y + (m == 12)}-{(m % 12) + 1:02d}" if y else None)
+    from collections import Counter
+    stat = Counter(l.state for l in lines)
+    return _co_render("co_insurance.html", wp, period, table=table, cols=cols, lines=lines, stat=stat, nnotes=nnotes,
+                      nrows=nrows, saved=os.path.basename(saved) if saved else None, cal=cal, nxt=nxt, msg=msg)
+
+
 @app.route("/c/<wp>/<period>/send")
 def co_send(wp, period):
     recs = _co_or_404(wp, period)
