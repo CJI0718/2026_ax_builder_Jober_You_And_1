@@ -42,8 +42,10 @@ def process_file(path: str, store=None) -> FileResult:
 def finish(results: list[FileResult], store=None):
     """파일 간 교차 대조 → 확인 처리(ack) → 최종 판정 (법정 기재사항 6/6 아니면 확정하지 않음)."""
     from .review import apply_post
+    from .audit import audit_all
     cross_check(results)
     apply_post([r for res in results for r in res.records], store)
+    audit_all([r for res in results for r in res.records])   # docs/20: 공제 검산·유형 신호·달력 (판정은 바꾸지 않음)
 
 
 def process_folder(root: str, store=None) -> list[FileResult]:
@@ -113,6 +115,7 @@ def record_to_dict(rec: PayrollRecord) -> dict:
         "delegated": rec.delegated, "resolved": rec.resolved, "questions": rec.questions, "notes": rec.notes,
         "checks": [vars(c) for c in rec.checks],
         "legal": [dict(zip(("no", "item", "state", "detail"), x)) for x in legal_checklist(rec)],
+        "audits": [vars(a) for a in rec.audits],
     }
 
 

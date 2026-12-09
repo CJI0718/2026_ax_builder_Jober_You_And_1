@@ -134,6 +134,8 @@ class PayrollRecord:
     file_sha: str = ""                                    # 원본 파일 내용 지문 — 파일이 바뀌면 이전 조치를 적용하지 않음
     stale: list[dict] = field(default_factory=list)       # 이전 버전 파일에 했던 조치 (적용 안 함, 표시만)
     escalated: list[str] = field(default_factory=list)    # 담당자 몫이지만 담당자가 '사무소에 묻기'로 넘긴 사유 코드
+    # docs/20 검증 층 (audit.py) — 판정(status)을 바꾸지 않는 확인 결과
+    audits: list = field(default_factory=list)            # [audit.Audit] 공제검산·유형신호·달력·시점
 
     def pay_items(self):
         return [i for i in self.items if i.kind == ItemKind.PAY]

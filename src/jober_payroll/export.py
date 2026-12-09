@@ -165,6 +165,15 @@ def write_xlsx(recs: list[PayrollRecord], res, path: str, pdf_names: dict):
           + [[r.employee.name, r.employee.birth, r.status.value, "", n] for r in recs for n in r.notes],
           [10, 12, 7, 80, 80])
 
+    # docs/20 공제 검산 — 판정과 별개인 확인 결과 (세무사무소가 공단 고지액과 맞춰 볼 때 쓰는 시트)
+    ws = wb.create_sheet("공제검산")
+    sheet(ws, ["성명", "생년월일", "귀속월", "층", "항목", "결과", "내용", "근거"],
+          [[r.employee.name, r.employee.birth, r.period, a.layer, a.name, a.state, a.detail, a.basis]
+           for r in recs for a in getattr(r, "audits", [])],
+          [10, 12, 9, 9, 16, 9, 90, 50])
+    for row in ws.iter_rows(min_row=2):
+        row[6].alignment = Alignment(wrap_text=True, vertical="top")
+
     ws = wb.create_sheet("처리정보")
     s = summarize(res)
     first = recs[0]

@@ -57,6 +57,8 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.jinja_env.filters["won"] = won
 app.jinja_env.filters["oplabel"] = lambda op: RV.OP_LABELS.get(op, op)
 app.jinja_env.globals["describe"] = RV.describe
+from jober_payroll.audit import worst as _audit_worst  # noqa: E402 — docs/20 공제 검산 배지
+app.jinja_env.globals["audit_worst"] = _audit_worst
 
 STATE = {"results": {}, "index": {}, "processed_at": None, "paths": {}}
 STORE = RV.Store(REVIEW_DIR)
