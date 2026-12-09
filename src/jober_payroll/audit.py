@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from decimal import Decimal as D, ROUND_FLOOR
@@ -31,6 +32,12 @@ class Audit:
     state: str      # 일치 / 근사 / 참고 / 확인 필요
     detail: str
     basis: str = ""  # 요율·출처
+
+
+def _month(rec) -> str | None:
+    """귀속월이 YYYY-MM 형식일 때만 (요율표를 고를 수 있을 때만) 돌려준다."""
+    m = rec.period
+    return m if m and re.fullmatch(r"\d{4}-\d{2}", m) else None
 
 
 def won(v) -> str:
@@ -138,7 +145,7 @@ def _cmp(actual: D, expected: set[D] | D):
 
 
 def audit_insurance(rec: PayrollRecord) -> list[Audit]:
-    m = rec.period
+    m = _month(rec)
     out: list[Audit] = []
     if not m or rec.income_type == IncomeType.BUSINESS:
         return out
@@ -212,8 +219,8 @@ def audit_insurance(rec: PayrollRecord) -> list[Audit]:
                              "한쪽만 보수월액 변경이 반영됐거나 다른 달 값이 섞였는지 확인"))
 
     # 장기요양 — 건강보험료 × 비율, 10원 미만 절사
-    if _pos(lt):
-        rr = pick("lt_ratio", m)
+    rr = pick("lt_ratio", m)
+    if _pos(lt) and rr:
         basis = f"건강보험료 × {rr.value:.4f} ({rr.source}, {rr.confidence})" + (f" — {rr.note}" if rr.note else "")
         if not _pos(hi):
             out.append(Audit("공제검산", "장기요양보험", CHECK,
@@ -228,7 +235,7 @@ def audit_insurance(rec: PayrollRecord) -> list[Audit]:
                 out.append(Audit("공제검산", "장기요양보험", CHECK,
                                  f"건강보험 {won(hi)}원 × {rr.value:.4f} = {won(e)}원인데 원본 {won(lt)}원 (차이 {won(lt - e)}원)"
                                  + (" — 다른 해 비율로 계산됐는지 확인" if abs(lt - e) > 50 else ""), basis))
-    elif _pos(hi):
+    elif _pos(hi) and not _pos(lt):
         out.append(Audit("공제검산", "장기요양보험", CHECK,
                          f"건강보험 {won(hi)}원은 있는데 장기요양 공제가 없음 — 장기요양은 건강보험료와 함께 걷힘 (경감·면제 대상인지 확인)"))
 
@@ -302,7 +309,7 @@ def _age(birth: str | None, month: str | None):
 
 
 def audit_signals(rec: PayrollRecord) -> list[Audit]:
-    m = rec.period
+    m = _month(rec)
     out: list[Audit] = []
     if not m:
         return out
@@ -381,7 +388,7 @@ _CAL = {
 
 
 def audit_calendar(rec: PayrollRecord) -> list[Audit]:
-    m = rec.period
+    m = _month(rec)
     out: list[Audit] = []
     if not m:
         return out
@@ -446,7 +453,7 @@ _MW_ITEMS = ("기본급", "직책수당", "식대", "자가운전보조금")   #
 
 
 def audit_min_wage(rec: PayrollRecord) -> list[Audit]:
-    m = rec.period
+    m = _month(rec)
     mw = pick("min_wage", m)
     if not mw or rec.income_type != IncomeType.WAGE:
         return []

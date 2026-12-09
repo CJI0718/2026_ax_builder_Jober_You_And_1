@@ -1,9 +1,9 @@
 """ver1 시연 웹 (Flask, 로컬 전용).
 
-화면은 급여 담당자 기준: 회사(사업장) 하나 · 귀속월 하나의 업무 흐름
+화면은 두 가지: 경영주용(회사·급여 담당자 — 회사 하나 · 귀속월 하나의 업무 흐름) / 대리인용(세무·노무 사무소 — 거래처 여러 곳)
   /                       회사 고르기 (시제품: 로그인 대신)
   /c/<사업장>/<귀속월>/     홈 → 자료함 → 확인 → 명세서·발송 → 회사 설정
-  /admin                  운영자·시험 보기 (올린 파일 전체, 시험 데이터 검증용)
+  /admin                  대리인용 보기 (올린 파일·거래처 전체, 시험 데이터 검증용)
 
 ver1 추가: 검토·수정 화면(원본 나란히 보기) → 다시 검산 → 확정, 위임 규칙, 승인 이력,
           사무소 확인 요청문 초안, 회사별 명세서 설정. 조치·이력은 outputs/review/ (git 제외).
@@ -791,6 +791,7 @@ def review_view(rid):
     _ensure()
     key, rec = STATE["index"].get(rid) or abort(404)
     res = STATE["results"][key]
+    _notice_lines(rec.workplace, _pkey(rec), _co_records(rec.workplace, _pkey(rec)))   # docs/20: 저장된 고지내역 대조를 붙여 둠
     win = RV.original_window(STATE["paths"][key], rec, res.tables)
     qs = [(q, RV.classify(q)) for q in rec.questions]
     amounts = [(f"{i.kind.value}:{i.name_raw}", i.kind.value, i.name_raw, i.name_std, i.amount) for i in rec.items] + \

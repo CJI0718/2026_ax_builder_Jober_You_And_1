@@ -81,3 +81,12 @@ def test_header_not_found(tmp_path):
     p.write_text("a,b\n1,2\n", encoding="utf-8")
     rows, notes = read_notice(str(p))
     assert rows == [] and notes
+
+
+def test_base_column_is_used_in_message(tmp_path, recs):
+    p = tmp_path / "n.csv"
+    p.write_text("성명,보수월액,국민연금\n하현빈,3000000,142500\n", encoding="utf-8")
+    rows, _ = read_notice(str(p))
+    assert rows[0].base == D(3000000)
+    out = reconcile([r for r in recs if r.employee.name == "하현빈"], rows, "2026-11")
+    assert "공단 신고 보수월액 3,000,000원(고지내역)" in out[0].why

@@ -250,3 +250,11 @@ def test_no_profile_no_owner_or_durunuri_notes():
     recs = _five(2)
     audit_workplace(recs, None)
     assert not any(a.name in ("개인사업자 대표", "두루누리") for r in recs for a in r.audits)
+
+
+def test_odd_months_do_not_crash():
+    for m in ("미상", "2024-05", None):
+        r = _rec(period="2026-11", pay={"기본급": 2000000}, ded={"국민연금": 95000, "건강보험": 71900, "장기요양보험": 9440})
+        r.period = m
+        audit_all([r])          # 요율표 밖 달·형식이 아닌 귀속월 → 조용히 건너뜀
+        assert not any(a.layer in ("공제검산", "법정하한") for a in r.audits)   # 요율표가 없으면 검산하지 않음

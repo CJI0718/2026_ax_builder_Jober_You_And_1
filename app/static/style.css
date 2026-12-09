@@ -311,3 +311,4 @@ tr.st-보류 { background: #fffaf4; }
 .au-group { margin: 6px 0 10px; }
 .au-group .ckrow { margin: 3px 0; }
 .grid td.why { white-space: normal; min-width: 320px; line-height: 1.45; }
+.grid td.nowrap { white-space: nowrap; word-break: keep-all; min-width: 4.5em; }

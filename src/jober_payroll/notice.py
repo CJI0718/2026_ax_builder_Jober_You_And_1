@@ -31,6 +31,7 @@ _COLS = {
     "건강보험": ("건강보험", "건강"),
     "장기요양보험": ("장기요양", "요양"),
     "고용보험": ("고용보험", "고용", "실업급여"),
+    "보수월액": ("보수월액", "기준소득월액", "월평균보수", "신고보수"),
 }
 _TOTAL_WORDS = ("합계", "전체", "총", "사업장")
 _EMP_WORDS = ("근로자", "본인", "가입자부담")
@@ -43,6 +44,7 @@ class NoticeRow:
     amounts: dict = field(default_factory=dict)   # 표준 항목 → 근로자분 (D) 또는 None(비교 불가)
     raw: dict = field(default_factory=dict)       # 원본 값·열 이름 (근거 표시용)
     line: int = 0
+    base: D | None = None                         # 고지내역에 보수월액(기준소득월액) 열이 있으면 그 값
 
 
 def _num(s):
@@ -121,6 +123,9 @@ def read_notice(path: str) -> tuple[list[NoticeRow], list[str]]:
         if "생년월일" in cols:
             b = row[cols["생년월일"][0]] if cols["생년월일"][0] < len(row) else None
             nr.birth = str(b).strip()[:10] if b else None
+        if "보수월액" in cols:
+            j = cols["보수월액"][0]
+            nr.base = _num(row[j]) if j < len(row) else None
         for std in ITEMS:
             if std not in cols:
                 continue
@@ -202,7 +207,7 @@ def reconcile(records: list[PayrollRecord], rows: list[NoticeRow], period: str |
             if n is None:
                 ln = Line(rec.employee.name, k, p, None, INFO, "고지내역에서 이 항목은 비교할 수 없음 (빈칸 또는 합계만 있음)", rec.record_id)
             else:
-                ln = _compare(rec, k, p or D(0), n, month, period)
+                ln = _compare(rec, k, p or D(0), n, month, period, nr.base)
             out.append(ln)
             attach.append((rec, k, ln, nr))
     # 장기요양은 건강보험료에 비율을 곱해 나오므로, 같은 사람의 건강보험이 다르면 그 차이를 따라 움직인다
@@ -224,7 +229,7 @@ def reconcile(records: list[PayrollRecord], rows: list[NoticeRow], period: str |
     return out
 
 
-def _compare(rec, k, p: D, n: D, month: str, period: str | None) -> Line:
+def _compare(rec, k, p: D, n: D, month: str, period: str | None, nbase: D | None = None) -> Line:
     d = p - n
     name, rid = rec.employee.name, rec.record_id
     if d == 0:
@@ -250,8 +255,9 @@ def _compare(rec, k, p: D, n: D, month: str, period: str | None) -> Line:
     rate = {"국민연금": pick("np_emp", period), "건강보험": pick("hi_emp", period), "고용보험": pick("ei_emp", period)}.get(k)
     if rate:
         bp, bn = (p / rate.value / 1000).quantize(D(1)) * 1000, (n / rate.value / 1000).quantize(D(1)) * 1000
+        src = f"공단 신고 보수월액 {won(nbase)}원(고지내역)" if nbase else f"공단은 약 {won(bn)}원"
         return Line(name, k, p, n, CHECK,
-                    f"명세서는 보수 약 {won(bp)}원, 공단은 약 {won(bn)}원 기준 — 공단에 신고된 보수월액과 급여 계산 기준이 다름. "
+                    f"명세서는 보수 약 {won(bp)}원, {src} 기준 — 공단에 신고된 보수월액과 급여 계산 기준이 다름. "
                     "급여가 크게 바뀌었다면 보수월액 변경신고, 아니면 다음 정산(건강보험 4월·고용 3월 보수총액신고) 때 차액이 생김", rid)
     return Line(name, k, p, n, CHECK, f"{won(d)}원 차이 — 건강보험 공제와 고지가 같은지 먼저 확인 (장기요양은 건강보험료에 따라 움직임)", rid)
 
