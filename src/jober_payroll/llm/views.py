@@ -75,6 +75,10 @@ def show(path: str, view: str, r0: int = 1, r1: int = 30, c0: int = 1, c1: int =
     g = views(path).get(view)
     if g is None:
         return f"없는 보기: {view}"
+    return show_raw(g, view, r0, r1, c0, c1)
+
+
+def show_raw(g, view: str, r0: int = 1, r1: int = 30, c0: int = 1, c1: int = 40) -> str:
     r1, c1 = min(r1, g.nrows, r0 + 59), min(c1, g.ncols)
     lines = [f"[{view}] {g.nrows}행×{g.ncols}열, 표시 {r0}-{r1}행 {c0}-{c1}열. 형식: 행번호: (열)값"]
     if g.context:

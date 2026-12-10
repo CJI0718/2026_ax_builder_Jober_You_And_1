@@ -74,6 +74,46 @@ def _better(rule_recs, ev, llm_recs) -> bool:
             and {r.employee.name for r in rule_recs} <= names)
 
 
+MIN_COVERAGE = 0.9
+
+
+def _ok(ev):
+    """성공 = 형식 통과 · 1명 이상 · 전원 검산 통과 · 금액 블록의 90% 이상을 직원·합계로 읽음."""
+    return bool(ev and ev.get("ok") and ev.get("n") and ev.get("sums_ok") == ev.get("n")
+                and ev.get("coverage", 0) >= MIN_COVERAGE)
+
+
+def _solve(path, year, transport, cfg, summary):
+    """모드별 풀이. react: GPT ReAct / decisions: Decisions API 객관식 / cascade: decisions → 전원 검산 통과 못 하면 react.
+    transport는 테스트용 각본 — dict면 {'responses': fn, 'decisions': fn}, 함수면 그 모드의 전송."""
+    tr = transport if isinstance(transport, dict) else {"responses": transport, "decisions": transport}
+    mode = cfg.mode if cfg.mode in ("react", "decisions", "cascade") else "react"
+    summary["mode"] = mode
+    parts, run = [], None
+    if mode in ("decisions", "cascade"):
+        from .decide import run_decisions
+        run = run_decisions(path, year, transport=tr.get("decisions"), cfg=cfg)
+        parts.append(("decisions", run))
+    if mode == "react" or (mode == "cascade" and not _ok(run.final_eval)):
+        from .agent import run_agent
+        run = run_agent(path, year, transport=tr.get("responses"), cfg=cfg)
+        parts.append(("react", run))
+    agg = {"turns": 0, "tool_calls": 0, "tokens_in": 0, "tokens_out": 0, "tokens_reasoning": 0, "images": 0, "tries": 0}
+    for _, r in parts:
+        s = r.summary()
+        for k in agg:
+            agg[k] += s.get(k) or 0
+    last = parts[-1][1].summary()
+    summary.update(source="모델", **agg, stop=" → ".join(f"{n}: {r.stop}" for n, r in parts), reason=last.get("reason", ""),
+                   seconds=round(sum(r.seconds for _, r in parts), 1), solved_by=parts[-1][0],
+                   steps=[{"by": n, **{k: v for k, v in r.summary().items() if k not in ("file",)},
+                           "cached_in": getattr(r, "cached_in", 0)} for n, r in parts])
+    if len(parts) > 1:      # 기록에는 두 단계 모두 남긴다
+        run.trace = [{"by": n, **t} for n, r in parts for t in r.trace]
+        run.tries = [{"by": n, **t} for n, r in parts for t in r.tries]
+    return run, run.final_spec, run.final_eval
+
+
 def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=None):
     cfg = cfg or config.load()
     why = trigger(res)
@@ -93,10 +133,7 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
         if not ev.get("ok") or not ev.get("n"):
             spec, ev = None, None    # 캐시가 안 맞으면 새로 시도
     if spec is None:
-        from .agent import run_agent
-        run = run_agent(path, year, transport=transport, cfg=cfg)
-        spec, ev = run.final_spec, run.final_eval
-        summary.update(source="모델", **{k: v for k, v in run.summary().items() if k not in ("file", "model")})
+        run, spec, ev = _solve(path, year, transport, cfg, summary)
     summary["seconds_total"] = round(time.time() - t0, 1)
     added = 0
     if spec and ev and ev.get("ok") and ev.get("n"):
@@ -115,7 +152,7 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
             res.skipped.append(f"LLM 보조({summary['source']}, {why}): 배치표로 {added}명 읽음"
                                + (f" — 규칙 엔진의 {replaced}명(구조 의심)을 대체" if replaced else "")
                                + f" — 보기 {', '.join(spec['views'])}")
-            if cfg.cache and summary["source"] == "모델" and ev.get("sums_ok") == ev.get("n"):
+            if cfg.cache and summary["source"] == "모델" and _ok(ev):
                 _cache_put(fp, spec)
     else:
         res.skipped.append(f"LLM 보조: 배치표를 찾지 못함 ({summary.get('stop', '')})")

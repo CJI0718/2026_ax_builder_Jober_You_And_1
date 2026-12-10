@@ -118,7 +118,7 @@ def test_agent_scripted_run_adds_records_logs_and_caches(tmp_path, monkeypatch):
     cfg = C.Config(cache=True)
     res = extract_file(CASE_A)
     s = A.assist(CASE_A, res, transport=lambda b: sent.append(b) or next(script), cfg=cfg, log_dir=str(tmp_path / "runs"))
-    assert s["source"] == "모델" and s["added"] == 9 and s["turns"] == 4 and s["stop"] == "제출"
+    assert s["source"] == "모델" and s["added"] == 9 and s["turns"] == 4 and s["stop"] == "react: 제출" and s["mode"] == "react"
     assert len(res.records) == 9 and all(A.TRUST_Q in r.questions for r in res.records)   # 기본: 사람 한 번 확인
     assert "instructions" in sent[0] and sent[1]["previous_response_id"] == "r1"
     assert os.path.isfile(tmp_path / "runs" / "runs.jsonl")
@@ -188,3 +188,70 @@ def test_submit_rejects_invalid_spec_then_accepts_fixed():
     run = run_agent(CASE_A, transport=lambda b: next(script), cfg=C.Config())
     assert run.turns == 2 and run.stop == "제출" and run.final_eval["n"] == 9
     assert "제출 거절" in run.trace[0]["out"]
+
+
+# ───────────────────────── Decisions API 하네스 (docs/23)
+
+def _decisions_script(spec, view="pdftable:p1:t0", h=4, top=6):
+    """각본: 구조 요청엔 (보기·높이·시작 행), 칸 요청엔 배치표 정답대로 객관식 답."""
+    from jober_payroll.llm.decide import _vname
+    want = {(f["dr"], f["c"]): (f"id:{f['std']}" if f["role"] == "id" else
+                                 f"{f['role']}:{f.get('std') or '?'}" if f["role"] in ("pay", "ded") else f["role"])
+            for f in spec["fields"]}
+
+    def fake(body):
+        ans = []
+        for q in body["questions"]:
+            n = q["name"]
+            if n == "view":
+                v = view
+            elif n.startswith("h__"):
+                v = str(h)
+            elif n.startswith("r__"):
+                v = str(top)
+            else:
+                _, dr, c = n.split("_")
+                v = want.get((int(dr), int(c)), "ignore")
+            ans.append({"type": "choice", "name": n, "choice": v, "probabilities": [{"value": v, "probability": 0.9}],
+                        "confidence": 0.9})
+        return {"answers": ans, "usage": {"input_tokens": 1000, "output_tokens": 0}}
+    return fake
+
+
+@need_a
+def test_decisions_mode_builds_spec_from_choices(tmp_path, monkeypatch):
+    from jober_payroll.extract import extract_file
+    monkeypatch.setattr(A, "CACHE_DIR", str(tmp_path / "cache"))
+    res = extract_file(CASE_A)
+    s = A.assist(CASE_A, res, transport={"decisions": _decisions_script(_spec()),
+                                         "responses": lambda b: (_ for _ in ()).throw(AssertionError("react 호출됨"))},
+                 cfg=C.Config(mode="cascade", cache=False), log_dir=str(tmp_path))
+    assert s["solved_by"] == "decisions" and s["added"] == 9 and s["sums_ok"] == 9 and s["turns"] == 2
+
+
+@need_a
+def test_cascade_falls_back_to_react_when_decisions_fail(tmp_path):
+    from jober_payroll.extract import extract_file
+    spec = json.dumps(_spec(), ensure_ascii=False)
+    script = iter([_resp(1, _fc("submit_layout", {"spec_json": spec, "reason": "x"}, 1))])
+    bad = lambda body: {"answers": [], "usage": {"input_tokens": 10}}   # 아무 답도 없음 → 실패
+    res = extract_file(CASE_A)
+    s = A.assist(CASE_A, res, transport={"decisions": bad, "responses": lambda b: next(script)},
+                 cfg=C.Config(mode="cascade", cache=False), log_dir=str(tmp_path))
+    assert s["solved_by"] == "react" and s["added"] == 9 and s["stop"].startswith("decisions:")
+
+
+def test_tidy_keeps_one_name_and_exact_label_wins():
+    from jober_payroll.llm.decide import _tidy
+    fields = [{"dr": 0, "c": 1, "label": "직무수당", "role": "pay", "std": "직책수당"},
+              {"dr": 0, "c": 2, "label": "직책수당", "role": "pay", "std": "직책수당"},
+              {"dr": 0, "c": 3, "label": "건강보험(정산)", "role": "ded", "std": "건강보험"},
+              {"dr": 0, "c": 4, "label": "성명", "role": "id", "std": "성명"},
+              {"dr": 0, "c": 5, "label": "이름2", "role": "id", "std": "성명"}]
+    probs = {(0, 1): 0.9, (0, 2): 0.6, (0, 3): 0.8, (0, 4): 0.9, (0, 5): 0.5}
+    ans = {"c_0_4": {"probabilities": [{"value": "id:성명", "probability": 0.9}]},
+           "c_0_5": {"probabilities": [{"value": "id:성명", "probability": 0.5}]}}
+    _tidy(fields, probs, ans)
+    assert fields[0]["std"] is None and fields[1]["std"] == "직책수당"
+    assert fields[2]["std"] is None
+    assert [f["c"] for f in fields if f.get("std") == "성명"] == [4]

@@ -49,6 +49,8 @@ class Applied:
     skipped: list = field(default_factory=list)
     errors: list = field(default_factory=list)
     grids: list = field(default_factory=list)       # 납작하게 편 격자 (디버그·화면용)
+    money_blocks: int = 0                            # 금액(1,000 이상)이 있는 블록 수
+    total_blocks: int = 0                            # 그중 합계 블록
 
 
 def validate(spec: dict, views: dict) -> list[str]:
@@ -170,7 +172,10 @@ def flatten(g: Grid, spec: dict) -> Grid:
         out.cells[(hdr, i)] = Cell(f["_label"], _ctx_ref(g, f["label"]))
     H_ = spec["block_height"]
     top = spec["first_data_row"]
+    out.money_blocks = out.total_blocks = 0
     while top <= g.nrows:          # 마지막 블록은 짧아도 읽는다 (끝의 구분 빈 줄이 없는 경우, 6차 실측 C3)
+        if _has_money(g, top, H_):
+            out.money_blocks += 1
         row = {}
         for i, f in enumerate(fields, 1):
             cell = g.cell(top + f["dr"], f["c"])
@@ -184,12 +189,18 @@ def flatten(g: Grid, spec: dict) -> Grid:
                 mark = _total_cell(g, top, H_)
                 if mark is not None:
                     row[name_i] = Cell("합계", mark.ref)
+                    out.total_blocks += 1
             r += 1
             for i, cell in row.items():
                 out.cells[(r, i)] = cell
         top += H_
     out.nrows, out.ncols = r, len(fields)
     return out
+
+
+def _has_money(g, top, h):
+    from ..normalize import parse_amount
+    return any((parse_amount(v).value or 0) >= 1000 for rr in range(top, min(top + h, g.nrows + 1)) for _, v in g.row_values(rr))
 
 
 def _total_cell(g, top, h):
@@ -218,6 +229,8 @@ def apply(spec: dict, views: dict, year: int = 2026) -> Applied:
         for vid in spec["views"]:
             flat = flatten(views[vid], spec)
             out.grids.append((vid, flat))
+            out.money_blocks += flat.money_blocks
+            out.total_blocks += flat.total_blocks
             res = FileResult(flat.file, "llm")
             try:
                 _extract_grid(flat, res, year, [])
@@ -250,7 +263,11 @@ def evaluate(spec: dict, views: dict, year: int = 2026) -> dict:
     n = len(ap.records)
     conf = sum(1 for r in ap.records if r.status == Status.CONFIRMED)
     sums_ok = sum(1 for r in ap.records if r.checks and not any(c.ok is False for c in r.checks))
-    return {"ok": True, "n": n, "confirmed": conf, "sums_ok": sums_ok, "records": recs,
+    # 커버리지: 금액이 있는 블록 중 직원·합계로 읽힌 비율. 검산은 '읽은 사람'만 보므로 덜 읽은 배치표를 못 잡는다
+    # (9차 실측: C3에서 5명 중 1명만 읽고도 '검산 전원 통과')
+    cov = round(min(1.0, (n + ap.total_blocks) / ap.money_blocks), 3) if ap.money_blocks else 0.0
+    return {"ok": True, "n": n, "confirmed": conf, "sums_ok": sums_ok, "coverage": cov,
+            "money_blocks": ap.money_blocks, "total_blocks": ap.total_blocks, "records": recs,
             "skipped": ap.skipped[:10], "errors": ap.errors[:5],
             "score": score(n, conf, sums_ok)}
 

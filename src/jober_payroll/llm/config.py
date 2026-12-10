@@ -1,7 +1,9 @@
 """LLM 보조 설정 — 전부 환경변수(또는 저장소 루트 .env, git 제외)로. 기본은 꺼짐 (docs/22).
 
 JOBER_LLM=1                켜기 (없으면 아무 것도 import·호출하지 않음)
-JOBER_LLM_MODEL            기본 gpt-6.2-sol
+JOBER_LLM_MODE             react(기본: GPT ReAct) · decisions(Decisions API 객관식만) · cascade(decisions → 실패 시 react)
+JOBER_LLM_MODEL            기본 gpt-6.2-sol (react)
+JOBER_LLM_DECISION_MODEL   기본 gpt-6-luna (decisions)
 JOBER_LLM_EFFORT           reasoning effort (기본 medium)
 JOBER_LLM_MAX_TURNS        모델 호출 상한 (기본 12)
 JOBER_LLM_MAX_TOOLS        도구 호출 상한 (기본 24)
@@ -46,6 +48,9 @@ def enabled() -> bool:
 @dataclass
 class Config:
     model: str = "gpt-6.2-sol"
+    mode: str = "react"
+    decision_model: str = "gpt-6-luna"
+    dec_tries: int = 3          # decisions: 구조 후보를 몇 개까지 칸 질문으로 시험할지 (칸 요청 = 후보 수)
     effort: str = "medium"
     max_turns: int = 12
     max_tools: int = 24
@@ -59,7 +64,9 @@ class Config:
 
 
 def load() -> Config:
-    return Config(model=_env("JOBER_LLM_MODEL", "gpt-6.2-sol"), effort=_env("JOBER_LLM_EFFORT", "medium"),
+    return Config(model=_env("JOBER_LLM_MODEL", "gpt-6.2-sol"), mode=_env("JOBER_LLM_MODE", "react"),
+                  decision_model=_env("JOBER_LLM_DECISION_MODEL", "gpt-6-luna"),
+                  dec_tries=int(_env("JOBER_LLM_DEC_TRIES", 3)), effort=_env("JOBER_LLM_EFFORT", "medium"),
                   max_turns=int(_env("JOBER_LLM_MAX_TURNS", 12)), max_tools=int(_env("JOBER_LLM_MAX_TOOLS", 24)),
                   max_tokens=int(_env("JOBER_LLM_MAX_TOKENS", 400_000)),
                   max_images=int(_env("JOBER_LLM_MAX_IMAGES", 2)),
@@ -76,8 +83,8 @@ def _key():
     return k
 
 
-def transport(cfg: Config):
-    """body → 응답 dict. 재생 모드면 녹화본을 순서대로 돌려준다."""
+def transport(cfg: Config, endpoint: str = "responses"):
+    """body → 응답 dict. 재생 모드면 녹화본을 순서대로 돌려준다. endpoint: responses / decisions"""
     if cfg.replay:
         lines = [json.loads(x) for x in open(cfg.replay, encoding="utf-8") if x.strip()]
         it = iter(lines)
@@ -85,7 +92,7 @@ def transport(cfg: Config):
 
     def call(body):
         import urllib.request
-        req = urllib.request.Request("https://api.openai.com/v1/responses", data=json.dumps(body).encode(),
+        req = urllib.request.Request(f"https://api.openai.com/v1/{endpoint}", data=json.dumps(body).encode(),
                                      headers={"Authorization": "Bearer " + _key(), "Content-Type": "application/json"})
         try:
             resp = json.load(urllib.request.urlopen(req, timeout=300))
@@ -94,7 +101,7 @@ def transport(cfg: Config):
         if cfg.record:
             with open(cfg.record, "a", encoding="utf-8") as f:
                 slim = {k: v for k, v in body.items() if k != "instructions"}
-                f.write(json.dumps({"request": _strip_images(slim), "response": resp}, ensure_ascii=False) + "\n")
+                f.write(json.dumps({"endpoint": endpoint, "request": _strip_images(slim), "response": resp}, ensure_ascii=False) + "\n")
         return resp
     return call
 

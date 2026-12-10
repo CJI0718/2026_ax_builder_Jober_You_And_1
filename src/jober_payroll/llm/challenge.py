@@ -152,7 +152,7 @@ def run(label="", only=None):
         row = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "label": label, "case": tag, "desc": desc,
                "file": os.path.basename(path), "truth_n": len(tr) if has_truth else None, **sc,
                "sec": round(time.time() - t0, 1),
-               "llm": {k: llm.get(k) for k in ("source", "model", "turns", "tool_calls", "tokens_in", "tokens_out",
+               "llm": {k: llm.get(k) for k in ("source", "mode", "solved_by", "model", "turns", "tool_calls", "tokens_in", "tokens_out",
                                                "tokens_reasoning", "images", "tries", "stop", "log")}}
         rows.append(row)
         os.makedirs(os.path.dirname(LOG), exist_ok=True)
@@ -173,7 +173,8 @@ def _ledger(row):
         text += head
     l = row["llm"]
     text += (f"| {row['at']} | {row['label']} | {row['case']} | {row['n']}/{row['truth_n'] or '-'} | {row['검산통과']} | "
-             f"{row['금액일치']} | {row['항목명일치']} | {row['틀린확정']} | {row['확정']}·{row['보류']} | {l.get('source') or '-'} | "
+             f"{row['금액일치']} | {row['항목명일치']} | {row['틀린확정']} | {row['확정']}·{row['보류']} | {l.get('source') or '-'}"
+             f"{('·' + str(l.get('solved_by'))) if l.get('solved_by') else ''} | "
              f"{l.get('turns') or 0}·{l.get('tool_calls') or 0}·{l.get('images') or 0} | "
              f"{l.get('tokens_in') or 0:,}/{l.get('tokens_out') or 0:,} | {row['sec']} | {(l.get('stop') or '-')[:30]} |\n")
     open(LEDGER, "w", encoding="utf-8").write(text)

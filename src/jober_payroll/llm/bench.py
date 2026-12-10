@@ -51,7 +51,7 @@ def bench(paths, label=""):
         llm = res.llm or {}
         row = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "label": label, "file": os.path.basename(p),
                "off": off, "on": on, "sec_off": t_off, "sec_on": t_on,
-               "llm": {k: llm.get(k) for k in ("source", "model", "turns", "tool_calls", "tokens_in", "tokens_out",
+               "llm": {k: llm.get(k) for k in ("source", "mode", "solved_by", "model", "turns", "tool_calls", "tokens_in", "tokens_out",
                                                "tokens_reasoning", "images", "tries", "stop", "score", "added")},
                "log": (llm.get("log") if llm else None)}
         rows.append(row)
