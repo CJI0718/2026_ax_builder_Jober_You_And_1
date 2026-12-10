@@ -115,7 +115,7 @@ def test_agent_scripted_run_adds_records_logs_and_caches(tmp_path, monkeypatch):
     ])
     sent = []
     monkeypatch.setattr(A, "CACHE_DIR", str(tmp_path / "cache"))
-    cfg = C.Config(cache=True)
+    cfg = C.Config(cache=True, mode="react")
     res = extract_file(CASE_A)
     s = A.assist(CASE_A, res, transport=lambda b: sent.append(b) or next(script), cfg=cfg, log_dir=str(tmp_path / "runs"))
     assert s["source"] == "모델" and s["added"] == 9 and s["turns"] == 4 and s["stop"] == "react: 제출" and s["mode"] == "react"
@@ -146,7 +146,7 @@ def test_trust_flag_lets_rules_judge(tmp_path, monkeypatch):
     spec = json.dumps(_spec(), ensure_ascii=False)
     script = iter([_resp(1, _fc("submit_layout", {"spec_json": spec, "reason": "x"}, 1))])
     res = extract_file(CASE_A)
-    A.assist(CASE_A, res, transport=lambda b: next(script), cfg=C.Config(trust=True, cache=False),
+    A.assist(CASE_A, res, transport=lambda b: next(script), cfg=C.Config(trust=True, cache=False, mode="react"),
              log_dir=str(tmp_path))
     assert res.records and not any(A.TRUST_Q in r.questions for r in res.records)
 

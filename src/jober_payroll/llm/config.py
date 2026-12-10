@@ -1,7 +1,7 @@
 """LLM 보조 설정 — 전부 환경변수(또는 저장소 루트 .env, git 제외)로. 기본은 꺼짐 (docs/22).
 
 JOBER_LLM=1                켜기 (없으면 아무 것도 import·호출하지 않음)
-JOBER_LLM_MODE             react(기본: GPT ReAct) · decisions(Decisions API 객관식만) · cascade(decisions → 실패 시 react)
+JOBER_LLM_MODE             cascade(기본, 2026-12-10 잠정: decisions → 실패 시 react) · react(GPT ReAct만) · decisions(Decisions API 객관식만)
 JOBER_LLM_MODEL            기본 gpt-6.2-sol (react)
 JOBER_LLM_DECISION_MODEL   기본 gpt-6-luna (decisions)
 JOBER_LLM_EFFORT           reasoning effort (기본 medium)
@@ -48,7 +48,7 @@ def enabled() -> bool:
 @dataclass
 class Config:
     model: str = "gpt-6.2-sol"
-    mode: str = "react"
+    mode: str = "cascade"      # 2026-12-10 잠정 결정 (docs/05·23)
     decision_model: str = "gpt-6-luna"
     dec_tries: int = 3          # decisions: 구조 후보를 몇 개까지 칸 질문으로 시험할지 (칸 요청 = 후보 수)
     effort: str = "medium"
@@ -64,7 +64,7 @@ class Config:
 
 
 def load() -> Config:
-    return Config(model=_env("JOBER_LLM_MODEL", "gpt-6.2-sol"), mode=_env("JOBER_LLM_MODE", "react"),
+    return Config(model=_env("JOBER_LLM_MODEL", "gpt-6.2-sol"), mode=_env("JOBER_LLM_MODE", "cascade"),
                   decision_model=_env("JOBER_LLM_DECISION_MODEL", "gpt-6-luna"),
                   dec_tries=int(_env("JOBER_LLM_DEC_TRIES", 3)), effort=_env("JOBER_LLM_EFFORT", "medium"),
                   max_turns=int(_env("JOBER_LLM_MAX_TURNS", 12)), max_tools=int(_env("JOBER_LLM_MAX_TOOLS", 24)),
