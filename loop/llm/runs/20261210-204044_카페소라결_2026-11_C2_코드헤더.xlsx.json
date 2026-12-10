@@ -1,0 +1,695 @@
+{
+ "summary": {
+  "file": "카페소라결_2026-11_C2_코드헤더.xlsx",
+  "fingerprint": "eddadc1b0bdf7a52",
+  "model": "gpt-6.2-sol",
+  "trigger": "0명",
+  "rule_n": 0,
+  "at": "2026-12-10 20:40:06",
+  "source": "모델",
+  "turns": 7,
+  "tool_calls": 8,
+  "tokens_in": 16704,
+  "tokens_out": 1870,
+  "tokens_reasoning": 41,
+  "images": 0,
+  "tries": 3,
+  "stop": "제출",
+  "reason": "PAY_EXPORT의 2행이 코드 헤더이고 3~7행이 직원별 1행 데이터다. 9~24행은 코드 범례로, 이를 근거로 15개 원본 코드에 표준 항목을 대응시켰다. 직원 5명 모두 지급·공제 합계 및 실지급액 검산이 일치했다. 수당 산정 시간이 원본에 없는 4명은 보류다.",
+  "seconds": 38.1,
+  "n": 5,
+  "sums_ok": 5,
+  "confirmed": 1,
+  "score": 0.6,
+  "seconds_total": 38.1,
+  "adopted": true,
+  "added": 5,
+  "confirmed_in_eval": 1,
+  "log": "20261210-204044_카페소라결_2026-11_C2_코드헤더.xlsx.json"
+ },
+ "spec": {
+  "views": [
+   "grid:PAY_EXPORT"
+  ],
+  "block_height": 1,
+  "first_data_row": 3,
+  "last_data_row": 7,
+  "header_row": 2,
+  "fields": [
+   {
+    "dr": 0,
+    "c": 1,
+    "label": "EMP_NM",
+    "role": "id",
+    "std": "성명"
+   },
+   {
+    "dr": 0,
+    "c": 2,
+    "label": "BIRTH",
+    "role": "id",
+    "std": "생년월일"
+   },
+   {
+    "dr": 0,
+    "c": 3,
+    "label": "P01",
+    "role": "pay",
+    "std": "기본급"
+   },
+   {
+    "dr": 0,
+    "c": 4,
+    "label": "P02",
+    "role": "pay",
+    "std": "주휴수당"
+   },
+   {
+    "dr": 0,
+    "c": 5,
+    "label": "P03",
+    "role": "pay",
+    "std": "연장근로수당"
+   },
+   {
+    "dr": 0,
+    "c": 6,
+    "label": "P04",
+    "role": "pay",
+    "std": "식대"
+   },
+   {
+    "dr": 0,
+    "c": 7,
+    "label": "PAY_TOT",
+    "role": "gross",
+    "std": "지급총액"
+   },
+   {
+    "dr": 0,
+    "c": 8,
+    "label": "D01",
+    "role": "ded",
+    "std": "국민연금"
+   },
+   {
+    "dr": 0,
+    "c": 9,
+    "label": "D02",
+    "role": "ded",
+    "std": "건강보험"
+   },
+   {
+    "dr": 0,
+    "c": 10,
+    "label": "D03",
+    "role": "ded",
+    "std": "장기요양보험"
+   },
+   {
+    "dr": 0,
+    "c": 11,
+    "label": "D04",
+    "role": "ded",
+    "std": "고용보험"
+   },
+   {
+    "dr": 0,
+    "c": 12,
+    "label": "D05",
+    "role": "ded",
+    "std": "소득세"
+   },
+   {
+    "dr": 0,
+    "c": 13,
+    "label": "D06",
+    "role": "ded",
+    "std": "지방소득세"
+   },
+   {
+    "dr": 0,
+    "c": 14,
+    "label": "DED_TOT",
+    "role": "dedtot",
+    "std": "공제총액"
+   },
+   {
+    "dr": 0,
+    "c": 15,
+    "label": "NET_AMT",
+    "role": "net",
+    "std": "실지급액"
+   }
+  ]
+ },
+ "eval": {
+  "ok": true,
+  "n": 5,
+  "confirmed": 1,
+  "sums_ok": 5,
+  "records": [
+   {
+    "name": "하현빈",
+    "row": "'PAY_EXPORT'!A3",
+    "status": "보류",
+    "period": "2026-11",
+    "workplace": "카페소라결",
+    "items": 10,
+    "failed_checks": [],
+    "questions": [
+     "P03 167,652원의 계산방법 근거(시간)가 원본에 없음"
+    ]
+   },
+   {
+    "name": "박나우",
+    "row": "'PAY_EXPORT'!A4",
+    "status": "보류",
+    "period": "2026-11",
+    "workplace": "카페소라결",
+    "items": 10,
+    "failed_checks": [],
+    "questions": [
+     "P02 247,680원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)"
+    ]
+   },
+   {
+    "name": "김영우",
+    "row": "'PAY_EXPORT'!A5",
+    "status": "보류",
+    "period": "2026-11",
+    "workplace": "카페소라결",
+    "items": 10,
+    "failed_checks": [],
+    "questions": [
+     "P02 165,120원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)"
+    ]
+   },
+   {
+    "name": "민하석",
+    "row": "'PAY_EXPORT'!A6",
+    "status": "확정",
+    "period": "2026-11",
+    "workplace": "카페소라결",
+    "items": 10,
+    "failed_checks": [],
+    "questions": []
+   },
+   {
+    "name": "윤동우",
+    "row": "'PAY_EXPORT'!A7",
+    "status": "보류",
+    "period": "2026-11",
+    "workplace": "카페소라결",
+    "items": 10,
+    "failed_checks": [],
+    "questions": [
+     "P02 316,800원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)"
+    ]
+   }
+  ],
+  "skipped": [
+   "grid:PAY_EXPORT: 'PAY_EXPORT' 23행: 'BIRTH' 줄에 금액이 하나도 없음 — 직원 행으로 보지 않음"
+  ],
+  "errors": [],
+  "score": 0.6
+ },
+ "tries": [
+  {
+   "spec": {
+    "view": "grid:PAY_EXPORT",
+    "header_row": 2,
+    "data_rows": [
+     3,
+     4,
+     5,
+     6,
+     7
+    ],
+    "columns": [
+     {
+      "col": 1,
+      "role": "id",
+      "std": "성명"
+     },
+     {
+      "col": 2,
+      "role": "id",
+      "std": "생년월일"
+     },
+     {
+      "col": 3,
+      "role": "pay",
+      "std": "기본급"
+     },
+     {
+      "col": 4,
+      "role": "pay",
+      "std": "주휴수당"
+     },
+     {
+      "col": 5,
+      "role": "pay",
+      "std": "연장근로수당"
+     },
+     {
+      "col": 6,
+      "role": "pay",
+      "std": "식대"
+     },
+     {
+      "col": 7,
+      "role": "gross",
+      "std": "지급총액"
+     },
+     {
+      "col": 8,
+      "role": "ded",
+      "std": "국민연금"
+     },
+     {
+      "col": 9,
+      "role": "ded",
+      "std": "건강보험"
+     },
+     {
+      "col": 10,
+      "role": "ded",
+      "std": "장기요양보험"
+     },
+     {
+      "col": 11,
+      "role": "ded",
+      "std": "고용보험"
+     },
+     {
+      "col": 12,
+      "role": "ded",
+      "std": "소득세"
+     },
+     {
+      "col": 13,
+      "role": "ded",
+      "std": "지방소득세"
+     },
+     {
+      "col": 14,
+      "role": "dedtot",
+      "std": "공제총액"
+     },
+     {
+      "col": 15,
+      "role": "net",
+      "std": "실지급액"
+     }
+    ]
+   },
+   "eval": {
+    "ok": false,
+    "spec_errors": "views: 보기 id 목록이 필요; block_height: 1~30 정수; first_data_row: 1 이상 정수; fields: 비어 있음; 성명 칸(role=id, std=성명)이 정확히 1개여야 함 (지금 0개)"
+   }
+  },
+  {
+   "spec": {
+    "views": [
+     "grid:PAY_EXPORT"
+    ],
+    "block_height": 1,
+    "first_data_row": 3,
+    "last_data_row": 7,
+    "header_row": 2,
+    "fields": [
+     {
+      "col": 1,
+      "role": "id",
+      "std": "성명"
+     },
+     {
+      "col": 2,
+      "role": "id",
+      "std": "생년월일"
+     },
+     {
+      "col": 3,
+      "role": "pay",
+      "std": "기본급"
+     },
+     {
+      "col": 4,
+      "role": "pay",
+      "std": "주휴수당"
+     },
+     {
+      "col": 5,
+      "role": "pay",
+      "std": "연장근로수당"
+     },
+     {
+      "col": 6,
+      "role": "pay",
+      "std": "식대"
+     },
+     {
+      "col": 7,
+      "role": "gross",
+      "std": "지급총액"
+     },
+     {
+      "col": 8,
+      "role": "ded",
+      "std": "국민연금"
+     },
+     {
+      "col": 9,
+      "role": "ded",
+      "std": "건강보험"
+     },
+     {
+      "col": 10,
+      "role": "ded",
+      "std": "장기요양보험"
+     },
+     {
+      "col": 11,
+      "role": "ded",
+      "std": "고용보험"
+     },
+     {
+      "col": 12,
+      "role": "ded",
+      "std": "소득세"
+     },
+     {
+      "col": 13,
+      "role": "ded",
+      "std": "지방소득세"
+     },
+     {
+      "col": 14,
+      "role": "dedtot",
+      "std": "공제총액"
+     },
+     {
+      "col": 15,
+      "role": "net",
+      "std": "실지급액"
+     }
+    ]
+   },
+   "eval": {
+    "ok": false,
+    "spec_errors": "fields[0]: dr은 0~block_height-1; fields[0]: c는 1 이상 열 번호; fields[0]: label(원본 헤더 글자)이 필요; fields[1]: dr은 0~block_height-1; fields[1]: c는 1 이상 열 번호; fields[1]: label(원본 헤더 글자)이 필요; fields[2]: dr은 0~block_height-1; fields[2]: c는 1 이상 열 번호; fields[2]: label(원본 헤더 글자)이 필요; fields[3]: dr은 0~block_height-1; fields[3]: c는 1 이상 열 번호; fields[3]: label(원본 헤더 글자)이 필요; fields[4]: dr은 0~block_height-1; fields[4]: c는 1 이상 열 번호; fields[4]: label(원본 헤더 글자)이 필요; fields[5]: dr은 0~block_height-1; fields[5]: c는 1 이상 열 번호; fields[5]: label(원본 헤더 글자)이 필요; fields[6]: dr은 0~block_height-1; fields[6]: c는 1 이상 열 번호; fields[6]: label(원본 헤더 글자)이 필요; fields[7]: dr은 0~block_height-1; fields[7]: c는 1 이상 열 번호; fields[7]: label(원본 헤더 글자)이 필요; fields[8]: dr은 0~block_height-1; fields[8]: c는 1 이상 열 번호; fields[8]: label(원본 헤더 글자)이 필요; fields[9]: dr은 0~block_height-1; fields[9]: c는 1 이상 열 번호; fields[9]: label(원본 헤더 글자)이 필요; fields[10]: dr은 0~block_height-1; fields[10]: c는 1 이상 열 번호; fields[10]: label(원본 헤더 글자)이 필요; fields[11]: dr은 0~block_height-1; fields[11]: c는 1 이상 열 번호; fields[11]: label(원본 헤더 글자)이 필요; fields[12]: dr은 0~block_height-1; fields[12]: c는 1 이상 열 번호; fields[12]: label(원본 헤더 글자)이 필요; fields[13]: dr은 0~block_height-1; fields[13]: c는 1 이상 열 번호; fields[13]: label(원본 헤더 글자)이 필요; fields[14]: dr은 0~block_height-1; fields[14]: c는 1 이상 열 번호; fields[14]: label(원본 헤더 글자)이 필요"
+   }
+  },
+  {
+   "spec": {
+    "views": [
+     "grid:PAY_EXPORT"
+    ],
+    "block_height": 1,
+    "first_data_row": 3,
+    "last_data_row": 7,
+    "header_row": 2,
+    "fields": [
+     {
+      "dr": 0,
+      "c": 1,
+      "label": "EMP_NM",
+      "role": "id",
+      "std": "성명"
+     },
+     {
+      "dr": 0,
+      "c": 2,
+      "label": "BIRTH",
+      "role": "id",
+      "std": "생년월일"
+     },
+     {
+      "dr": 0,
+      "c": 3,
+      "label": "P01",
+      "role": "pay",
+      "std": "기본급"
+     },
+     {
+      "dr": 0,
+      "c": 4,
+      "label": "P02",
+      "role": "pay",
+      "std": "주휴수당"
+     },
+     {
+      "dr": 0,
+      "c": 5,
+      "label": "P03",
+      "role": "pay",
+      "std": "연장근로수당"
+     },
+     {
+      "dr": 0,
+      "c": 6,
+      "label": "P04",
+      "role": "pay",
+      "std": "식대"
+     },
+     {
+      "dr": 0,
+      "c": 7,
+      "label": "PAY_TOT",
+      "role": "gross",
+      "std": "지급총액"
+     },
+     {
+      "dr": 0,
+      "c": 8,
+      "label": "D01",
+      "role": "ded",
+      "std": "국민연금"
+     },
+     {
+      "dr": 0,
+      "c": 9,
+      "label": "D02",
+      "role": "ded",
+      "std": "건강보험"
+     },
+     {
+      "dr": 0,
+      "c": 10,
+      "label": "D03",
+      "role": "ded",
+      "std": "장기요양보험"
+     },
+     {
+      "dr": 0,
+      "c": 11,
+      "label": "D04",
+      "role": "ded",
+      "std": "고용보험"
+     },
+     {
+      "dr": 0,
+      "c": 12,
+      "label": "D05",
+      "role": "ded",
+      "std": "소득세"
+     },
+     {
+      "dr": 0,
+      "c": 13,
+      "label": "D06",
+      "role": "ded",
+      "std": "지방소득세"
+     },
+     {
+      "dr": 0,
+      "c": 14,
+      "label": "DED_TOT",
+      "role": "dedtot",
+      "std": "공제총액"
+     },
+     {
+      "dr": 0,
+      "c": 15,
+      "label": "NET_AMT",
+      "role": "net",
+      "std": "실지급액"
+     }
+    ]
+   },
+   "eval": {
+    "ok": true,
+    "n": 5,
+    "confirmed": 1,
+    "sums_ok": 5,
+    "records": [
+     {
+      "name": "하현빈",
+      "row": "'PAY_EXPORT'!A3",
+      "status": "보류",
+      "period": "2026-11",
+      "workplace": "카페소라결",
+      "items": 10,
+      "failed_checks": [],
+      "questions": [
+       "P03 167,652원의 계산방법 근거(시간)가 원본에 없음"
+      ]
+     },
+     {
+      "name": "박나우",
+      "row": "'PAY_EXPORT'!A4",
+      "status": "보류",
+      "period": "2026-11",
+      "workplace": "카페소라결",
+      "items": 10,
+      "failed_checks": [],
+      "questions": [
+       "P02 247,680원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)"
+      ]
+     },
+     {
+      "name": "김영우",
+      "row": "'PAY_EXPORT'!A5",
+      "status": "보류",
+      "period": "2026-11",
+      "workplace": "카페소라결",
+      "items": 10,
+      "failed_checks": [],
+      "questions": [
+       "P02 165,120원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)"
+      ]
+     },
+     {
+      "name": "민하석",
+      "row": "'PAY_EXPORT'!A6",
+      "status": "확정",
+      "period": "2026-11",
+      "workplace": "카페소라결",
+      "items": 10,
+      "failed_checks": [],
+      "questions": []
+     },
+     {
+      "name": "윤동우",
+      "row": "'PAY_EXPORT'!A7",
+      "status": "보류",
+      "period": "2026-11",
+      "workplace": "카페소라결",
+      "items": 10,
+      "failed_checks": [],
+      "questions": [
+       "P02 316,800원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)"
+      ]
+     }
+    ],
+    "skipped": [
+     "grid:PAY_EXPORT: 'PAY_EXPORT' 23행: 'BIRTH' 줄에 금액이 하나도 없음 — 직원 행으로 보지 않음"
+    ],
+    "errors": [],
+    "score": 0.6
+   }
+  }
+ ],
+ "trace": [
+  {
+   "turn": 1,
+   "tool": "list_views",
+   "args": {},
+   "out": "[{\"view\": \"grid:PAY_EXPORT\", \"rows\": 24, \"cols\": 15, \"context\": [], \"head\": [\"카페소라결 성수 급여대장 (귀속 \", \"EMP_NM | BIRTH | P01 | P02 | P03 | P04 | PAY_TOT | D01 | D02 | D03 | D04 | D05 | D06 | DED_TOT | NET_AMT\", \"하현빈 | 80.10.03 | 2920000 | 0 | 167652 | 200000 | 3287652 | 146630 | 110970 | 14580 | 27780 | 83250 | 8320 | 391530 | 2896122\"]}]"
+  },
+  {
+   "turn": 2,
+   "tool": "show_view",
+   "args": {
+    "view": "grid:PAY_EXPORT",
+    "r0": 0,
+    "r1": 24,
+    "c0": 0,
+    "c1": 15
+   },
+   "out": "[grid:PAY_EXPORT] 24행×15열, 표시 0-24행 0-15열. 형식: 행번호: (열)값\n1: (1)카페소라결 성수 급여대장 (귀속 2026-1\n2: (1)EMP_NM  (2)BIRTH  (3)P01  (4)P02  (5)P03  (6)P04  (7)PAY_TOT  (8)D01  (9)D02  (10)D03  (11)D04  (12)D05  (13)D06  (14)DED_TOT  (15)NET_AMT\n3: (1)하현빈  (2)80.10.03  (3)2920000  (4)0  (5)167652  (6)200000  (7)3287652  (8)146630  (9)110970  (10)14580  (11)27780  (12)83250  (13)8320  (14)391530  (15)2896122\n4: (1)박나우  (2)03.09.05  (3)1315800  (4)247680  (5)0  (6)100000  (7)1663480  (8)74240  (9)56180  (10)7380  (11)14070  (12)12970  (13)1290  (14)166130  (15)1497350\n5: (1)김영우  (2)99.02.22  (3)933960  (4)165120  (5)0  (6)0  (7)1099080  (8)52200  (9)39500  (10)5190  (11)9890  (12)1000  (13)100  (14)107880  (15)991200\n6: (1)민하석  (2)05.05.06  (3)614040  (4)0  (5)0  (6)0  (7)614040  (8)0  (9)0  (10)0  (11)0  (12)0  (13)0  (14)0  (15)614040\n7: (1)윤동우  (2)02.03.18  (3)1672000  (4)316800  (5)0  (6)100000  (7)2088800  (8)94430  (9)71460  (10)9380  (11)17890  (12)23930  (13)2390  (14)219480  (15)1869320\n8: \n9: (1)[코드 범례]\n10: (1)P01  (2)기본급\n11: (1)P02  (2)주휴수당\n12: (1)P03  (2)연장근로수당\n13: (1)P04  (2)식대\n14: (1)D01  (2)국민연금\n15: (1)D02  (2)건강보험\n16: (1)D03  (2)장기요양보험\n17: (1)D04  (2)고용보험\n18: (1)D05  (2)소득세\n19: (1)D06  (2)지방소득세\n20: (1)PAY_TOT  (2)지급 합계\n21: (1)DED_TOT  (2)공제 합계\n22: (1)NET_AMT  (2)차인 지급액\n23: (1)EMP_NM  (2)사원 이름\n24: (1)BIRTH  (2)생년월일"
+  },
+  {
+   "turn": 2,
+   "tool": "lookup_header",
+   "args": {
+    "texts": [
+     "EMP_NM",
+     "BIRTH",
+     "P01",
+     "P02",
+     "P03",
+     "P04",
+     "PAY_TOT",
+     "D01",
+     "D02",
+     "D03",
+     "D04",
+     "D05",
+     "D06",
+     "DED_TOT",
+     "NET_AMT"
+    ]
+   },
+   "out": "{\"EMP_NM\": null, \"BIRTH\": {\"role\": \"id\", \"std\": \"생년월일\"}, \"P01\": null, \"P02\": null, \"P03\": null, \"P04\": null, \"PAY_TOT\": null, \"D01\": null, \"D02\": null, \"D03\": null, \"D04\": null, \"D05\": null, \"D06\": null, \"DED_TOT\": null, \"NET_AMT\": {\"role\": \"net\", \"std\": \"실지급액\"}}"
+  },
+  {
+   "turn": 3,
+   "tool": "lookup_header",
+   "args": {
+    "texts": [
+     "기본급",
+     "주휴수당",
+     "연장근로수당",
+     "식대",
+     "국민연금",
+     "건강보험",
+     "장기요양보험",
+     "고용보험",
+     "소득세",
+     "지방소득세",
+     "지급 합계",
+     "공제 합계",
+     "차인 지급액",
+     "사원 이름",
+     "생년월일"
+    ]
+   },
+   "out": "{\"기본급\": {\"role\": \"pay\", \"std\": \"기본급\"}, \"주휴수당\": {\"role\": \"pay\", \"std\": \"주휴수당\"}, \"연장근로수당\": {\"role\": \"pay\", \"std\": \"연장근로수당\"}, \"식대\": {\"role\": \"pay\", \"std\": \"식대\"}, \"국민연금\": {\"role\": \"ded\", \"std\": \"국민연금\"}, \"건강보험\": {\"role\": \"ded\", \"std\": \"건강보험\"}, \"장기요양보험\": {\"role\": \"ded\", \"std\": \"장기요양보험\"}, \"고용보험\": {\"role\": \"ded\", \"std\": \"고용보험\"}, \"소득세\": {\"role\": \"ded\", \"std\": \"소득세\"}, \"지방소득세\": {\"role\": \"ded\", \"std\": \"지방소득세\"}, \"지급 합계\": {\"role\": \"gross\", \"std\": \"지급총액\"}, \"공제 합계\": {\"role\": \"dedtot\", \"std\": \"공제총액\"}, \"차인 지급액\": {\"role\": \"net\", \"std\": \"실지급액\"}, \"사원 이름\": {\"role\": \"id\", \"std\": \"성명\"}, \"생년월일\": {\"role\": \"id\", \"std\": \"생년월일\"}}"
+  },
+  {
+   "turn": 4,
+   "tool": "try_layout",
+   "args": {
+    "spec_json": "{\"view\":\"grid:PAY_EXPORT\",\"header_row\":2,\"data_rows\":[3,4,5,6,7],\"columns\":[{\"col\":1,\"role\":\"id\",\"std\":\"성명\"},{\"col\":2,\"role\":\"id\",\"std\":\"생년월일\"},{\"col\":3,\"role\":\"pay\",\"std\":\"기본급\"},{\"col\":4,\"role\":\"pay\",\"std\":\"주휴수당\"},{\"col\":5,\"role\":\"pay\",\"std\":\"연장근로수당\"},{\"col\":6,\"role\":\"pay\",\"std\":\"식대\"},{\"col\":7,\"role\":\"gross\",\"std\":\"지급총액\"},{\"col\":8,\"role\":\"ded\",\"std\":\"국민연금\"},{\"col\":9,\"role\":\"ded\",\"std\":\"건강보험\"},{\"col\":10,\"role\":\"ded\",\"std\":\"장기요양보험\"},{\"col\":11,\"role\":\"ded\",\"std\":\"고용보험\"},{\"col\":12,\"role\":\"ded\",\"std\":\"소득세\"},{\"col\":13,\"role\":\"ded\",\"std\":\"지방소득세\"},{\"col\":14,\"role\":\"dedtot\",\"std\":\"공제총액\"},{\"col\":15,\"role\":\"net\",\"std\":\"실지급액\"}]}"
+   },
+   "out": "{\"ok\": false, \"spec_errors\": \"views: 보기 id 목록이 필요; block_height: 1~30 정수; first_data_row: 1 이상 정수; fields: 비어 있음; 성명 칸(role=id, std=성명)이 정확히 1개여야 함 (지금 0개)\"}"
+  },
+  {
+   "turn": 5,
+   "tool": "try_layout",
+   "args": {
+    "spec_json": "{\"views\":[\"grid:PAY_EXPORT\"],\"block_height\":1,\"first_data_row\":3,\"last_data_row\":7,\"header_row\":2,\"fields\":[{\"col\":1,\"role\":\"id\",\"std\":\"성명\"},{\"col\":2,\"role\":\"id\",\"std\":\"생년월일\"},{\"col\":3,\"role\":\"pay\",\"std\":\"기본급\"},{\"col\":4,\"role\":\"pay\",\"std\":\"주휴수당\"},{\"col\":5,\"role\":\"pay\",\"std\":\"연장근로수당\"},{\"col\":6,\"role\":\"pay\",\"std\":\"식대\"},{\"col\":7,\"role\":\"gross\",\"std\":\"지급총액\"},{\"col\":8,\"role\":\"ded\",\"std\":\"국민연금\"},{\"col\":9,\"role\":\"ded\",\"std\":\"건강보험\"},{\"col\":10,\"role\":\"ded\",\"std\":\"장기요양보험\"},{\"col\":11,\"role\":\"ded\",\"std\":\"고용보험\"},{\"col\":12,\"role\":\"ded\",\"std\":\"소득세\"},{\"col\":13,\"role\":\"ded\",\"std\":\"지방소득세\"},{\"col\":14,\"role\":\"dedtot\",\"std\":\"공제총액\"},{\"col\":15,\"role\":\"net\",\"std\":\"실지급액\"}]}"
+   },
+   "out": "{\"ok\": false, \"spec_errors\": \"fields[0]: dr은 0~block_height-1; fields[0]: c는 1 이상 열 번호; fields[0]: label(원본 헤더 글자)이 필요; fields[1]: dr은 0~block_height-1; fields[1]: c는 1 이상 열 번호; fields[1]: label(원본 헤더 글자)이 필요; fields[2]: dr은 0~block_height-1; fields[2]: c는 1 이상 열 번호; fields[2]: label(원본 헤더 글자)이 필요; fields[3]: dr은 0~block_height-1; fields[3]: c는 1 이상 열 번호; fields[3]: label(원본 헤더 글자)이 필요; fields[4]: dr은 0~block_height-1; fields[4]: c는 1 이상 열 번호; fields[4]: label(원본 헤더 글자)이 필요; fields[5]: dr은 0~block_height-1; fields[5]: c는 1 이상 열 번호; fields[5]: label(원본 헤더 글자)이 필요; fields[6]: dr은 0~block_height-1; fields[6]: c는 1 이상 열 번호; fields[6]: label(원본 헤더 글자)이 필요; fields[7]: dr은 0~block_height-1; fields[7]: c는 1 이상 열 번호; fields[7]: label(원본 헤더 글자)이 필요; fields[8]: dr은 0~block_height-1; fields[8]: c는 1 이상 열 번호; fields[8]: label(원본 헤더 글자)이 필요; fields[9]: dr은 0~block_height-1; fields[9]: c는 1 이상 열 번호; fields[9]: label(원본 헤더 글자)이 필요; fields[10]: dr은 0~block_height-1; fields[10]: c는 1 이상 열 번호; fields[10]: label(원본 헤더 글자)이 필요; fields[11]: dr은 0~block_height-1; fields[11]: c는 1 이상 열 번호; fields[11]: label(원본 헤더 글자)이 필요; fields[12]: dr은 0~block_height-1; fields[12]: c는 1 이상 열 번호; fields[12]: label(원본 헤더 글자)이 필요; fields[13]: dr은 0~block_height-1; fields[13]: c는 1 이상 열 번호; fields[13]: label(원본 헤더 글자)이 필요; fields[14]: dr은 0~block_height-1; fields[14]: c는 1 이상 열 번호; fields[14]: label(원본 헤더 글자)이 필요\"}"
+  },
+  {
+   "turn": 6,
+   "tool": "try_layout",
+   "args": {
+    "spec_json": "{\"views\":[\"grid:PAY_EXPORT\"],\"block_height\":1,\"first_data_row\":3,\"last_data_row\":7,\"header_row\":2,\"fields\":[{\"dr\":0,\"c\":1,\"label\":\"EMP_NM\",\"role\":\"id\",\"std\":\"성명\"},{\"dr\":0,\"c\":2,\"label\":\"BIRTH\",\"role\":\"id\",\"std\":\"생년월일\"},{\"dr\":0,\"c\":3,\"label\":\"P01\",\"role\":\"pay\",\"std\":\"기본급\"},{\"dr\":0,\"c\":4,\"label\":\"P02\",\"role\":\"pay\",\"std\":\"주휴수당\"},{\"dr\":0,\"c\":5,\"label\":\"P03\",\"role\":\"pay\",\"std\":\"연장근로수당\"},{\"dr\":0,\"c\":6,\"label\":\"P04\",\"role\":\"pay\",\"std\":\"식대\"},{\"dr\":0,\"c\":7,\"label\":\"PAY_TOT\",\"role\":\"gross\",\"std\":\"지급총액\"},{\"dr\":0,\"c\":8,\"label\":\"D01\",\"role\":\"ded\",\"std\":\"국민연금\"},{\"dr\":0,\"c\":9,\"label\":\"D02\",\"role\":\"ded\",\"std\":\"건강보험\"},{\"dr\":0,\"c\":10,\"label\":\"D03\",\"role\":\"ded\",\"std\":\"장기요양보험\"},{\"dr\":0,\"c\":11,\"label\":\"D04\",\"role\":\"ded\",\"std\":\"고용보험\"},{\"dr\":0,\"c\":12,\"label\":\"D05\",\"role\":\"ded\",\"std\":\"소득세\"},{\"dr\":0,\"c\":13,\"label\":\"D06\",\"role\":\"ded\",\"std\":\"지방소득세\"},{\"dr\":0,\"c\":14,\"label\":\"DED_TOT\",\"role\":\"dedtot\",\"std\":\"공제총액\"},{\"dr\":0,\"c\":15,\"label\":\"NET_AMT\",\"role\":\"net\",\"std\":\"실지급액\"}]}"
+   },
+   "out": "{\"ok\": true, \"n\": 5, \"confirmed\": 1, \"sums_ok\": 5, \"records\": [{\"name\": \"하현빈\", \"row\": \"'PAY_EXPORT'!A3\", \"status\": \"보류\", \"period\": \"2026-11\", \"workplace\": \"카페소라결\", \"items\": 10, \"failed_checks\": [], \"questions\": [\"P03 167,652원의 계산방법 근거(시간)가 원본에 없음\"]}, {\"name\": \"박나우\", \"row\": \"'PAY_EXPORT'!A4\", \"status\": \"보류\", \"period\": \"2026-11\", \"workplace\": \"카페소라결\", \"items\": 10, \"failed_checks\": [], \"questions\": [\"P02 247,680원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)\"]}, {\"name\": \"김영우\", \"row\": \"'PAY_EXPORT'!A5\", \"status\": \"보류\", \"period\": \"2026-11\", \"workplace\": \"카페소라결\", \"items\": 10, \"failed_checks\": [], \"questions\": [\"P02 165,120원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)\"]}, {\"name\": \"민하석\", \"row\": \"'PAY_EXPORT'!A6\", \"status\": \"확정\", \"period\": \"2026-11\", \"workplace\": \"카페소라결\", \"items\": 10, \"failed_checks\": [], \"questions\": []}, {\"name\": \"윤동우\", \"row\": \"'PAY_EXPORT'!A7\", \"status\": \"보류\", \"period\": \"2026-11\", \"workplace\": \"카페소라결\", \"items\": 10, \"failed_checks\": [], \"questions\": [\"P02 316,800원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)\"]}], \"skipped\": [\"grid:PAY_EXPORT: 'PAY_EXPORT' 23행: 'BIRTH' 줄에 금액이 하나도 없음 — 직원 행으로 보지 않음\"], \"errors\": [], \"score\": 0.6}"
+  },
+  {
+   "turn": 7,
+   "tool": "submit_layout",
+   "args": {
+    "spec_json": "{\"views\":[\"grid:PAY_EXPORT\"],\"block_height\":1,\"first_data_row\":3,\"last_data_row\":7,\"header_row\":2,\"fields\":[{\"dr\":0,\"c\":1,\"label\":\"EMP_NM\",\"role\":\"id\",\"std\":\"성명\"},{\"dr\":0,\"c\":2,\"label\":\"BIRTH\",\"role\":\"id\",\"std\":\"생년월일\"},{\"dr\":0,\"c\":3,\"label\":\"P01\",\"role\":\"pay\",\"std\":\"기본급\"},{\"dr\":0,\"c\":4,\"label\":\"P02\",\"role\":\"pay\",\"std\":\"주휴수당\"},{\"dr\":0,\"c\":5,\"label\":\"P03\",\"role\":\"pay\",\"std\":\"연장근로수당\"},{\"dr\":0,\"c\":6,\"label\":\"P04\",\"role\":\"pay\",\"std\":\"식대\"},{\"dr\":0,\"c\":7,\"label\":\"PAY_TOT\",\"role\":\"gross\",\"std\":\"지급총액\"},{\"dr\":0,\"c\":8,\"label\":\"D01\",\"role\":\"ded\",\"std\":\"국민연금\"},{\"dr\":0,\"c\":9,\"label\":\"D02\",\"role\":\"ded\",\"std\":\"건강보험\"},{\"dr\":0,\"c\":10,\"label\":\"D03\",\"role\":\"ded\",\"std\":\"장기요양보험\"},{\"dr\":0,\"c\":11,\"label\":\"D04\",\"role\":\"ded\",\"std\":\"고용보험\"},{\"dr\":0,\"c\":12,\"label\":\"D05\",\"role\":\"ded\",\"std\":\"소득세\"},{\"dr\":0,\"c\":13,\"label\":\"D06\",\"role\":\"ded\",\"std\":\"지방소득세\"},{\"dr\":0,\"c\":14,\"label\":\"DED_TOT\",\"role\":\"dedtot\",\"std\":\"공제총액\"},{\"dr\":0,\"c\":15,\"label\":\"NET_AMT\",\"role\":\"net\",\"std\":\"실지급액\"}]}",
+    "reason": "PAY_EXPORT의 2행이 코드 헤더이고 3~7행이 직원별 1행 데이터다. 9~24행은 코드 범례로, 이를 근거로 15개 원본 코드에 표준 항목을 대응시켰다. 직원 5명 모두 지급·공제 합계 및 실지급액 검산이 일치했다. 수당 산정 시간이 원본에 없는 4명은 보류다."
+   },
+   "out": "받음"
+  }
+ ]
+}
