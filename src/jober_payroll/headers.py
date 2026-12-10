@@ -110,13 +110,24 @@ TOTAL_ROW_RE = re.compile(r"^(합\s*계|총\s*계|계|소\s*계)$|소계$|합계
 from .std_items import ORDINARY_ALLOWANCES as FIXED_ALLOWANCES  # noqa: E402
 
 
+# 탈부착 LLM 보조(docs/22)가 배치표를 적용하는 동안만 쓰는 '원문 그대로 → (역할, 표준명)' 덮어쓰기.
+# 평소엔 비어 있어 기존 동작과 똑같다. llm.layout.header_overrides() 컨텍스트 안에서만 채워진다.
+_OVERRIDE: dict[str, tuple[str, str]] = {}
+
+
 def lookup(text) -> tuple[str, str] | None:
+    if _OVERRIDE:
+        hit = _OVERRIDE.get(str(text or "").strip())
+        if hit:
+            return hit
     hit = _SYN.get(norm(text))
     return hit if hit else rule_lookup(text)
 
 
 def how(text) -> str | None:
-    """'사전' (동의어 사전에 그대로 있음) · '낱말' (낱말 규칙으로 맞춤) · None."""
+    """'사전' (동의어 사전에 그대로 있음) · '낱말' (낱말 규칙으로 맞춤) · '배치표' (LLM 배치표 덮어쓰기) · None."""
+    if _OVERRIDE and _OVERRIDE.get(str(text or "").strip()):
+        return "배치표"
     if _SYN.get(norm(text)):
         return "사전"
     return "낱말" if rule_lookup(text) else None

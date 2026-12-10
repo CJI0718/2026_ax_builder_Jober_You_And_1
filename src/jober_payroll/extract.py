@@ -50,6 +50,7 @@ class FileResult:
     sha: str = ""                                       # 파일 내용 지문 (ver1)
     signals: list[dict] = field(default_factory=list)   # 검토 요청본 문구 (ver1): [{text, loc}]
     origin: dict | None = None                          # 작성처(사무소) 감지 결과 (offices.detect_origin)
+    llm: dict | None = None                             # LLM 보조 요약 (docs/22, 켰을 때만)
 
 
 # ───────────────────────── 공통 도우미
@@ -576,7 +577,15 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
                 r += 1
                 continue
             if layout == "2행1인" and out and not _is_name(name_v):
-                _apply_cont(g, r, cont, out[-1][1])
+                rec_prev = out[-1][1]
+                n_cont = getattr(rec_prev, "_cont_rows", 0) + 1
+                rec_prev._cont_rows = n_cont
+                if n_cont == 2 and any(parse_amount(v).value not in (None, 0) for _, v in vals):
+                    # 2행1인인데 셋째 줄에도 금액 (docs/22 도전 세트 C1: 3행 블록을 2행으로 읽어 공제 줄을 덮어씀 → 틀린 확정).
+                    # 어느 열 정의로 읽을지 모르므로 이 직원은 보류한다 (금액은 고치지 않음)
+                    rec_prev.questions.append(f"직원 한 명이 2줄보다 긴 블록으로 보임 ({g.sheet} {r}행에도 금액) — "
+                                              "셋째 줄 이후 금액이 어느 항목인지 확인 필요")
+                _apply_cont(g, r, cont, rec_prev)
                 r += 1
                 continue
             if not _is_name(name_v):
@@ -1198,6 +1207,13 @@ def _apply_cont(g, r, cont, rec):
     for c, (role, std, raw) in cont.items():
         cell = g.cell(r, c)
         if cell is None:
+            continue
+        if role in (H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET):
+            # 둘째 줄 열이 금액 항목인데 시간으로 넣으면 공제가 근태로 둔갑한다 (docs/22 C1). 읽지 않고 보류 사유로
+            p = parse_amount(cell.value)
+            if p.value not in (None, 0):
+                rec.questions.append(f"둘째 줄의 금액 항목 '{raw}' {cell.value!r} ({cell.ref.label()})을 읽지 못함 — "
+                                     "2줄 블록의 금액 줄인지 확인 필요")
             continue
         a = _hours(cell)
         if a and a.value is not None and std:

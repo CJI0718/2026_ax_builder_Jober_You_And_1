@@ -1,0 +1,298 @@
+{
+ "views": [
+  "pdftable:p1:t0",
+  "pdftable:p2:t0",
+  "pdftable:p3:t0"
+ ],
+ "block_height": 4,
+ "first_data_row": 6,
+ "fields": [
+  {
+   "dr": 0,
+   "c": 1,
+   "role": "id",
+   "std": "No",
+   "label": "번호"
+  },
+  {
+   "dr": 0,
+   "c": 2,
+   "role": "id",
+   "std": "부서",
+   "label": "부 서"
+  },
+  {
+   "dr": 0,
+   "c": 3,
+   "role": "pay",
+   "std": "기본급",
+   "label": "기본급"
+  },
+  {
+   "dr": 0,
+   "c": 4,
+   "role": "pay",
+   "std": "식대",
+   "label": "식대"
+  },
+  {
+   "dr": 0,
+   "c": 5,
+   "role": "pay",
+   "std": "자가운전보조금",
+   "label": "차량유지비"
+  },
+  {
+   "dr": 0,
+   "c": 6,
+   "role": "pay",
+   "std": null,
+   "label": "인센티브"
+  },
+  {
+   "dr": 0,
+   "c": 7,
+   "role": "pay",
+   "std": null,
+   "label": "통신비"
+  },
+  {
+   "dr": 0,
+   "c": 8,
+   "role": "ded",
+   "std": "기타공제",
+   "label": "기타공제"
+  },
+  {
+   "dr": 0,
+   "c": 9,
+   "role": "ded",
+   "std": null,
+   "label": "사우회비"
+  },
+  {
+   "dr": 0,
+   "c": 10,
+   "role": "ded",
+   "std": "국민연금",
+   "label": "국민연금"
+  },
+  {
+   "dr": 0,
+   "c": 11,
+   "role": "ded",
+   "std": "건강보험",
+   "label": "건강보험"
+  },
+  {
+   "dr": 0,
+   "c": 12,
+   "role": "ded",
+   "std": "건강보험정산",
+   "label": "건강보험(정산)"
+  },
+  {
+   "dr": 0,
+   "c": 13,
+   "role": "gross",
+   "std": "지급총액",
+   "label": "지급총액"
+  },
+  {
+   "dr": 1,
+   "c": 2,
+   "role": "id",
+   "std": "사번",
+   "label": "사 번"
+  },
+  {
+   "dr": 1,
+   "c": 3,
+   "role": "pay",
+   "std": "상여금",
+   "label": "상여금"
+  },
+  {
+   "dr": 1,
+   "c": 4,
+   "role": "pay",
+   "std": null,
+   "label": "휴가비"
+  },
+  {
+   "dr": 1,
+   "c": 5,
+   "role": "pay",
+   "std": null,
+   "label": "명절여비"
+  },
+  {
+   "dr": 1,
+   "c": 6,
+   "role": "pay",
+   "std": "기타지급",
+   "label": "기타지급1"
+  },
+  {
+   "dr": 1,
+   "c": 7,
+   "role": "pay",
+   "std": "기타지급",
+   "label": "기타지급2"
+  },
+  {
+   "dr": 1,
+   "c": 8,
+   "role": "ded",
+   "std": "장기요양보험",
+   "label": "장기요양보험"
+  },
+  {
+   "dr": 1,
+   "c": 9,
+   "role": "ded",
+   "std": "장기요양정산",
+   "label": "장기요양보험(정산)"
+  },
+  {
+   "dr": 1,
+   "c": 10,
+   "role": "ded",
+   "std": "고용보험",
+   "label": "고용보험"
+  },
+  {
+   "dr": 1,
+   "c": 11,
+   "role": "ded",
+   "std": null,
+   "label": "고용보험(정산)"
+  },
+  {
+   "dr": 1,
+   "c": 12,
+   "role": "ded",
+   "std": "소득세",
+   "label": "소득세"
+  },
+  {
+   "dr": 1,
+   "c": 13,
+   "role": "dedtot",
+   "std": "공제총액",
+   "label": "공제총액"
+  },
+  {
+   "dr": 2,
+   "c": 2,
+   "role": "id",
+   "std": "성명",
+   "label": "성 명"
+  },
+  {
+   "dr": 2,
+   "c": 3,
+   "role": "pay",
+   "std": null,
+   "label": "Gross-up"
+  },
+  {
+   "dr": 2,
+   "c": 4,
+   "role": "pay",
+   "std": "연차미사용수당",
+   "label": "연차수당"
+  },
+  {
+   "dr": 2,
+   "c": 5,
+   "role": "pay",
+   "std": "연장근로수당",
+   "label": "연장근로수당"
+  },
+  {
+   "dr": 2,
+   "c": 6,
+   "role": "pay",
+   "std": null,
+   "label": "Gross-up 2021"
+  },
+  {
+   "dr": 2,
+   "c": 7,
+   "role": "pay",
+   "std": null,
+   "label": "특허보상금"
+  },
+  {
+   "dr": 2,
+   "c": 8,
+   "role": "ded",
+   "std": null,
+   "label": "소득세(정산)"
+  },
+  {
+   "dr": 2,
+   "c": 9,
+   "role": "ded",
+   "std": "지방소득세",
+   "label": "지방소득세"
+  },
+  {
+   "dr": 2,
+   "c": 10,
+   "role": "ded",
+   "std": null,
+   "label": "지방소득세(정산)"
+  },
+  {
+   "dr": 2,
+   "c": 11,
+   "role": "ded",
+   "std": null,
+   "label": "농특세"
+  },
+  {
+   "dr": 2,
+   "c": 12,
+   "role": "ded",
+   "std": null,
+   "label": "농특세(정산)"
+  },
+  {
+   "dr": 2,
+   "c": 13,
+   "role": "net",
+   "std": "실지급액",
+   "label": "실수령액"
+  },
+  {
+   "dr": 3,
+   "c": 2,
+   "role": "id",
+   "std": "직위",
+   "label": "직 책"
+  },
+  {
+   "dr": 3,
+   "c": 3,
+   "role": "pay",
+   "std": null,
+   "label": "직무수당"
+  },
+  {
+   "dr": 3,
+   "c": 4,
+   "role": "pay",
+   "std": "직책수당",
+   "label": "직책수당"
+  },
+  {
+   "dr": 3,
+   "c": 5,
+   "role": "pay",
+   "std": null,
+   "label": "Retention"
+  }
+ ]
+}

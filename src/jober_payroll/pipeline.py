@@ -23,6 +23,13 @@ def process_file(path: str, store=None) -> FileResult:
     """추출 → (ver1) 담당자 조치·위임 규칙 적용 → 검산·판정. 교차 대조·확인 처리는 finish()에서."""
     from .review import apply_pre, file_sha
     res = extract_file(path)
+    from .llm.config import enabled as _llm_on      # 탈부착 LLM 보조 (docs/22). 꺼져 있으면 아무것도 하지 않음
+    if _llm_on():
+        from .llm.assist import assist
+        try:
+            assist(path, res)
+        except Exception as e:                       # LLM 쪽이 실패해도 규칙 엔진 결과는 그대로
+            res.skipped.append(f"LLM 보조 실패: {type(e).__name__}: {e}")
     sha = file_sha(path)
     res.sha = sha
     for r in res.records:
