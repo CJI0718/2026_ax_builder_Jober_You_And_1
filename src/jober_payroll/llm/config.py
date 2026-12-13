@@ -10,6 +10,7 @@ JOBER_LLM_MAX_TOOLS        도구 호출 상한 (기본 24)
 JOBER_LLM_MAX_TOKENS       누적 입력+출력 토큰 상한 (기본 400000)
 JOBER_LLM_MAX_IMAGES       페이지 이미지 상한 (기본 2)
 JOBER_LLM_TRUST=1          검산 통과 시 규칙 엔진 판정대로 확정 허용 (기본: LLM 배치 표는 한 번 사람 확인 → 보류)
+JOBER_LLM_DAILY_FILES      하루에 AI로 풀 파일 수 상한 (기본 0 = 제한 없음, 프로세스가 다시 뜨면 0부터)
 JOBER_LLM_CACHE=0          배치표 캐시 끄기 (기본 켜짐: outputs/llm_cache)
 JOBER_LLM_REPLAY=경로      녹화된 응답(jsonl)으로 재생 — 네트워크 없음 (테스트용)
 JOBER_LLM_RECORD=경로      실제 호출 응답을 jsonl로 녹화
@@ -58,6 +59,7 @@ class Config:
     max_images: int = 2
     max_output_tokens: int = 16_000
     trust: bool = False
+    daily_files: int = 0
     cache: bool = True
     replay: str | None = None
     record: str | None = None
@@ -70,7 +72,7 @@ def load() -> Config:
                   max_turns=int(_env("JOBER_LLM_MAX_TURNS", 12)), max_tools=int(_env("JOBER_LLM_MAX_TOOLS", 24)),
                   max_tokens=int(_env("JOBER_LLM_MAX_TOKENS", 400_000)),
                   max_images=int(_env("JOBER_LLM_MAX_IMAGES", 2)),
-                  trust=_env("JOBER_LLM_TRUST") == "1", cache=_env("JOBER_LLM_CACHE", "1") != "0",
+                  trust=_env("JOBER_LLM_TRUST") == "1", daily_files=int(_env("JOBER_LLM_DAILY_FILES", 0)), cache=_env("JOBER_LLM_CACHE", "1") != "0",
                   replay=_env("JOBER_LLM_REPLAY"), record=_env("JOBER_LLM_RECORD"))
 
 

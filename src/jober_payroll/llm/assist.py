@@ -76,6 +76,26 @@ def _better(rule_recs, ev, llm_recs) -> bool:
 
 MIN_COVERAGE = 0.9
 
+# 앱은 조치할 때마다 모든 파일을 다시 읽는다 → 못 푼 파일로 같은 호출을 반복하지 않게 이 프로세스 동안 기억한다
+_TRIED: dict = {}      # 파일 내용 → (배치표, 평가). 성공 기준 미달이라 디스크 캐시에는 안 남긴 결과
+_DAY = {"date": "", "n": 0}
+
+
+def _blocked(cfg) -> str | None:
+    """하루 상한에 닿았으면 그 이유. 부를 거면 오늘 횟수를 1 올린다."""
+    today = time.strftime("%Y-%m-%d")
+    if _DAY["date"] != today:
+        _DAY.update(date=today, n=0)
+    if cfg.daily_files and _DAY["n"] >= cfg.daily_files:
+        return f"오늘 AI 사용 상한({cfg.daily_files}개 파일)에 닿음 — 내일 다시 시도"
+    _DAY["n"] += 1
+    return None
+
+
+def _file_key(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
 
 def _ok(ev):
     """성공 = 형식 통과 · 1명 이상 · 전원 검산 통과 · 금액 블록의 90% 이상을 직원·합계로 읽음."""
@@ -133,7 +153,18 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
         if not ev.get("ok") or not ev.get("n"):
             spec, ev = None, None    # 캐시가 안 맞으면 새로 시도
     if spec is None:
-        run, spec, ev = _solve(path, year, transport, cfg, summary)
+        key = _file_key(path)
+        if cfg.cache and key in _TRIED:
+            spec, ev = _TRIED[key]
+            summary.update(source="앞선 시도", turns=0, tool_calls=0, tokens_in=0, tokens_out=0, stop="앞서 시도한 결과")
+        else:
+            stop = _blocked(cfg)
+            if stop:
+                res.skipped.append(f"LLM 보조: {stop}")
+                return None
+            run, spec, ev = _solve(path, year, transport, cfg, summary)
+            if cfg.cache and not _ok(ev) and "호출 실패" not in summary.get("stop", ""):   # 통신 오류는 다시 시도
+                _TRIED[key] = (spec, ev)
     summary["seconds_total"] = round(time.time() - t0, 1)
     added = 0
     if spec and ev and ev.get("ok") and ev.get("n"):
