@@ -18,10 +18,12 @@ def prepare(folder: Path, samples=False):
                       JOBER_OUTPUT_DIR=str(folder))
     sys.path.insert(0, str(ROOT / "app"))
     import run
+    from pt_lab import bp
     from flask import redirect, url_for
     if Path(run.OUT).resolve() != folder.resolve():
         raise RuntimeError("이미 다른 저장소로 실행한 앱이에요. PT.cmd를 새로 열어 주세요.")
-    run.app.config.update(PT_MODE=True, MAX_CONTENT_LENGTH=32 * 1024 * 1024)
+    run.app.config.update(PT_MODE=True, PT_LAB=True, MAX_CONTENT_LENGTH=32 * 1024 * 1024)
+    run.app.register_blueprint(bp)
     run.PRELOAD_SAMPLES = samples
 
     @run.app.post("/pt/agency")
@@ -46,6 +48,11 @@ def check(run):
     c = run.app.test_client()
     require(len(run._mobile.demo_files()) == 7, "data/demo에 CSV 7개가 필요해요.")
     require("PT 모드" in c.get("/").text, "시작 화면")
+    for case, cell in (("C1", "F8"), ("C2", "O3"), ("C3", "B17"), ("C4", "I6")):
+        lab = c.get(f"/pt/compare?case={case}&issue=1").text
+        require(lab.count("검산 4/5") == 3 and f"{cell}에서 100,000원 차이" in lab, f"{case} 검산")
+    require(not run.STATE["index"], "판독 비교 후 업무함 비어 있음")
+    print("PASS  가상 엑셀 4종, 규칙과 저장 배치 2종에서 각각 실지급액 오류 1건 발견")
     require("5명에게" in c.post("/demo", data={"month": "07"}, follow_redirects=True).text, "7월 급여대장")
     require(len(run.STATE["index"]) == 5, "7월 직원 5명")
     rid = next(iter(run.STATE["index"]))
@@ -89,6 +96,7 @@ def main():
         url = f"http://127.0.0.1:{server.server_port}"
         print(f"\n자버 급여 PT  |  가상 자료 전용  |  외부 모델·메일 연결 꺼짐\n"
               f"업무 시작   {url}/?pick=1\n대리인용    {url}/admin\n모바일 비서 {url}/m\n"
+              f"판독 비교   {url}/pt/compare\n"
               f"저장 폴더   {folder}\n이 창을 열어 두세요. 끝내려면 Ctrl+C를 누르세요.\n", flush=True)
         if not args.no_browser:
             webbrowser.open_new_tab(url + "/?pick=1")

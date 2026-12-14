@@ -629,6 +629,40 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
         assert "발송 잠금을 풀었고" in page.get_by_role("status").inner_text()
         assert not page.locator(".warnbox").count()
         snap("pt-draft-confirmed")
+        page.set_viewport_size({"width": 1366, "height": 768})
+        page.goto(base + "/?pick=1")
+        page.get_by_role("link", name="판독 방식 비교").click()
+        assert page.get_by_role("link", name="업무 시작").is_visible()
+        assert not page.locator(".company-tabs").count()
+        assert page.get_by_text("검산 5/5").count() == 3
+        snap("pt-lab")
+        page.get_by_role("link", name="실지급액에 10만 원 더하기").click()
+        for i, address in enumerate(("F8", "O3", "B17", "I6")):
+            page.locator(".lab-cases a").nth(i).click()
+            assert page.get_by_text("검산 4/5").count() == 3
+            assert address + "에서 100,000원 차이" in page.locator(".lab h2").inner_text()
+            assert "2,996,122" in page.locator(".mismatch").inner_text()
+            if i == 0:
+                snap("pt-lab-error")
+            if i == 1:
+                page.locator(".lab-methods a").nth(1).click()
+                page.locator(".lab-items summary").click()
+                assert "P01 → 기본급" in page.locator(".lab-items").inner_text()
+                snap("pt-lab-codes", target=page.locator(".lab-items"))
+            if i == 2:
+                page.set_viewport_size({"width": 320, "height": 640})
+                page.locator(".lab-methods a").nth(2).click()
+                assert "ReAct" in page.locator(".lab-caption").inner_text()
+                snap("pt-lab-small", target=page.locator(".lab-equation"))
+        with page.expect_download() as downloaded:
+            page.locator(".lab-actions [download]").click()
+        assert "오류예시" in downloaded.value.suggested_filename
+        page.locator(".lab-staff a").last.click()
+        assert "계산과 실지급액이 일치" in page.locator(".lab h2").inner_text()
+        page.get_by_role("link", name="원래 금액 복원").click()
+        assert page.get_by_text("검산 5/5").count() == 3
+        snap("pt-lab-restored")
+        page.set_viewport_size({"width": 1366, "height": 768})
         if team.is_dir():
             # 이 세션은 TemporaryDirectory에서만 실행. PC에 올린 08을 휴대폰에서도 그대로 연다.
             page.goto(base + "/m")

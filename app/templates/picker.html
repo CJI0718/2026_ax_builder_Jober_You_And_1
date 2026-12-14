@@ -44,6 +44,7 @@
   <form action="{{ url_for('demo') }}" method="post" class="inline">
     <button class="btn ghost" name="month" value="07">7월 · 명세서 발송</button>
     <button class="btn ghost" name="month" value="08">8월 · 수당 확인</button>
+    {% if config.PT_LAB %}<a class="btn" href="{{ url_for('lab.show') }}">판독 방식 비교</a>{% endif %}
   </form>
 </section>
 {% endif %}
