@@ -303,6 +303,11 @@ def test_alerts_and_archive(env):
     assert "왜 묻나요" in home and "매달 주는 고정 수당이에요" in home and "남은 연차를 돈으로 준 거예요" in home
     # 남은 연차: 일수 × 1일 통상임금이 원본 금액과 맞을 때만 계산방법으로 적음
     rid = card["link"]["href"].rsplit("/", 1)[1]
+    for value in ("NaN", "Infinity", "2,5", "1e999999"):
+        pg = c.post(f"/m/annual/{rid}", data={"days": value, "daily": "25000"})
+        assert pg.status_code == 200 and "숫자로 넣어" in pg.text
+    pg = c.post(f"/m/annual/{rid}", data={"days": "4", "daily": "25000", "revision": "old"})
+    assert "급여 내역이 바뀌었어요" in pg.text
     pg = c.post(f"/m/annual/{rid}", data={"days": "3", "daily": "30000"}).get_data(as_text=True)
     assert "달라요" in pg
     c.post(f"/m/annual/{rid}", data={"days": "4", "daily": "25,000"})

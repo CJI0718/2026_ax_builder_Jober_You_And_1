@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -109,10 +110,29 @@ def parse_hours(raw) -> Parsed:
     """근로시간: 숫자, '209:00' 형식, '22일' 같은 접미사."""
     if raw is None or str(raw).strip() == "":
         return Parsed(None, "blank", "빈칸")
-    s = str(raw).strip()
-    m = re.fullmatch(r"(\d+):(\d{2})", s)
+    s = unicodedata.normalize("NFKC", str(raw)).strip()
+    m = re.fullmatch(r"(\d{1,4}):(\d{2})", s)
     if m:
         h, mi = int(m.group(1)), int(m.group(2))
+        if mi >= 60:
+            return Parsed(None, "invalid", "분은 0~59 사이여야 함")
         return Parsed(Decimal(h) + Decimal(mi) / Decimal(60), "number", "h:mm")
+    if ":" in s:
+        return Parsed(None, "invalid", "시간:분 형식을 확인")
     s2 = re.sub(r"(시간|일|h)$", "", s)
     return parse_amount(s2)
+
+
+def calendar_date(value: str, *, birth=False) -> bool:
+    """표준 날짜 문자열의 연도 범위와 실제 달력의 날짜를 함께 확인한다."""
+    if not re.fullmatch(r"(?:19|20)\d{2}-\d{2}-\d{2}", value or ""):
+        return False
+    try:
+        day = dt.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return birth or day.year >= 2000
+
+
+def valid_birth(value: str, period: str | None = None) -> bool:
+    return calendar_date(value, birth=True) and (not period or value[:7] <= period)

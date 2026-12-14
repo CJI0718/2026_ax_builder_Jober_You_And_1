@@ -10,7 +10,7 @@
 {% for r in rules %}
 <tr><td><b>{{ r.id }}</b></td><td>{{ labels.get(r.type, r.type) }}</td>
 <td class="small">{% if r.type == 'memo_item' %}{{ r.params.workplace }} · 메모에 적힌 <b>{{ r.params.std }}</b>(동의어 포함) 금액이 지급 차이와 정확히 같을 때 항목 추가
-  {% elif r.type == 'weekly_hours' %}{{ r.params.workplace }} · {{ r.params.name }}{% if r.params.birth %}({{ r.params.birth }}){% endif %} · 주 소정근로시간 <b>{{ r.params.hours }}시간</b>
+  {% elif r.type == 'weekly_hours' %}{{ r.params.workplace }} · {{ r.params.name }}{% if r.params.birth %}({{ r.params.birth }}){% endif %}{% if r.params.emp_no %} · 사번 {{ r.params.emp_no }}{% elif not r.params.birth %} · 식별 근거 없음 (적용 중지){% endif %} · 주 소정근로시간 <b>{{ r.params.hours }}시간</b>
   {% elif r.type == 'column_std' %}{{ r.params.workplace }} · 처음 보는 지급 열 <b>'{{ r.params.raw }}'</b> → <b>{{ r.params.std }}</b> (그 달 합계 검산으로 지급 항목이 확인될 때만)
   {% else %}{{ r.params|tojson }}{% endif %}</td>
 <td class="small">{{ r.by }}<br>{{ r.at[:16]|replace('T', ' ') }}</td>

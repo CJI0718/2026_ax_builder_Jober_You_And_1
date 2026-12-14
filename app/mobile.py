@@ -2099,11 +2099,14 @@ def annual(rid):
     err = None
     if request.method == "POST":
         try:
-            days = Decimal((request.form.get("days") or "").replace(",", "").strip())
-            daily = Decimal((request.form.get("daily") or "").replace(",", "").strip())
-        except Exception:
+            days = R.RV.parse_won((request.form.get("days") or "").strip().removesuffix("일"))
+            daily = R.RV.parse_won(request.form.get("daily"))
+            R.RV.check_target(rec, f"지급:{it.name_raw}", pay_only=True)
+        except ValueError:
             days = daily = None
-        if not days or not daily or days <= 0 or daily <= 0:
+        if "revision" in request.form and request.form["revision"] != R._review_revision(rec):
+            err = "급여 내역이 바뀌었어요. 현재 금액과 원본 위치를 다시 확인해 주세요."
+        elif not days or not daily or days <= 0 or daily <= 0:
             err = "미사용 일수와 1일 통상임금을 숫자로 넣어 주세요."
         elif days * daily != it.amount.value:
             err = (f"{AS.won(daily)}원 × {days}일 = {AS.won(days * daily)}원이라 급여대장 금액 {AS.won(it.amount.value)}원과 달라요. "
@@ -2124,7 +2127,7 @@ def annual(rid):
             return redirect(url_for("mobile.home"))
     return render_template("mobile_annual.html", rec=rec, it=it, amount=AS.won(it.amount.value), why=ANNUAL_WHY, err=err,
                            src=it.amount.source.short() if hasattr(it.amount.source, "short") else "", month=month_label(period),
-                           form=request.form)
+                           form=request.form, revision=R._review_revision(rec))
 
 
 @bp.route("/m/diff/<period>")
@@ -2501,7 +2504,10 @@ def handle(mst, a, g):
         basis = f"작성처 답장({rp['from']}, {rp['at'][:10]}): “{rp['text']}” — 담당자 확인"
         pick, rid = g["pick"], rec.record_id
         if pick == "ignore":
-            _internal(f"/review/{rid}/act", {"op": "ack", "code": k.code, "reason": basis})
+            if x["q"] not in rec.questions or k.code not in R.RV.ACKABLE:
+                mst.say("이전 답장과 지금 확인할 내용이 달라요. 해당 직원의 최신 자료를 다시 확인해 주세요.")
+                return
+            _internal(f"/review/{rid}/act", {"op": "ack", "code": k.code, "question": x["q"], "reason": basis})
             mst.data["asked"].pop(g["key"], None)
             R.load_all()
             mst.say(f"{x['name']} 님 건을 답장대로 처리했어요 — 명세서와 무관한 숫자. 답장 원문을 근거로 남겼어요.")

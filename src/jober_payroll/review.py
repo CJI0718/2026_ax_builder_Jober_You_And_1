@@ -22,9 +22,10 @@ import os
 import re
 import uuid
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from .headers import lookup, norm
+from .normalize import valid_birth
 from .schema import Amount, IncomeType, ItemKind, LineItem, PayrollRecord, SourceRef, Status
 from .verify import legal_checklist, memo_candidates, won
 
@@ -60,7 +61,7 @@ KINDS = [
          "왼쪽 원본에서 직원, 지급·공제 항목과 합계의 열이 맞는지 확인해 주세요. 맞으면 대조한 근거를 남기세요."),
     Kind("block_layout", r"여러 줄 급여대장 배치 확인", OWNER_STAFF, "ack", "직원별 여러 줄 대조",
          "직원 한 명의 지급·공제와 실지급액이 어느 줄까지 이어지는지 원본과 나란히 확인하세요."),
-    Kind("layout_identity", r"새 양식에서 생년월일·사번", OWNER_STAFF, "identity", "직원 식별 정보",
+    Kind("layout_identity", r"새 양식에서 생년월일·사번|생년월일 형식이 맞지", OWNER_STAFF, "identity", "직원 식별 정보",
          "직원 명부에서 생년월일을 확인한 뒤 입력하세요. 이름만으로 다른 달의 기록과 연결하지 않아요."),
     Kind("dup_name", r"같은 이름이 둘", OWNER_STAFF, "identity", "동명이인 구분",
          "생년월일을 넣어 같은 이름의 직원을 구분하면 풀립니다."),
@@ -167,19 +168,18 @@ def file_sha(path: str) -> str:
 
 
 def parse_won(text) -> Decimal:
-    """담당자 입력 금액: 쉼표·'원'·공백 제거. 숫자가 아니면 ValueError (조용히 0으로 바꾸지 않음)."""
-    s = re.sub(r"[,\s원]", "", str(text or ""))
-    if not re.fullmatch(r"-?\d+(\.\d+)?", s):
-        raise ValueError(f"금액으로 읽을 수 없어요: {text!r}")
-    return Decimal(s)
+    """직접 수정에서 잘못 놓인 쉼표나 단위 때문에 금액이 달라지지 않게 한다."""
+    s = str(text if text is not None else "").strip().removesuffix("원").strip()
+    if len(s) > 40 or not re.fullmatch(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?", s):
+        raise ValueError("금액으로 읽을 수 없어요. 123,000 또는 123000처럼 입력해 주세요.")
+    return Decimal(s.replace(",", ""))
 
 
 def parse_hours(text) -> Decimal:
-    s = re.sub(r"[,\s시간h]", "", str(text or ""))
-    try:
-        v = Decimal(s)
-    except InvalidOperation:
-        raise ValueError(f"시간으로 읽을 수 없어요: {text!r}")
+    s = re.sub(r"(시간|일|h)$", "", str(text if text is not None else "").strip()).strip()
+    if len(s) > 20 or not re.fullmatch(r"\d+(?:\.\d+)?", s):
+        raise ValueError("시간으로 읽을 수 없어요. 8 또는 8.5처럼 숫자로 입력해 주세요.")
+    v = Decimal(s)
     if v < 0 or v > 400:
         raise ValueError(f"시간 범위를 벗어났어요: {text!r}")
     return v
@@ -346,10 +346,16 @@ def _human_ref(rec, by):
 def _find_item(rec, key: str):
     """key = '지급:원본항목명' / '공제:원본항목명'."""
     kind, _, raw = key.partition(":")
-    for i in rec.items:
-        if i.kind.value == kind and i.name_raw == raw:
-            return i
-    return None
+    items = [i for i in rec.items if i.kind.value == kind and i.name_raw == raw]
+    return items[0] if len(items) == 1 else None
+
+
+def check_target(rec, key, *, pay_only=False):
+    if not pay_only and key in ("gross", "deduction_total", "net"):
+        return
+    item = _find_item(rec, key or "")
+    if item is None or (pay_only and item.kind != ItemKind.PAY):
+        raise ValueError("수정할 항목을 하나로 찾지 못했어요. 같은 이름의 열이 있는지 확인해 주세요.")
 
 
 def _set_amount(rec, target: str, value: Decimal, a: dict):
@@ -383,7 +389,7 @@ def _apply_op(rec: PayrollRecord, a: dict) -> bool:
         rec.period, rec.period_source = args["value"], f"담당자 입력 ({tag})"
     elif op == "set_birth":
         rec.employee.birth = args["value"]
-        rec.questions = [q for q in rec.questions if not q.startswith("새 양식에서 생년월일·사번")]
+        rec.questions = [q for q in rec.questions if classify(q).code not in ("layout_identity", "missing_id")]
     elif op == "set_att":
         unit = "원" if args["key"] == "시급" else ("일" if args["key"] == "근무일수" else "시간")
         rec.attendance[args["key"]] = Amount(Decimal(args["value"]), _human_ref(rec, by), unit=unit, note=tag)
@@ -450,7 +456,15 @@ def _rule_memo(rec, rule) -> bool:
 
 def _rule_weekly(rec, rule) -> bool:
     p = rule["params"]
-    if (rec.workplace, rec.employee.name, rec.employee.birth or "") != (p["workplace"], p["name"], p.get("birth") or ""):
+    e = rec.employee
+    if (rec.workplace, e.name) != (p["workplace"], p["name"]):
+        return False
+    # 이전에 이름만으로 저장한 규칙은 다른 사람에게 적용하지 않는다.
+    if not p.get("birth") and not p.get("emp_no"):
+        return False
+    if p.get("birth") and (not valid_birth(e.birth, rec.period) or e.birth != p["birth"]):
+        return False
+    if p.get("emp_no") and e.emp_no != p["emp_no"]:
         return False
     if "주근무시간" in rec.attendance:
         return False
@@ -576,6 +590,8 @@ def linked_candidates(rec: PayrollRecord) -> list[dict]:
     edited_items = [i for i in rec.items if i.amount.edit]
     if not edited_items:
         return []
+    if len({(i.kind, i.name_raw) for i in rec.items}) != len(rec.items):
+        return []  # 같은 원본 항목이 여러 번 나오면 키 하나로 합계 후보를 계산하지 않는다.
     vals = {f"{i.kind.value}:{i.name_raw}": i.amount.value for i in rec.items if i.amount.value is not None}
     out = []
     tax = next((i for i in rec.deduction_items() if i.name_std == "소득세" and i.amount.value is not None), None)
@@ -618,7 +634,8 @@ def apply_post(records: list[PayrollRecord], store: Store | None):
             keep, closed = [], False
             for q in rec.questions:
                 k = classify(q)
-                if k.code == code and k.code in ACKABLE:
+                exact = a["args"].get("question")
+                if k.code == code and k.code in ACKABLE and (q == exact if exact else code != "other"):
                     rec.resolved.append({"question": q, "reason": a["reason"], "by": a["by"], "at": a["at"],
                                          "action_id": a["id"]})
                     closed = True

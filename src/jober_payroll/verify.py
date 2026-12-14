@@ -9,6 +9,7 @@ from decimal import Decimal, ROUND_FLOOR
 from itertools import combinations
 
 from .headers import FIXED_ALLOWANCES
+from .normalize import calendar_date, valid_birth
 from .schema import Check, IncomeType, ItemKind, PayrollRecord, Status
 
 _EVID = "코드 재현 일치 — 산식 결과가 원본 금액({src})과 같음"
@@ -288,16 +289,22 @@ def judge(rec: PayrollRecord, same_name_count: int = 1):
         rec.notes.append("사업소득(3.3% 원천징수) — 근로자가 아니므로 임금명세서 대상 아님. 별도 지급명세로 처리")
         return
     e = rec.employee
-    if not e.birth and not e.emp_no:
+    if e.birth and not valid_birth(e.birth, rec.period):
+        rec.questions.append("생년월일 형식이 맞지 않거나 귀속월보다 늦음 — 직원 명부와 대조해 입력 필요")
+    elif not e.birth and not e.emp_no:
         if same_name_count > 1:
             rec.questions.append("같은 이름이 둘 이상인데 생년월일·사번이 없어 구분 불가")
         else:
             rec.notes.append("생년월일·사번 없음 — 사업장 내 동명이인이 없어 성명으로 식별")
     elif same_name_count > 1:
         rec.notes.append(f"동명이인 {same_name_count}명 — 생년월일/사번으로 구분 ({e.birth or e.emp_no})")
-    if not rec.period:
+    if rec.period and not calendar_date(rec.period + "-01"):
+        rec.questions.append("귀속월 근거 확인 필요 — 달력에 없는 귀속월")
+    elif not rec.period:
         rec.questions.append("귀속월 근거가 원본에 없음")
-    if not rec.pay_date:
+    if rec.pay_date and not calendar_date(rec.pay_date):
+        rec.questions.append("임금지급일 근거 확인 필요 — 달력에 없는 날짜")
+    elif not rec.pay_date:
         rec.questions.append("임금지급일 근거가 원본에 없음 (법정 기재사항 2)")
     if rec.workplace_source == "" or rec.workplace.startswith("("):
         rec.questions.append("사업장명 근거가 원본에 없음 — 담당자가 지정 필요")

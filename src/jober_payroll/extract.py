@@ -79,7 +79,8 @@ def _norm_birth(v) -> str | None:
     m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", s)
     if m:
         return f"{int(m.group(3)):04d}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
-    m = re.fullmatch(r"(\d{2})[.\-](\d{2})[.\-](\d{2})", s)
+    m = (re.fullmatch(r"(\d{2})[.\-/](\d{2})[.\-/](\d{2})", s)
+         or re.fullmatch(r"(\d{2})(\d{2})(\d{2})", s))
     if m:
         yy = int(m.group(1))
         cent = 2000 if yy <= DEFAULT_YEAR % 100 else 1900

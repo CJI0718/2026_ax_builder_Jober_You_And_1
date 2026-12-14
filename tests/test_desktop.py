@@ -172,3 +172,90 @@ def test_file_progress_shows_checked_totals_and_selected_method(desk):
     assert "저장된 배치표" in c.get("/c/데모카페/2026-07/files").text
     result.llm["adopted"] = False
     assert "기본 규칙 유지" in c.get("/c/데모카페/2026-07/files").text
+
+
+def test_bad_manual_inputs_leave_no_review_history(desk):
+    run, c = desk
+    upload(c, DEMO[0])
+    rid = next(iter(run.STATE["index"]))
+    for op, value, extra in [
+            ("set_pay_date", "2026-02-29", {}), ("set_period", "2026-00", {}),
+            ("set_period", "2026-13", {}), ("set_birth", "2027-02-04", {}),
+            ("set_birth", "2001-02-29", {}), ("set_hours", "NaN", {"key": "연장시간"}),
+            ("set_hours", "1e-2000", {"key": "연장시간"}),
+            ("set_amount", "10,12", {"target": "net"}), ("set_amount", "1원2", {"target": "net"}),
+            ("set_amount", "12,000", {"target": "지급:없는 열"}),
+            ("set_calc_basis", "", {"item": "공제:소득세", "text": "계약서 확인"})]:
+        page = c.post(f"/review/{rid}/act", data={"op": op, "value": value, "reason": "시험", **extra},
+                      follow_redirects=True)
+        assert page.status_code == 200 and 'class="flash err"' in page.text, (op, value)
+    assert not run.STORE.actions and not run.STORE.read_log()
+
+
+def test_old_review_cannot_overwrite_edits_or_partially_save_sums(desk):
+    run, c = desk
+    upload(c, DEMO[0])
+    rid, (_, rec) = next(iter(run.STATE["index"].items()))
+    rev = run._review_revision(rec)
+    assert rev in c.get(f"/review/{rid}").text
+    data = {"op": "set_amount", "target": "지급:식대", "value": "210,000원", "reason": "가상 자료 확인",
+            "revision": rev}
+    c.post(f"/review/{rid}/act", data=data)
+    assert len(run.STORE.actions) == 1
+    old = c.post(f"/review/{rid}/act", data={**data, "value": "220000"}, follow_redirects=True)
+    assert "다른 화면에서 내용이 바뀌어" in old.text
+    rec = run.STATE["index"][rid][1]
+    candidates = run.RV.linked_candidates(rec)
+    assert [row["target"] for row in candidates] == ["gross", "net"]
+    current = {"op": "apply_linked", "revision": run._review_revision(rec), "pick": ["0", "1"]}
+    for i, row in enumerate(candidates):
+        current[f"t{i}"] = row["target"]
+        current[f"v{i}"] = str(row["new"])
+    for val in ("NaN", "100"):
+        page = c.post(f"/review/{rid}/act", data={**current, "v1": val}, follow_redirects=True)
+        assert 'class="flash err"' in page.text
+        assert len(run.STORE.actions) == 1
+    c.post(f"/review/{rid}/act", data=current)
+    assert len(run.STORE.actions) == 3
+    assert run.STATE["index"][rid][1].net.value == rec.net.value + 10000
+    another = list(run.STATE["index"])[1]
+    c.post(f"/review/{another}/undo/" + run.STORE.actions[0]["id"])
+    assert len(run.STORE.actions) == 3
+
+
+def test_invalid_identity_held_until_valid_input(desk):
+    run, c = desk
+    raw = DEMO[0].read_bytes().replace(b"80.10.03", b"1999-02-29").replace(b"03.09.05", b"030905")
+    c.post("/upload", data={"file": (io.BytesIO(raw), "가상.csv")})
+    first, second = [r for k, r in run.STATE["index"].values()][:2]
+    assert first.status.value == "보류" and "생년월일 형식" in " ".join(first.questions)
+    assert second.employee.birth == "2003-09-05"
+    c.post(f"/review/{first.record_id}/act", data={"op": "set_birth", "value": "2000-02-29"})
+    first = run.STATE["index"][first.record_id][1]
+    assert first.status.value == "확정" and first.employee.birth == "2000-02-29"
+
+
+def test_weekly_rule_needs_more_than_name_and_uses_employee_no(desk):
+    run, c = desk
+    upload(c, DEMO[0])
+    _, rec = next(iter(run.STATE["index"].values()))
+    rec.employee.birth = rec.employee.emp_no = None
+    params = {"workplace": rec.workplace, "name": rec.employee.name, "birth": "", "hours": "30"}
+    rule = {"params": params, "by": "담당자", "id": "TEST", "at": "2026-12-15"}
+    assert not run.RV._rule_weekly(rec, rule)
+    rec.employee.emp_no = "002"
+    params["emp_no"] = "001"
+    assert not run.RV._rule_weekly(rec, rule)
+    params["emp_no"] = "002"
+    assert run.RV._rule_weekly(rec, rule)
+
+
+def test_acknowledge_one_specific_question_only(desk):
+    run, c = desk
+    upload(c, DEMO[0])
+    _, rec = next(iter(run.STATE["index"].values()))
+    rec.questions = ["원본의 메모 A 확인", "원본의 메모 B 확인"]
+    run.STORE.add_action("ack", {"rid": rec.record_id}, {"code": "other", "question": rec.questions[0]},
+                         "시연자", "원본 대조")
+    run.RV.apply_post([rec], run.STORE)
+    assert rec.questions == ["원본의 메모 B 확인"] and rec.status.value == "보류"

@@ -15,6 +15,7 @@
     <div class="mwhyq"><b>⚖️ 왜 필요한가요?</b> {{ why }}</div>
     {% if err %}<div class="mnote" role="alert">{{ err }}</div>{% endif %}
     <form method="post" class="eform">
+      <input type="hidden" name="revision" value="{{ revision }}">
       <label class="small muted">남은(미사용) 연차 일수</label>
       <input name="days" class="minp" inputmode="decimal" placeholder="예: 3" value="{{ form.days or '' }}" required>
       <label class="small muted">1일 통상임금 (원)</label>

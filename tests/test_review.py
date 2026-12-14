@@ -115,15 +115,35 @@ def test_workplace_for_whole_file(store):
     assert all(r.workplace == "테스트상사" for r in f2.records)
 
 
-def test_weekly_hours_must_reproduce(store):
-    """주 소정근로시간을 넣어도 산식이 원본 금액과 맞을 때만 확정. 틀린 값이면 보류 유지."""
+def test_weekly_hours_must_reproduce(store, tmp_path):
+    """주휴수당 산식과 직원 식별을 모두 확인한다. 같은 이름만 있는 두 달에는 규칙을 적용하지 않는다."""
     r = _find(_run(store), "손맛여울", "현지율")
     bad = store.add_action("set_att", {"rid": r.record_id}, {"key": "주근무시간", "value": "25"}, "유정", "")
     assert _find(_run(store), "손맛여울", "현지율").status == Status.REVIEW
     store.undo_action(bad["id"], "유정")
     store.add_rule("weekly_hours", {"workplace": r.workplace, "name": r.employee.name, "birth": r.employee.birth or "",
                                     "hours": "30"}, "유정", "근로계약서 주 30시간", {"rid": r.record_id})
-    res = _run(store)
+    assert not r.employee.birth and not r.employee.emp_no
+    no_id = _run(store)
+    for period in ("2026-10", "2026-11"):
+        x = _find(no_id, "손맛여울", "현지율", period)
+        assert x.status == Status.REVIEW and not x.delegated
+
+    # 원본은 그대로 두고 두 급여 표에 같은 가상 사번을 명시한 임시 사본으로 위임을 시험한다.
+    import openpyxl
+    wb = openpyxl.load_workbook(os.path.join(RAW, r.file), data_only=True)
+    sheet = wb["급여"]
+    col = sheet.max_column + 1
+    for row_no, name in enumerate(list(sheet["A"]), 1):
+        if name.value == "이름":
+            sheet.cell(row_no, col, "사번")
+        elif name.value == r.employee.name:
+            sheet.cell(row_no, col, "E012")
+    wb.save(tmp_path / r.file)
+    wb.close()
+    store.add_rule("weekly_hours", {"workplace": r.workplace, "name": r.employee.name, "emp_no": "E012",
+                                    "hours": "30"}, "유정", "근로계약서 주 30시간", {"rid": r.record_id})
+    res = process_folder(str(tmp_path), store)
     for period in ("2026-10", "2026-11"):          # 규칙이라 다른 달에도 적용
         x = _find(res, "손맛여울", "현지율", period)
         assert x.status == Status.CONFIRMED, (period, x.questions)

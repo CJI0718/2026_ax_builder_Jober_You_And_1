@@ -41,6 +41,7 @@ from jober_payroll import delivery  # noqa: E402
 from jober_payroll import review as RV  # noqa: E402
 from jober_payroll import suggest as SG  # noqa: E402
 from jober_payroll.headers import norm as hnorm  # noqa: E402
+from jober_payroll.normalize import calendar_date, valid_birth  # noqa: E402
 from jober_payroll.std_items import BY_CODE as STD_ITEMS  # noqa: E402
 from jober_payroll.export import save_results, write_statement_pdf  # noqa: E402
 from jober_payroll.pipeline import (SUPPORTED, finish, process_file,  # noqa: E402
@@ -1003,6 +1004,17 @@ def _memo_cands(rec):
     return [{"word": w, "value": v, "std": (lookup(w) or (None, w))[1]} for w, v in memo_candidates(rec.memo, diff)]
 
 
+def _review_revision(rec):
+    snapshot = [rec.file_sha, delivery.version(rec), rec.status.value, rec.questions, rec.delegated,
+                [a["id"] for a in rec.actions], rec.escalated]
+    return hashlib.sha256(json.dumps(snapshot, ensure_ascii=False).encode()).hexdigest()
+
+
+def _stale_review(rid):
+    return redirect(url_for("review_view", rid=rid, k="err",
+                            msg="다른 화면에서 내용이 바뀌어 반영하지 않았어요. 최신 금액과 확인할 내용을 다시 봐 주세요."))
+
+
 @app.route("/review/<rid>")
 def review_view(rid):
     _ensure()
@@ -1017,7 +1029,8 @@ def review_view(rid):
                                                  ("net", "실지급액", rec.net))]
     return render_template("review.html", rec=rec, key=key, res=res, win=win, qs=qs, amounts=amounts,
                            legal=legal_checklist(rec), Status=Status, cands=_memo_cands(rec),
-                           std_cands=SG.candidates_for(rec),
+                           std_cands=SG.candidates_for(rec), revision=_review_revision(rec),
+                           can_remember=bool(valid_birth(rec.employee.birth, rec.period) or rec.employee.emp_no),
                            calc_items=[i for i in rec.pay_items() if i.amount.value],
                            msg=request.args.get("msg"), msgkind=request.args.get("k", ""),
                            linked=RV.linked_candidates(rec), ledger=RV.same_ledger(STATE["results"]).get(key),
@@ -1037,6 +1050,8 @@ def review_act(rid):
     _ensure()
     _, rec = STATE["index"].get(rid) or abort(404)
     f = request.form
+    if "revision" in f and f["revision"] != _review_revision(rec):
+        return _stale_review(rid)
     op, reason, by = f.get("op", ""), (f.get("reason") or "").strip(), reviewer()
     before = rec.status
     scope_file = f.get("scope") == "file"
@@ -1050,6 +1065,7 @@ def review_act(rid):
         if op == "set_amount":
             if not reason:
                 raise ValueError("금액을 고칠 때는 사유(예: 원본 확인, 사무소 회신)를 꼭 적어 주세요.")
+            RV.check_target(rec, f.get("target"))
             v = RV.parse_won(f.get("value"))
             STORE.add_action(op, one, {"target": f["target"], "value": str(v)}, by, reason, ctx)
         elif op == "set_workplace":
@@ -1059,20 +1075,20 @@ def review_act(rid):
             STORE.add_action(op, target, {"value": v}, by, reason, ctx)
         elif op == "set_pay_date":
             v = (f.get("value") or "").strip()
-            if not re.fullmatch(r"20\d\d-\d\d-\d\d", v):
-                raise ValueError("지급일을 YYYY-MM-DD로 입력해 주세요.")
+            if not calendar_date(v):
+                raise ValueError("지급일을 달력에 있는 날짜로 입력해 주세요. 예시 2026-08-25")
             if scope_file:
                 target = {"file": rec.file, "only_missing": True, "sha": sha}
             STORE.add_action(op, target, {"value": v}, by, reason, ctx)
         elif op == "set_period":
             v = (f.get("value") or "").strip()
-            if not re.fullmatch(r"20\d\d-\d\d", v):
-                raise ValueError("귀속월을 YYYY-MM으로 입력해 주세요.")
+            if not calendar_date(v + "-01"):
+                raise ValueError("귀속월을 1월부터 12월 사이로 입력해 주세요. 예시 2026-08")
             STORE.add_action(op, target, {"value": v}, by, reason, ctx)
         elif op == "set_birth":
             v = (f.get("value") or "").strip()
-            if not re.fullmatch(r"(19|20)\d\d-\d\d-\d\d", v):
-                raise ValueError("생년월일을 YYYY-MM-DD로 입력해 주세요.")
+            if not valid_birth(v, rec.period):
+                raise ValueError("생년월일을 확인해 주세요. 달력에 있는 날짜이고 귀속월보다 늦지 않아야 해요.")
             STORE.add_action(op, one, {"value": v}, by, reason, ctx)
         elif op == "set_weekly":
             h = RV.parse_hours(f.get("value"))
@@ -1084,7 +1100,10 @@ def review_act(rid):
                 raise ValueError("시급을 확인해 주세요.")
             if f.get("rule") == "on":
                 e = rec.employee
-                params = {"workplace": rec.workplace, "name": e.name, "birth": e.birth or "", "hours": str(h)}
+                birth = e.birth if valid_birth(e.birth, rec.period) else ""
+                if not (birth or e.emp_no):
+                    raise ValueError("생년월일 또는 사번이 있어야 다음 달에도 적용할 수 있어요. 이번 달만 입력해 주세요.")
+                params = {"workplace": rec.workplace, "name": e.name, "birth": birth, "emp_no": e.emp_no or "", "hours": str(h)}
                 if rate is not None:
                     params["rate"] = str(rate)
                 r = STORE.add_rule("weekly_hours", params, by, reason or "근로계약서 주 소정근로시간", ctx)
@@ -1106,12 +1125,14 @@ def review_act(rid):
             h = RV.parse_hours(f.get("value"))
             STORE.add_action("set_att", one, {"key": k, "value": str(h)}, by, reason, ctx)
         elif op == "set_calc_basis":
+            RV.check_target(rec, f.get("item"), pay_only=True)
             text = (f.get("text") or "").strip()
             if len(text) < 4:
                 raise ValueError("계산방법을 적어 주세요 (예: 월 기본급 ÷ 30일 × 근무일수).")
             STORE.add_action(op, one, {"item": f["item"], "text": text}, by, reason, ctx)
         elif op == "set_item_std":
             std, key = f.get("std"), f.get("item", "")
+            RV.check_target(rec, key, pay_only=True)
             if std not in STD_ITEMS or STD_ITEMS[std].kind != "지급":
                 raise ValueError("표준 항목을 하나 골라 주세요.")
             entry = next((e for e in SG.candidates_for(rec).values() if e["item_key"] == key), None)
@@ -1143,9 +1164,17 @@ def review_act(rid):
             picks = f.getlist("pick")
             if not picks:
                 raise ValueError("반영할 후보를 하나 이상 골라 주세요.")
+            # 입력을 모두 대조하고 나서 한 번에 반영한다. 과거 화면의 합계로 덮어쓰지 않는다.
+            current = {str(i): c for i, c in enumerate(RV.linked_candidates(rec))}
+            if len(set(picks)) != len(picks):
+                return _stale_review(rid)
+            for i in picks:
+                if (i not in current or f.get(f"t{i}") != current[i]["target"]
+                        or RV.parse_won(f.get(f"v{i}")) != current[i]["new"]):
+                    return _stale_review(rid)
             group = hashlib.sha1(f"{rid}{dt.datetime.now()}".encode()).hexdigest()[:6]
             for i in picks:
-                t, v = f.get(f"t{i}"), RV.parse_won(f.get(f"v{i}"))
+                t, v = current[i]["target"], current[i]["new"]
                 STORE.add_action("set_amount", one, {"target": t, "value": str(v), "group": group}, by,
                                  reason or "고친 금액에 맞춘 연동 재계산", ctx)
             extra = f" · 연동 후보 {len(picks)}건 반영"
@@ -1155,7 +1184,14 @@ def review_act(rid):
                 raise ValueError("이 사유는 확인 처리로 닫을 수 없어요. 값을 넣거나 금액을 고쳐야 풀립니다.")
             if not reason:
                 raise ValueError("확인 처리에는 근거(예: 사무소 회신 내용)를 꼭 적어 주세요.")
-            STORE.add_action("ack", target, {"code": code}, by, reason, ctx)
+            questions = [q for q in rec.questions if RV.classify(q).code == code]
+            question = f.get("question") or (questions[0] if len(questions) == 1 else None)
+            if question not in questions:
+                return _stale_review(rid)
+            if scope_file and code == "other":
+                raise ValueError("기타 사유는 같은 직원의 질문도 하나씩 대조한 뒤 확인해 주세요.")
+            args = {"code": code} if scope_file else {"code": code, "question": question}
+            STORE.add_action("ack", target, args, by, reason, ctx)
         else:
             abort(400)
     except ValueError as e:
@@ -1170,6 +1206,9 @@ def review_act(rid):
 def review_undo(rid, aid):
     _ensure()
     _, rec = STATE["index"].get(rid) or abort(404)
+    if (("revision" in request.form and request.form["revision"] != _review_revision(rec))
+            or not any(a["id"] == aid for a in rec.actions)):
+        return _stale_review(rid)
     before = rec.status
     STORE.undo_action(aid, reviewer())
     load_all()

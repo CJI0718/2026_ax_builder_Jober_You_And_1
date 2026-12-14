@@ -43,5 +43,8 @@ def test_text_rejected():
 def test_hours():
     assert parse_hours("209:00").value == Decimal(209)
     assert parse_hours("10:30").value == Decimal("10.5")
+    assert parse_hours("１０：３０").value == Decimal("10.5")
+    for time in ("4:60", "4:99", "8:4", "23:60:00"):
+        assert parse_hours(time).value is None
     assert parse_hours("22일").value == Decimal(22)
     assert parse_hours("8시간").value == Decimal(8)
