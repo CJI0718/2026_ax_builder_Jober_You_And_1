@@ -94,16 +94,23 @@ def check(path, data, side, trap, offset):
     return result
 
 
-def run(seed, count, traps):
+def iter_trials(folder, seed, count, traps):
     rng = random.Random(seed)
+    for i in range(count):
+        data = case(rng, i)
+        offset = rng.randint(2, 5)
+        for side in SIDES:
+            for trap in traps:
+                path = folder / f"급여_{i}.xlsx"
+                yield dict(mode="rule", file=path.name, side=side, scenario=trap,
+                           **check(path, data, side, trap, offset))
+
+
+def run(seed, count, traps):
     with tempfile.TemporaryDirectory(prefix="jober-columns-") as d:
         results = {(side, trap): Counter() for side in SIDES for trap in traps}
-        for i in range(count):
-            data = case(rng, i)
-            offset = rng.randint(2, 5)
-            for side, trap in results:
-                path = Path(d) / f"급여_{i}.xlsx"
-                results[side, trap].update(check(path, data, side, trap, offset))
+        for row in iter_trials(Path(d), seed, count, traps):
+            results[row["side"], row["scenario"]].update({k: v for k, v in row.items() if isinstance(v, int)})
         return results
 
 

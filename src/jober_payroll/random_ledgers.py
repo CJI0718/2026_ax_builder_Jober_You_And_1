@@ -141,6 +141,7 @@ def measure(case, mode, fault, folder):
         wrong += not ok and rec.status == Status.CONFIRMED
     return {"mode": mode, "style": style, "fault": fault if mode != "rule" else "-",
             "target": len(truth), "read": len(res.records), "exact": exact, "wrong_confirmed": wrong,
+            "confirmed": sum(r.status == Status.CONFIRMED for r in res.records), "exceptions": res.errors,
             "source": (summary or {}).get("solved_by", "rule"), "file": path.name}
 
 
