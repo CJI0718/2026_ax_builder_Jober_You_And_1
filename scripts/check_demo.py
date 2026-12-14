@@ -1079,9 +1079,18 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
             page.locator("#check-find").fill("미등록직원")
             assert page.locator("#check-empty").is_visible()
             page.locator("#check-find").fill("")
-            page.locator(".check-select select").select_option(label="지급 합계 차이 · 3명")
+            # D55·D59는 일당 × 근무일 수로 적혀 검산 대기 중이다. 오나라만 실제 지급 합계가 다르다.
+            page.locator(".check-select select").select_option(label="지급 합계 차이 · 1명")
             page.locator(".check-select button").click()
-            assert page.locator(".check-row:visible").count() == 3
+            rows = page.locator(".check-row:visible")
+            assert rows.count() == 1 and "오나라" in rows.inner_text()
+            page.locator(".check-select select").select_option(label="숫자가 아닌 금액 칸 · 2명")
+            page.locator(".check-select button").click()
+            assert rows.count() == 2
+            for name, cell, raw in (("김종국", "D55", "190,000×14일"), ("전소민", "D59", "140,000×6일")):
+                record = rows.filter(has_text=name)
+                record.locator("summary").click()
+                assert cell in record.inner_text() and raw in record.inner_text()
             page.locator(".check-select select").select_option(value="")
             page.locator(".check-select button").click()
             page.set_viewport_size({"width": 1366, "height": 768})
