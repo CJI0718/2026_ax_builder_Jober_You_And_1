@@ -1,0 +1,139 @@
+"""PC와 모바일이 공유하는 발송 상태. 임시 폴더와 가상 파일만 쓴다."""
+import copy
+import io
+from pathlib import Path
+import sys
+
+import pytest
+import openpyxl
+
+from jober_payroll import delivery as D
+from jober_payroll.schema import Status
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "app"))
+
+
+@pytest.fixture
+def company(tmp_path, monkeypatch):
+    import run
+    import mobile
+    monkeypatch.setenv("JOBER_LLM", "0")
+    for name, path in {"OUT": tmp_path, "UPLOADS": tmp_path / "uploads", "SEND_LOG": tmp_path / "log.jsonl",
+                       "REVIEW_DIR": tmp_path / "review"}.items():
+        monkeypatch.setattr(run, name, str(path))
+    monkeypatch.setattr(run, "STORE", run.RV.Store(run.REVIEW_DIR))
+    monkeypatch.setattr(run, "PRELOAD_SAMPLES", False)
+    monkeypatch.setattr(run, "STATE", {"results": {}, "index": {}, "processed_at": None, "paths": {}})
+    c = run.app.test_client()
+    path = sorted((ROOT / "data" / "demo").glob("*.csv"))[0]
+    resp = c.post("/upload", data={"file": (io.BytesIO(path.read_bytes()), path.name)}, follow_redirects=True)
+    assert resp.status_code == 200
+    recs = [r for _, r in run.STATE["index"].values()]
+    assert len(recs) == 5 and all(r.status == Status.CONFIRMED for r in recs)
+    mst = mobile.M()
+    mst.profile["company"] = recs[0].workplace
+    mst.profile["roster"] = [{"name": r.employee.name, "birth": r.employee.birth, "phone": f"010-0000-000{i}"}
+                             for i, r in enumerate(recs, 1)]
+    mst.set_stage("ready")
+    mst.save()
+    return run, mobile, c, recs
+
+
+def payload(r):
+    return {"rid": [r.record_id, r.record_id], "version_" + r.record_id: D.version(r),
+            "wp": r.workplace, "period": r.period, "channel": "이메일",
+            "contact_" + r.record_id: "person@example.test"}
+
+
+def test_single_click_duplicate_post_and_updated_statement(company):
+    run, mobile, c, recs = company
+    r = recs[0]
+    data = payload(r)
+    assert "모의 발송 1건 완료" in c.post("/send", data=data, follow_redirects=True).text
+    assert "모의 발송 0건 완료" in c.post("/send", data=data, follow_redirects=True).text
+    first, second = run.read_log()
+    assert first["contact"] == "p***@example.test" and second["result"].startswith("차단")
+    assert "person@" not in c.get("/sent").text
+    assert "발송 완료 · 이력 보기" in c.get("/statement/" + r.record_id).text
+    r.net.value += 1
+    assert "화면을 연 뒤" in c.post("/send", data=data, follow_redirects=True).text
+    assert "이전 기록" in c.get("/sent").text
+    assert len(D.completed(run.read_log())) == 1
+    assert c.post("/send", data={"rid": r.record_id, "channel": "없는 채널"}).status_code == 400
+
+
+def test_same_statement_sent_once_across_devices(company):
+    run, mobile, c, recs = company
+    c.post("/send", data=payload(recs[0]))
+    assert "이번에 보낼 명세서 4명" in c.get("/m/confirm/2026-07").text
+    c.post("/m/confirm/2026-07", data={"do": "now"})
+    assert len(mobile.M().data["alimtalk"]) == 4
+    assert len(D.completed(run.read_log())) == 5
+    assert "이미 발송" in c.post("/send", data=payload(recs[1]), follow_redirects=True).text
+    assert "새로 보낼 명세서" in c.get("/c/데모카페/2026-07/send").text
+    assert len(D.completed(run.read_log())) == 5
+
+
+def test_mobile_cannot_send_missing_duplicate_or_unidentified(company):
+    run, mobile, c, recs = company
+    r = recs[0]
+    mst = mobile.M()
+    roster = mst.profile["roster"]
+    assert D.roster_phone(r, roster) and not D.roster_phone(r, roster * 2)
+    roster[0]["phone"] = ""
+    mst.save()
+    assert "직원 번호 고치기" in c.get("/m/confirm/2026-07").text
+    c.post("/m/confirm/2026-07", data={"do": "now"})
+    c.post("/m/confirm/2026-01", data={"do": "now"})
+    assert run.read_log() == [] and not mobile.M().data["sent"]
+    r.employee.birth = None
+    roster[0]["birth"] = None
+    roster[0]["phone"] = "010-0000-0001"
+    assert not D.roster_phone(r, roster)
+
+
+def test_reservation_rechecks_phone_and_excludes_non_wages(company):
+    run, mobile, c, recs = company
+    recs[0].status = Status.EXCLUDED
+    assert "이번에 보낼 명세서 4명" in c.get("/m/confirm/2026-07").text
+    c.post("/m/confirm/2026-07", data={"do": "reserve"})
+    mst = mobile.M()
+    assert mst.data["reserved"]
+    mst.profile["roster"][2]["phone"] = "010-0000-0123"
+    assert not mobile.fire_reservations(mst, force=True)
+    assert not mst.data["reserved"] and run.read_log() == []
+
+
+def test_old_link_cannot_display_replaced_row_or_namesake(company):
+    run, mobile, c, recs = company
+    recs[1].employee.name = recs[0].employee.name
+    mst = mobile.M()
+    mst.profile["roster"][1]["name"] = recs[0].employee.name
+    assert mobile.mock_send(mst, "데모카페", "2026-07") == 5
+    mst.save()
+    token = next(iter(mst.data["alimtalk"]))
+    assert c.get("/e/" + token).status_code == 200
+    recs[0].net.value += 1
+    assert c.get("/e/" + token).status_code == 404
+    assert c.post("/e/" + token + "/dispute", data={"code": "tax"}).status_code == 404
+
+
+@pytest.mark.parametrize("ext", ["xlsx", "csv"])
+def test_roster_preview_needs_explicit_save(company, ext):
+    run, mobile, c, recs = company
+    original = copy.deepcopy(mobile.M().profile["roster"])
+    table = [["사원명", "사번", "생년월일", "휴대폰 번호"], ["김가온", "E29", "19991201", "010-0000-0029"]]
+    data = io.BytesIO()
+    if ext == "xlsx":
+        wb = openpyxl.Workbook()
+        for row in table:
+            wb.active.append(row)
+        wb.save(data)
+    else:
+        data.write("\n".join(",".join(row) for row in table).encode("utf-8-sig"))
+    data.seek(0)
+    page = c.post("/m/roster", data={"do": "import", "roster": (data, "명부." + ext)})
+    assert "1행을 읽었어요" in page.text and "1999-12-01" in page.text and "E29" in page.text
+    assert mobile.M().profile["roster"] == original
+    assert len(list(Path(run.UPLOADS).iterdir())) == 1

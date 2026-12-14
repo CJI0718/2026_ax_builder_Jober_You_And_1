@@ -35,6 +35,7 @@ from flask import (Flask, Response, abort, redirect, render_template, request,  
 from werkzeug.utils import secure_filename  # noqa: E402
 
 from jober_payroll import offices as OF  # noqa: E402
+from jober_payroll import delivery  # noqa: E402
 from jober_payroll import review as RV  # noqa: E402
 from jober_payroll import suggest as SG  # noqa: E402
 from jober_payroll.headers import norm as hnorm  # noqa: E402
@@ -46,7 +47,7 @@ from jober_payroll.schema import ItemKind, Status  # noqa: E402
 from jober_payroll.verify import legal_checklist, memo_candidates, won  # noqa: E402
 
 RAW = os.path.join(ROOT, "data", "raw")
-OUT = os.path.join(ROOT, "outputs")
+OUT = os.environ.get("JOBER_OUTPUT_DIR") or os.path.join(ROOT, "outputs")
 UPLOADS = os.path.join(OUT, "uploads")
 SEND_LOG = os.path.join(OUT, "send_log.jsonl")
 REVIEW_DIR = os.path.join(OUT, "review")
@@ -57,6 +58,8 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.jinja_env.filters["won"] = won
 app.jinja_env.filters["oplabel"] = lambda op: RV.OP_LABELS.get(op, op)
 app.jinja_env.globals["describe"] = RV.describe
+app.jinja_env.globals["version"] = delivery.version
+app.jinja_env.globals["demo_target"] = delivery.target
 from jober_payroll.audit import worst as _audit_worst  # noqa: E402 — docs/20 공제 검산 배지
 app.jinja_env.globals["audit_worst"] = _audit_worst
 
@@ -123,6 +126,8 @@ def _inject():
     if "rid" in va and va["rid"] in STATE["index"]:      # 검토·명세서 화면: 그 직원의 회사·귀속월
         _r = STATE["index"][va["rid"]][1]
         wp, period = _r.workplace, _pkey(_r)
+    if request.endpoint in ("dashboard", "home_root", "file_view", "sent", "approval_log"):
+        wp = None
     if wp and STATE["results"]:
         recs = _co_records(wp, period)
         if recs:
@@ -284,7 +289,10 @@ def co_home(wp, period):
                                                         for i in r.items)]
     locked_n = sum(1 for k, r in recs if r.status == Status.CONFIRMED and k in {x for x, _ in locked})
     sent = _co_sent(wp, period)
-    sent_ok = {x["record_id"] for x in sent if not x["result"].startswith("차단")}
+    done = delivery.completed(sent)
+    sent_ok = {delivery.version(r) for r in s["ok"] if delivery.version(r) in done}
+    ready = [r for k, r in recs if r.status == Status.CONFIRMED
+             and k not in {key for key, _ in locked} and delivery.version(r) not in done]
     ledgers = {k: v for k, v in RV.same_ledger(STATE["results"]).items() if k in keys}
     office = sum(RV.office_inquiry(STATE["results"][k])["n"] for k in keys)
     check_done = not s["hold"] and not locked
@@ -292,7 +300,7 @@ def co_home(wp, period):
         ("자료 받기", f"파일 {len(keys)}개", "done"),
         ("확인", "완료" if check_done else f"남은 확인 {len(s['hold']) + len(locked)}건", "done" if check_done else "now"),
         ("명세서", f"{len(s['ok'])}/{s['n'] - len(s['ex'])}명 준비", "done" if check_done else "todo"),
-        ("발송", f"{len(sent_ok)}명 모의 발송" if sent_ok else "대기", "done" if sent_ok and len(sent_ok) >= len(s["ok"]) else ("now" if check_done else "todo")),
+        ("발송", f"{len(sent_ok)}건 완료" if sent_ok else "대기", "done" if sent_ok and not ready and check_done else ("now" if ready else "todo")),
         ("보관", "결과 저장 가능" if s["ok"] else "대기", "todo"),
     ]
     # docs/20: 4대보험 맞춰보기 요약 — 확인 필요만 할 일로 올리고, 나머지는 숫자로
@@ -307,7 +315,7 @@ def co_home(wp, period):
             ins_checks.append((r, bad))
     has_notice = bool(_saved)
     return _co_render("co_home.html", wp, period, s=s, keys=keys, locked=locked, asked=asked, todos=todos, memos=memos,
-                      ins=ins, ins_checks=ins_checks, has_notice=has_notice,
+                      ins=ins, ins_checks=ins_checks, has_notice=has_notice, ready=ready, sent_count=len(sent_ok),
                       steps=steps, ledgers=ledgers, office=office, classify=RV.classify, staff=RV.OWNER_STAFF, locked_n=locked_n,
                       msg=request.args.get("msg"))
 
@@ -449,15 +457,14 @@ def co_send(wp, period):
         return recs
     locked_keys = set(_locked_files(_co_files(wp, period)))
     sent = _co_sent(wp, period)
-    last = {}
-    for x in sent:
-        last[x["record_id"]] = x
+    done = delivery.completed(sent)
     rows = []
     for k, r in recs:
         if r.status == Status.EXCLUDED:
             continue
-        rows.append({"r": r, "locked": k in locked_keys, "sent": last.get(r.record_id),
-                     "can": r.status == Status.CONFIRMED and k not in locked_keys})
+        previous = done.get(delivery.version(r))
+        rows.append({"r": r, "locked": k in locked_keys, "sent": previous,
+                     "can": r.status == Status.CONFIRMED and k not in locked_keys and not previous})
     rows.sort(key=lambda x: (not x["can"], x["r"].section or "", x["r"].employee.name))
     return _co_render("co_send.html", wp, period, rows=rows, s=_summary(recs), locked=bool(locked_keys),
                       channels=CHANNELS, sent=list(reversed(sent)), msg=request.args.get("msg"))
@@ -583,7 +590,7 @@ def upload():
     bad = [n for _, n in pairs if not n.lower().endswith(SUPPORTED)]
     if not names:
         return render_template("message.html", title="지원하지 않는 형식",
-                               body=f"xlsx·csv·pdf만 올릴 수 있어요: {', '.join(bad)}"), 400
+                               body=f"엑셀, CSV, PDF, 한글, 워드, 이미지 중에서 골라 주세요. 확인할 파일은 {', '.join(bad)}입니다."), 400
     os.makedirs(UPLOADS, exist_ok=True)
     for f, n in pairs:
         if n in names:
@@ -618,7 +625,8 @@ def file_view(key):
     return render_template("file.html", key=key, res=res, recs=recs, periods=periods, period=period,
                            status=status, s=summarize(res), channels=CHANNELS, how=_breakdown(res.records),
                            inquiry=RV.office_inquiry(res), classify=RV.classify, msg=request.args.get("msg"),
-                           stale_n=sum(len(r.stale) for r in res.records),
+                           stale_n=sum(len(r.stale) for r in res.records), done=delivery.completed(read_log()),
+                           locked=bool(_locked_files([key])),
                            ledger=RV.same_ledger(STATE["results"]).get(key),
                            ledger_of=next((k for k, v in RV.same_ledger(STATE["results"]).items() if v["other_key"] == key), None))
 
@@ -716,12 +724,12 @@ def statement(rid):
     key, rec = STATE["index"].get(rid) or abort(404)
     review = request.args.get("view") == "review"
     calc_rows = [i for i in rec.pay_items() if i.calc_basis]
-    sent = [x for x in read_log() if x["record_id"] == rid]
+    sent = [x for x in read_log() if x.get("version") == delivery.version(rec)]
     return render_template("statement.html", rec=rec, key=key, review=review, calc_rows=calc_rows,
                            legal=legal_checklist(rec), pays=[i for i in rec.pay_items() if i.amount.value],
                            deds=[i for i in rec.deduction_items() if i.amount.value],
                            channels=CHANNELS, sent=sent, Status=Status, cfg=STORE.settings(rec.workplace),
-                           logo=_logo_url(rec.workplace))
+                           logo=_logo_url(rec.workplace), done=bool(delivery.completed(sent)), locked=bool(_locked_files([key])))
 
 
 @app.route("/statement/<rid>.pdf")
@@ -746,31 +754,57 @@ def statement_pdf(rid):
 @app.post("/send")
 def send():
     _ensure()
-    ids = request.form.getlist("rid")
+    ids = list(dict.fromkeys(request.form.getlist("rid")))
     channel = request.form.get("channel", CHANNELS[0])
+    if not ids or channel not in CHANNELS:
+        return render_template("message.html", title="발송 대상과 채널을 확인해 주세요",
+                               body="명세서와 발송 채널을 고른 다음 다시 시도해 주세요."), 400
     now = dt.datetime.now().isoformat(timespec="seconds")
     locked = set(_locked_files(list(STATE["results"])))
+    done = delivery.completed(read_log())
+    sent_n = 0
+    reasons = []
     os.makedirs(OUT, exist_ok=True)
     with open(SEND_LOG, "a", encoding="utf-8") as f:
         for rid in ids:
             hit = STATE["index"].get(rid)
             if not hit:
+                reasons.append("원본 변경 또는 삭제")
                 continue
             key, rec = hit
-            ok = rec.status == Status.CONFIRMED and key not in locked
+            v = delivery.version(rec)
+            contact = delivery.target(rec, channel, request.form.get("contact_" + rid, ""))
+            reason = ""
+            if request.form.get("version_" + rid) != v:
+                reason = "화면을 연 뒤 명세서 변경"
+            elif key in locked:
+                reason = "세무사 확정본 확인 전"
+            elif rec.status != Status.CONFIRMED:
+                reason = f"{rec.status.value} 건은 발송 불가"
+            elif v in done:
+                reason = "이미 발송한 명세서"
+            elif not contact:
+                reason = "받는 곳 형식 확인"
+            if reason:
+                reasons.append(reason)
+            else:
+                sent_n += 1
+                done[v] = True
             f.write(json.dumps({
                 "at": now, "record_id": rid, "file": rec.file, "workplace": rec.workplace,
                 "period": rec.period, "name": rec.employee.name, "birth": rec.employee.birth,
                 "channel": channel, "net": str(rec.net.value) if rec.net and rec.net.value is not None else None,
-                "result": "모의 발송 완료 (실제 전송 없음)" if ok else (
-                    "차단: 검토 요청본 — 세무사 확정본 확인 전" if key in locked else f"차단: {rec.status.value} 건은 발송 불가"),
-                "contact": "연락처 명부 미연결 — 공식 배포 ZIP 확보 후 매칭 예정",
+                "result": f"차단: {reason}" if reason else "모의 발송 완료 (실제 전송 없음)",
+                "version": v, "sha": rec.file_sha, "contact": contact or "형식 확인",
                 "by": reviewer(), "confirmed_by": rec.confirmed_by,
             }, ensure_ascii=False) + "\n")
-    if request.form.get("next"):
-        n = sum(1 for rid in ids if STATE["index"].get(rid))
-        return redirect(request.form["next"] + f"?msg={n}명 모의 발송을 기록했어요 (실제 전송 없음)")
-    return redirect(url_for("sent"))
+    msg = f"모의 발송 {sent_n}건 완료"
+    if reasons:
+        msg += f" · {len(reasons)}건 차단 (" + ", ".join(dict.fromkeys(reasons)) + ")"
+    if request.form.get("wp") and request.form.get("period"):
+        return redirect(url_for("co_send", wp=request.form["wp"], period=request.form["period"],
+                                msg=msg, blocked=len(reasons)))
+    return redirect(url_for("sent", msg=msg, blocked=len(reasons)))
 
 
 @app.post("/save")
@@ -798,7 +832,13 @@ def save():
 
 @app.route("/sent")
 def sent():
-    return render_template("sent.html", log=list(reversed(read_log())))
+    _ensure()
+    current = {delivery.version(r): rid for rid, (_, r) in STATE["index"].items()}
+    log = list(reversed(read_log()))
+    if request.args.get("wp"):
+        log = [x for x in log if x["workplace"] == request.args["wp"] and
+               (not request.args.get("period") or x.get("period") == request.args["period"])]
+    return render_template("sent.html", log=log, current=current, msg=request.args.get("msg"))
 
 
 @app.route("/export/<path:key>.json")

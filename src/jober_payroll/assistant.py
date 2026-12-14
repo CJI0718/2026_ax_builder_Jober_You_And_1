@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
+import secrets
 import json
 import os
 import re
@@ -105,7 +105,7 @@ class MobileStore:
 
     # 알림톡 (모의)
     def alimtalk(self, rid: str, name: str, period: str, kind="명세서") -> str:
-        token = hashlib.sha1(f"{rid}{period}{kind}{len(self.data['alimtalk'])}".encode()).hexdigest()[:12]
+        token = secrets.token_urlsafe(24)
         self.data["alimtalk"][token] = {"rid": rid, "name": name, "period": period, "at": _now(), "kind": kind}
         return token
 

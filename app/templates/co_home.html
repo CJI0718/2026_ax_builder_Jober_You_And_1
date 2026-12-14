@@ -27,7 +27,7 @@
 
 <div class="kpis5">
   <div class="kpi"><span>{{ s.n - s.ex|length }}명</span>직원</div>
-  <div class="kpi ok"><span>{{ s.ok|length - locked_n }}명</span>바로 보낼 수 있음{% if locked_n %}<div class="small hold">확정 {{ locked_n }}명은 발송 잠김</div>{% endif %}</div>
+  <div class="kpi ok"><span>{{ ready|length }}명</span>바로 보낼 수 있음{% if locked_n %}<div class="small hold">확정 {{ locked_n }}명은 발송 잠김</div>{% endif %}</div>
   <div class="kpi hold"><span>{{ s.hold|length }}명</span>확인 필요</div>
   <div class="kpi"><span class="mid">{{ s.dates|first or '—' }}</span>지급일</div>
   <div class="kpi"><span class="mid">{{ s.net|won }}원</span>실지급액 합계</div>

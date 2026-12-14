@@ -312,3 +312,35 @@ tr.st-보류 { background: #fffaf4; }
 .au-group .ckrow { margin: 3px 0; }
 .grid td.why { white-space: normal; min-width: 320px; line-height: 1.45; }
 .grid td.nowrap { white-space: nowrap; word-break: keep-all; min-width: 4.5em; }
+
+.recipient { width: 185px; font-size: 13px; border: 1px solid #c9cbd3; border-radius: 10px; padding: 8px; }
+.send-controls strong { font-variant-numeric: tabular-nums; margin-right: auto; }
+.send-controls select { padding: 8px 12px; }
+.send-controls { background: var(--hr-soft); border: none; }
+.tablebox { max-width: 100%; min-width: 0; }
+.pick, .grid th input[type=checkbox] { width: 17px; height: 17px; accent-color: #243f8f; }
+:focus-visible { outline: 3px solid #3853bc; outline-offset: 3px; }
+@media screen and (max-width: 900px) {
+  body:not(.mbody) main { padding: 14px; overflow-wrap: anywhere; }
+  .top { position: static; padding: 12px 14px; gap: 8px 12px; }
+  .top .who, .top .spacer { display: none; }
+  .top .co { flex-wrap: wrap; }
+  .top .co b { max-width: 48vw; overflow-wrap: anywhere; }
+  .top nav.tabs { flex-wrap: nowrap; overflow-x: auto; width: 100%; scrollbar-width: thin; }
+  .top nav.tabs a { flex: none; font-size: 14px; padding: 8px 10px; }
+  h1 { font-size: 24px; line-height: 1.4; }
+  .steps { display: flex; overflow-x: auto; }
+  .steps .step { min-width: 112px; }
+  .actions, .inline { flex-wrap: wrap; gap: 10px; min-width: 0; }
+  .inline .btn { flex: none; }
+  .kpis { width: 100%; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 4px; }
+  .kpi { min-width: 0; padding: 10px 4px; border-radius: 14px; }
+  .kpi span { font-size: 19px; }
+  .kpis5 .kpi:last-child { grid-column: 1/-1; }
+  .card { padding: 15px; border-radius: 18px; }
+  .card .inline { max-width: 100%; }
+  .card .btn { white-space: normal; word-break: keep-all; }
+  .setgrid, .cogrid { grid-template-columns: 1fr; }
+  .grid td.nowrap .btn { white-space: nowrap; }
+  .foot { line-height: 2; }
+}

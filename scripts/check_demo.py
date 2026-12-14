@@ -1,0 +1,124 @@
+"""가상 파일로 로컬 브라우저 리허설. pip install playwright 후 python scripts/check_demo.py.
+
+Playwright에 이미 설치된 Chrome 또는 Edge를 사용한다. 메일·모델은 호출하지 않고
+임시 저장소와 임의 포트를 사용한다. --shots outputs/final/screens 로 화면을 보관한다.
+"""
+import argparse
+import logging
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+
+from playwright.sync_api import sync_playwright
+from werkzeug.serving import make_server
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def check(browser, base, shots):
+    errors = []
+    page = browser.new_page(viewport={"width": 1366, "height": 768}, locale="ko-KR")
+    page.set_default_timeout(6000)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("response", lambda response: errors.append((response.status, response.url))
+            if response.status >= 400 else None)
+    page.on("dialog", lambda dialog: dialog.accept())
+
+    def snap(label):
+        page.evaluate("document.fonts.ready")
+        overflow = page.evaluate("document.documentElement.scrollWidth - innerWidth")
+        if overflow > 1:
+            errors.append((label, "화면 가로 넘침", overflow))
+        clipped = page.locator("main.mhome, main.mchat").evaluate_all(
+            "els => els.filter(el => el.scrollWidth > el.clientWidth + 1).length")
+        if clipped:
+            errors.append((label, "모바일 본문 가로 넘침"))
+        print(label, page.title(), flush=True)
+        if shots:
+            page.screenshot(path=shots / f"{label}.png", animations="disabled")
+
+    def click(label):
+        page.get_by_role("button", name=label).last.click()
+
+    page.goto(base + "/")
+    snap("start")
+    demo = sorted((ROOT / "data" / "demo").glob("*.csv"))
+    with page.expect_navigation():
+        page.locator('input[type="file"]').first.set_input_files(str(demo[0]))
+    snap("files")
+    page.get_by_role("link", name="홈", exact=True).click()
+    snap("owner")
+    page.get_by_role("link", name="명세서·발송", exact=True).click()
+    snap("send")
+    page.locator(".pick:enabled").first.check()
+    page.locator("select[name=channel]").select_option(label="이메일")
+    page.locator(".recipient:enabled").first.fill("demo@example.test")
+    click("고른 직원 발송")
+    assert "모의 발송 1건 완료" in page.locator("body").inner_text()
+    snap("sent")
+    page.goto(base + "/sent")
+    page.locator('a[href^="/statement/"]').first.click()
+    snap("statement")
+    assert page.request.get(page.url + ".pdf").body().startswith(b"%PDF")
+    page.goto(base + "/admin")
+    snap("admin")
+    with page.expect_navigation():
+        page.locator('input[type="file"]').first.set_input_files([str(x) for x in demo[1:4]])
+    page.goto(base + "/admin")
+    snap("many")
+    page.set_viewport_size({"width": 360, "height": 800})
+    snap("admin-small")
+    page.goto(base + "/m")
+    snap("mobile-start")
+    for label in ["네, 시작", "내 메일 연결", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호", "좋아요"]:
+        click(label)
+    page.locator("#tskip0").click()
+    snap("mobile-home")
+    page.goto(base + "/m/confirm/2026-07")
+    snap("mobile-confirm")
+    click("지금 보내기")
+    assert "발송 완료" in page.locator("body").inner_text()
+    page.goto(base + "/m?p=2026-07")
+    page.locator("#hero").get_by_text("받은 알림톡 보기").click()
+    snap("mobile-sent")
+    page.get_by_text("명세서 보기", exact=True).first.click()
+    snap("employee")
+    page.goto(base + "/m/roster")
+    snap("mobile-roster")
+    page.goto(base + "/m/settings")
+    snap("mobile-settings")
+    page.goto(base + "/m/archive")
+    snap("mobile-archive")
+    if errors:
+        raise AssertionError(errors)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--shots", type=Path)
+    parser.add_argument("--channel", default="chrome")
+    args = parser.parse_args()
+    if args.shots:
+        args.shots.mkdir(parents=True, exist_ok=True)
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+        os.environ.update(JOBER_OUTPUT_DIR=tmp, JOBER_MAIL_POLL_MIN="0", JOBER_LLM="0", JOBER_AI_HEADERS="0")
+        sys.path.insert(0, str(ROOT / "app"))
+        import run
+        server = make_server("127.0.0.1", 0, run.app)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        browser = pw.chromium.launch(channel=args.channel)
+        try:
+            check(browser, f"http://127.0.0.1:{server.server_port}", args.shots)
+        finally:
+            browser.close()
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+
+if __name__ == "__main__":
+    main()
