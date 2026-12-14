@@ -5,6 +5,7 @@ python scripts/check_samples.py
 """
 from __future__ import annotations
 
+import argparse
 from collections import Counter
 from io import BytesIO
 import json
@@ -124,5 +125,12 @@ def check_samples(run):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--embedded", action="store_true", help="시스템 글꼴을 빼고 PyMuPDF 내장 한글 글꼴로 검사")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="jober-samples-") as tmp:
-        check_samples(prepare(Path(tmp)))
+        run = prepare(Path(tmp))
+        if args.embedded:
+            from jober_payroll import export
+            export._FONT_DIRS = []
+        check_samples(run)

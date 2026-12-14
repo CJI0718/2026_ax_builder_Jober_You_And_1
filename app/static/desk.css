@@ -1,3 +1,35 @@
+/* 명세서의 숫자는 한 줄로 읽고, 인쇄물에서는 검토자 메모를 뺀다. */
+.paper, .paper .two > * { min-width: 0; }
+.paper { overflow-wrap: anywhere; }
+.paper .plogo img { max-width: 100%; }
+.paper .netbox { flex-wrap: wrap; gap: 4px 12px; }
+.paper .netbox .src { flex-basis: 100%; text-align: right; }
+.paper .r, .paper .netbox b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.paper .r .src { white-space: normal; }
+.paper .review-copy { border: 1px solid; color: var(--hold); font-weight: 700; text-align: center; padding: 8px; }
+@media screen and (max-width: 680px) {
+  .paper { padding: 18px 12px; }
+  .paper .ptitle { font-size: clamp(17px, 5vw, 21px); letter-spacing: -.04em; }
+  .paper .pmeta { flex-wrap: wrap; font-size: 14px; gap: 4px 12px; }
+  .paper .two { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .paper .info tr { display: grid; grid-template-columns: 42% 58%; }
+  .paper .info th, .paper .info td { width: auto; }
+  .paper .ptable th, .paper .ptable td { padding: 6px; }
+  .paper .info td:empty::before { content: '—'; color: var(--muted); }
+  .paper .items .r { width: 47%; }
+  .paper .calc th:first-child { width: 22%; }
+  .paper .calc td:first-child { font-size: 13px; }
+  .paper .netbox { padding: 10px; }
+  .paper .netbox b { font-size: 18px; }
+}
+@media print {
+  .paper .src, .paper .items .muted.small { display: none; }
+  .paper { font-size: 10pt; line-height: 1.35; }
+  .paper .ptable th, .paper .ptable td { padding: 4px 6px; }
+  .paper tr, .paper .netbox { break-inside: avoid; }
+  .paper h3 { break-after: avoid; }
+}
+
 /* 업무 시작, 사업장 홈, 대리인용 거래처 목록 */
 .bundle-head, .bundle-item, .bundle-path { overflow-wrap: anywhere; }
 .bundle-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 22px; background: var(--hr-soft); padding: clamp(17px, 3vw, 36px); border-radius: 24px; }

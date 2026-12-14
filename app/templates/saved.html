@@ -6,7 +6,8 @@
   <div>
     <h1>{% if s.groups == 1 %}{{ s.folders[0].workplace }} · {{ s.folders[0].period }}{% else %}사업장·귀속월별 {{ s.groups }}개 폴더{% endif %}</h1>
     <p>급여 내역 {{ s.count }}건 중 <b>확정된 {{ s.pdf + s.html_fallback }}건</b>의 명세서를 만들었어요.</p>
-    <div class="small muted">명세서 PDF {{ s.pdf }}개 {% if s.html_fallback %}· 글꼴이 없어 HTML로 저장 {{ s.html_fallback }}개 {% endif %}· 엑셀 {{ s.xlsx }}개 · JSON {{ s.json }}개</div>
+    <div class="small muted">명세서 PDF {{ s.pdf }}개 {% if s.html_fallback %}· 인쇄용 HTML {{ s.html_fallback }}개 {% endif %}· 엑셀 {{ s.xlsx }}개 · JSON {{ s.json }}개</div>
+    {% if s.html_fallback %}<p>PDF 변환이 어려운 명세서는 HTML로 보관했어요. 브라우저에서 열고 인쇄 창에서 ‘PDF로 저장’을 선택하세요.</p>{% endif %}
   </div>
   <a class="btn" href="{{ url_for('saved_zip', batch=batch) }}">ZIP 내려받기 <span>{{ (s.size / 1024)|round(0, 'ceil')|int }} KB</span></a>
 </section>

@@ -45,7 +45,7 @@ from jober_payroll import suggest as SG  # noqa: E402
 from jober_payroll.headers import norm as hnorm  # noqa: E402
 from jober_payroll.normalize import calendar_date, valid_birth  # noqa: E402
 from jober_payroll.std_items import BY_CODE as STD_ITEMS  # noqa: E402
-from jober_payroll.export import save_batch, write_statement_pdf  # noqa: E402
+from jober_payroll.export import logo_png, save_batch, write_statement_pdf  # noqa: E402
 from jober_payroll.pipeline import (SUPPORTED, finish, process_file,  # noqa: E402
                                     record_to_dict, summarize)
 from jober_payroll.schema import ItemKind, Status  # noqa: E402
@@ -921,8 +921,9 @@ def statement_pdf(rid):
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "s.pdf")
         if not write_statement_pdf(rec, p, *_settings_for(rec.workplace)):
-            abort(500)
-        data = open(p, "rb").read()
+            return redirect(url_for("statement", rid=rid, print_help=1))
+        with open(p, "rb") as f:
+            data = f.read()
     from urllib.parse import quote
     name = f"임금명세서_{rec.workplace}_{rec.period}_{rec.employee.name}.pdf"
     return Response(data, mimetype="application/pdf",
@@ -1397,13 +1398,19 @@ def settings(workplace):
         for b in ("show_dept", "show_pay_date_top", "show_attendance_always"):
             vals[b] = f.get(b) == "on"
         up = request.files.get("logo")
-        if up and up.filename:
+        if up and up.filename and f.get("remove_logo") != "on":
             ext = os.path.splitext(up.filename)[1].lower()
             if ext not in (".png", ".jpg", ".jpeg"):
                 return render_template("message.html", title="로고 형식", body="로고는 png·jpg만 올릴 수 있어요."), 400
+            try:
+                png = logo_png(up.stream)
+            except ValueError:
+                return render_template("message.html", title="로고 확인",
+                                       body="이미지를 읽지 못했어요. 1,600만 화소 이하의 PNG나 JPG를 선택해 주세요. 기존 설정은 유지했어요."), 400
             os.makedirs(STORE.logo_dir, exist_ok=True)
-            name = hashlib.sha1(workplace.encode()).hexdigest()[:10] + ext
-            up.save(os.path.join(STORE.logo_dir, name))
+            name = hashlib.sha256(workplace.encode() + png).hexdigest()[:24] + ".png"
+            with open(os.path.join(STORE.logo_dir, name), "wb") as f_logo:
+                f_logo.write(png)
             vals["logo"] = name
         if f.get("remove_logo") == "on":
             vals["logo"] = ""
