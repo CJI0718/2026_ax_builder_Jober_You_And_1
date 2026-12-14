@@ -39,6 +39,9 @@ def process_file(path: str, store=None, *, patterns=True) -> FileResult:
         r.file_sha = sha
     from .review import draft_signals, _grids
     from .offices import detect_origin
+    if res.kind in ("xlsx", "xlsm", "xls") and res.records:
+        from .sheets import check_coverage
+        check_coverage(res, _grids(path))
     res.signals = draft_signals(path)
     try:
         res.origin = detect_origin(_grids(path), res.file)

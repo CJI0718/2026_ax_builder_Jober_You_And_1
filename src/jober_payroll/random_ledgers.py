@@ -88,7 +88,9 @@ def _script(spec, fault):
         answers = []
         for q in body["questions"]:
             name = q["name"]
-            if name.startswith("h__"):
+            if name == "view":
+                choice = spec["views"][0]
+            elif name.startswith("h__"):
                 choice = "1"
             elif name.startswith("r__"):
                 choice = str(flawed["first_data_row"])

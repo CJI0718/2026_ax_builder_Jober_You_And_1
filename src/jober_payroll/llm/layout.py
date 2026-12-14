@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass, field, replace
 
 from .. import headers as H
-from ..extract import FileResult, _extract_grid
+from ..extract import FileResult, TableInfo, _extract_grid
 from ..grid import Cell, Grid
 from ..schema import Status
 from ..std_items import BY_CODE
@@ -56,6 +56,7 @@ class Applied:
     skipped: list = field(default_factory=list)
     errors: list = field(default_factory=list)
     grids: list = field(default_factory=list)       # 납작하게 편 격자 (디버그·화면용)
+    tables: list = field(default_factory=list)      # 시트·페이지와 실제 인원 (검토 화면용)
     money_blocks: int = 0                            # 금액(1,000 이상)이 있는 블록 수
     total_blocks: int = 0                            # 그중 합계 블록
     unread: list = field(default_factory=list)       # 금액이 있는데 직원·합계 어디에도 안 들어간 행
@@ -416,6 +417,12 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
     errs = validate(spec, views)
     if errs:
         raise SpecError("; ".join(errs))
+    from .. import sheets
+    source = views[spec["views"][0]]
+    if (len(spec["views"]) > 1 and source.kind in sheets.EXCEL and spec["block_height"] == 1
+            and not spec.get("start_rows") and not rule):
+        # 첫 시트의 좌표를 다른 시트에 그대로 쓰지 않는다. 실제 헤더를 아래에서 다시 찾는다.
+        spec = {**spec, "views": spec["views"][:1]}
     proof = None
     if not rule:
         from ..patterns import refine
@@ -462,8 +469,41 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
                     rec.notes.append(f"LLM 배치표로 읽음 (보기 {vid}, 블록 {spec['block_height']}행) — 금액은 원본 셀 그대로")
                 rec.layout = rule or f"LLM배치 {rec.layout}"
             out.records.extend(res.records)
+            if res.records:
+                months = {r.period for r in res.records}
+                header = spec.get("first_data_row", 0) - 1 if not spec.get("start_rows") else None
+                out.tables.append(TableInfo(views[vid].sheet, res.records[0].layout, header or None, len(res.records),
+                                            next(iter(months)) if len(months) == 1 else None,
+                                            proof or "AI 배치표 · 원본의 직원과 열 연결을 대조해 주세요."))
             out.skipped.extend(f"{vid}: {s}" for s in res.skipped)
             out.errors.extend(f"{vid}: {e}" for e in res.errors)
+    if not rule and source.kind in sheets.EXCEL and len(views) > 1 and out.records:
+        missing = []
+        for vid, g in views.items():
+            if vid in spec["views"] or not (rows := sheets.possible_rows(g)):
+                continue
+            next_spec = sheets.adjacent(spec, source, g, vid)
+            other = None
+            if next_spec:
+                try:
+                    other = apply(next_spec, {vid: g}, year)
+                except SpecError:
+                    pass
+            if not other or not sheets.complete(other, g, rows):
+                missing.append((g, rows))
+                continue
+            out.records.extend(other.records)
+            for rec in other.records:
+                rec.notes.append(f"'{source.sheet}'과 같은 회사와 열 제목 확인 · '{g.sheet}'의 귀속월·단위·원본 행으로 재검산")
+            out.grids.extend(other.grids)
+            out.tables.extend(other.tables)
+            out.money_blocks += other.money_blocks
+            out.total_blocks += other.total_blocks
+            out.skipped.extend(other.skipped)
+        for g, rows in missing:
+            out.money_blocks += len(rows)
+            out.unread.extend(f"grid:{g.sheet} {r}행" for r in rows)
+            sheets.warn(out.records, out.skipped, g.sheet, rows)
     return out
 
 

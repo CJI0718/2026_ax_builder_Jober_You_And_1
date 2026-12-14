@@ -122,6 +122,8 @@ def periods(g, max_h=20):
 def siblings(views, vid):
     """같은 양식의 다른 쪽 (pdftable 여러 쪽): 같은 종류·같은 열 수·위 3행 글자가 같은 보기."""
     g = views[vid]
+    if g.kind in ("xlsx", "xls", "xlsm"):
+        return [vid]   # 엑셀은 layout.apply에서 시트마다 실제 열 제목·기간·금액을 대조한다.
     kind = vid.split(":")[0]
     head = lambda x: [str(v) for r in range(1, 4) for _, v in x.row_values(r) if isinstance(v, str)]
     same = [v for v, x in views.items() if v.split(":")[0] == kind and x.ncols == g.ncols and head(x)[:6] == head(g)[:6]]

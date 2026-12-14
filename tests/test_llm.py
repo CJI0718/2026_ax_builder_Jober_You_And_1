@@ -92,6 +92,7 @@ def test_rules_alone_read_zero_on_case_a():
 @need_a
 def test_layout_spec_reads_case_a_from_source_cells():
     from jober_payroll.verify import verify_all
+    from jober_payroll.review import original_window
     views = V.views(CASE_A)
     ap = L.apply(_spec(), views)
     verify_all(ap.records)
@@ -99,10 +100,13 @@ def test_layout_spec_reads_case_a_from_source_cells():
     assert all(r.checks and all(c.ok for c in r.checks) for r in ap.records)
     assert H._OVERRIDE.get() is None              # 덮어쓰기는 블록 밖으로 새지 않는다
     for r in ap.records:
+        window = original_window(CASE_A, r, ap.tables)
+        assert window and window["sheet"] == r.row_source.sheet
         for it in r.items:
             src = it.amount.source
             cell = views[f"pdftable:p{src.page}:t0"].cell(src.row, src.col)
             assert cell is not None and cell.value == src.raw_text   # 금액은 원본 칸 글자에서
+            assert window["positions"][src] == f"cell-{src.row}-{src.col}"
     kim = next(r for r in ap.records if r.employee.name == "김가타")
     assert kim.employee.emp_no == "9000009" and kim.period == "2026-11"
     std = {i.name_raw: i.name_std for i in kim.items}

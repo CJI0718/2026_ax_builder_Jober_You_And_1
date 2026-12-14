@@ -82,7 +82,9 @@ def read_roster(path):
     """첫 시트 명부를 미리보기용으로 읽는다. 급여대장 엔진·AI에 전송하지 않는다."""
     from .grid import load
     from .headers import norm
-    g = load(path)[0]
+    g = next((sheet for sheet in load(path) if not sheet.hidden_sheet), None)
+    if g is None:
+        raise ValueError("직원 명부 시트를 표시하고 다시 올려 주세요.")
     aliases = {"name": ("성명", "이름", "직원명", "사원명"), "emp_no": ("사번", "사원번호", "사원코드"),
                "birth": ("생년월일", "생일"), "phone": ("휴대폰", "휴대폰번호", "휴대전화", "휴대전화번호", "전화번호", "연락처")}
     for row in range(1, min(g.nrows, 12) + 1):

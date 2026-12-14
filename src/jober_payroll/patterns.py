@@ -231,23 +231,44 @@ def recover(path, res):
     """일반 표 인식이 0명이거나 여러 줄에 걸친 급여를 빠뜨렸을 때만 사용한다."""
     if res.errors or res.kind not in ("xlsx", "xlsm", "csv", "xls"):
         return False
+    from .grid import source_grids
+    from .extract import FileResult
+    grids = source_grids(path)
+    changed = False
+    for g in grids:
+        if g.hidden_sheet or g.ncols > 256 or g.nrows < 4:
+            continue
+        current = list(res.records) if len(grids) == 1 else [
+            r for r in res.records if r.row_source and r.row_source.sheet == g.sheet]
+        partial = FileResult(res.file, res.kind, records=current[:])
+        if not _recover_one(g, partial):
+            continue
+        if current:
+            existing = {id(r) for r in current}
+            pos = next(i for i, r in enumerate(res.records) if id(r) in existing)
+            res.records[:] = [r for r in res.records if id(r) not in existing]
+            res.records[pos:pos] = partial.records
+        else:
+            res.records.extend(partial.records)
+        res.tables[:] = [t for t in res.tables if t.sheet != g.sheet] + partial.tables
+        res.skipped[:] = [s for s in res.skipped if not s.startswith(f"'{g.sheet}':")] + partial.skipped
+        changed = True
+    return changed
+
+
+def _recover_one(g, res):
     if res.records and not all(any(q.startswith(("직원 한 명이 2줄보다 긴 블록", "둘째 줄의 금액 항목"))
                                    for q in r.questions) for r in res.records):
         return False
-    from .llm import layout, views
+    from .llm import layout
     from .extract import TableInfo
     from .verify import run_checks
-    grids = views.views(path)
-    if len(grids) != 1:
-        return False
-    vid, g = next(iter(grids.items()))
-    if g.ncols > 256 or g.nrows < 4:
-        return False
+    vid = "grid:" + g.sheet
     pat = identify(g, vid) or _stacked(g, vid)
     if not pat:
         return False
     try:
-        parsed = layout.apply(pat.spec, grids, rule=pat.label)
+        parsed = layout.apply(pat.spec, {vid: g}, rule=pat.label)
     except layout.SpecError:
         return False
     records = parsed.records

@@ -168,6 +168,8 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
     if why is None:                  # 규칙 엔진이 문제없이 읽은 파일은 손대지 않는다
         return None
     views = V.views(path)
+    if not views:
+        return None
     fp = fingerprint(path)
     t0 = time.time()
     summary = {"file": os.path.basename(path), "fingerprint": fp, "model": cfg.model, "trigger": why,
@@ -205,13 +207,17 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
                 if not cfg.trust:
                     rec.questions.append(TRUST_Q)
             replaced = len(res.records)
+            res.tables[:] = ap.tables
+            seen = {f"'{t.sheet}':" for t in ap.tables}
+            res.skipped[:] = [s for s in res.skipped if not (
+                "직원 표 헤더" in s and any(s.startswith(prefix) for prefix in seen))]
             res.skipped.extend(ap.skipped)
             res.records[:] = ap.records          # 0명이면 덧붙임, 구조 의심이면 규칙 결과를 바꿔 끼움
             added = len(ap.records)
             summary["adopted"] = True
             res.skipped.append(f"LLM 보조({summary['source']}, {why}): 배치표로 {added}명 읽음"
                                + (f" — 규칙 엔진의 {replaced}명(구조 의심)을 대체" if replaced else "")
-                               + f" — 보기 {', '.join(spec['views'])}")
+                               + f" — 보기 {', '.join(v for v, _ in ap.grids)}")
             if cfg.cache and summary["source"] == "모델" and _ok(ev):
                 _cache_put(fp, spec)
     else:

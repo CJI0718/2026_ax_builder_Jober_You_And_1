@@ -21,7 +21,7 @@ import json
 import os
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from .headers import lookup, norm
@@ -57,6 +57,8 @@ KINDS = [
          "엑셀에서 계산한 뒤 저장한 원본을 요청하세요. 수식만으로는 명세서에 금액을 채우지 않아요."),
     Kind("unread_person", r"금액이 있는데 직원으로 읽지 않은 줄", OWNER_STAFF, "none", "직원 누락 가능성",
          "원본의 인원과 누락된 행을 확인하고 직원마다 성명과 금액이 있는 파일을 다시 올려 주세요."),
+    Kind("unread_sheet", r"금액이 있는 직원 표를 읽지 않은 시트", OWNER_OFFICE, "none", "다른 시트에 급여 내역 가능성",
+         "누락된 시트의 회사·귀속월과 직원 수를 확인하고, 시트별로 항목명이 있는 파일로 나눠 다시 올려 주세요."),
     Kind("name_conflict", r"직원 성명 후보가 여러 열", OWNER_OFFICE, "none", "직원 성명 열 충돌",
          "한 줄에 다른 이름이 두 개 이상 있어요. 급여를 받을 직원과 검토자·예금주의 열 제목을 구분한 파일을 요청하세요."),
     Kind("layout_verify", r"LLM 배치표로 읽은 표", OWNER_STAFF, "ack", "AI가 연결한 열 확인",
@@ -723,7 +725,7 @@ def _fmt(v):
         return ""
     if isinstance(v, (dt.date, dt.datetime)):
         return v.strftime("%Y-%m-%d")
-    if isinstance(v, float) and v == int(v):
+    if isinstance(v, float) and v.is_integer():
         v = int(v)
     if isinstance(v, (int, Decimal)) and not isinstance(v, bool):
         return f"{v:,}"
@@ -744,11 +746,37 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
     for k, a in rec.attendance.items():
         want.setdefault(a.source, f"근태 · {k}")
     want.setdefault(rec.row_source, "성명")
-    grid = hits = None
-    for g in _grids(path):
-        found = {(r, c): want[cell.ref] for (r, c), cell in g.cells.items() if cell.ref in want}
-        if (rec.row_source in {g.cells[k].ref for k in found}) and (hits is None or len(found) > len(hits)):
-            grid, hits = g, found
+    grid = hits = refs = None
+    if rec.row_source.page and re.fullmatch(r"p\d+표\d+", rec.row_source.sheet or ""):
+        # PDF의 표 단위 좌표는 페이지 전체 좌표와 다르다. 판독 시점과 같은 보기를 사용한다.
+        from .llm.views import views
+        grids = views(path).values()
+    else:
+        grids = _grids(path)
+    for g in grids:
+        if rec.row_source.sheet and g.sheet != rec.row_source.sheet:
+            continue
+        found, matches = {}, {}
+        for ref, label in want.items():
+            if not ref or (ref.sheet and ref.sheet != g.sheet) or not ref.row or not ref.col:
+                continue
+            cell = g.cell(ref.row, ref.col)
+            if not cell:
+                continue
+            # 한 칸에서 여러 조각을 읽을 때 원문이 출처에 추가된다. 나머지 좌표는 전부 일치해야 한다.
+            if cell.ref != ref and not (ref.raw_text == str(cell.value) and replace(cell.ref, raw_text=ref.raw_text) == ref):
+                continue
+            pos = (ref.row, ref.col)
+            matches[ref] = pos
+            found[pos] = label
+        if len(matches) < len(want):
+            # 워드의 여러 표를 한 격자로 합친 경우 등 원본 좌표와 격자 좌표가 다를 수 있다.
+            for pos, cell in g.cells.items():
+                if cell.ref in want and cell.ref not in matches:
+                    matches[cell.ref] = pos
+                    found[pos] = want[cell.ref]
+        if rec.row_source in matches and (hits is None or len(found) > len(hits)):
+            grid, hits, refs = g, found, matches
     if not grid:
         return None
     rows = {r for r, _ in hits}
@@ -760,7 +788,7 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
         cset = sorted(set(label_cols) | cols)
     else:
         rmin = min(rows)
-        hdr = [t.header_row for t in tables if t.sheet == grid.sheet and t.header_row <= rmin]
+        hdr = [t.header_row for t in tables if t.sheet == grid.sheet and t.header_row and t.header_row <= rmin]
         hrow = max(hdr) if hdr else None
         extra = set()
         if hrow:
@@ -786,7 +814,7 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
             cells.append({"v": _fmt(v), "state": state, "label": lab or "", "id": f"cell-{r}-{c}"})
         out_rows.append({"r": r, "cells": cells, "is_rec": r in rec_rows})
     return {"sheet": grid.sheet, "kind": grid.kind, "cols": [_col_name(grid, c) for c in cset], "rows": out_rows,
-            "positions": {grid.cells[r, c].ref: f"cell-{r}-{c}" for r, c in hits},
+            "positions": {ref: f"cell-{r}-{c}" for ref, (r, c) in refs.items()},
             "transposed": transposed, "unread": unread}
 
 

@@ -32,7 +32,7 @@ from .schema import (Amount, Employee, IncomeType, ItemKind, LineItem,
 class TableInfo:
     sheet: str
     layout: str
-    header_row: int
+    header_row: int | None
     n_records: int
     period: str | None
     note: str = ""
@@ -265,6 +265,9 @@ def extract_file(path: str, default_year=DEFAULT_YEAR) -> FileResult:
         return res
     file_texts = []  # 다른 시트에서 볼 맥락 (예: 거래처 목록)
     for g in grids:
+        if g.hidden_sheet:
+            res.skipped.append(f"'{g.sheet}'은 숨긴 시트라 제외했어요. 급여 대상이 있다면 시트를 표시하고 다시 올려 주세요.")
+            continue
         try:
             _extract_grid(g, res, default_year, file_texts)
         except Exception as e:

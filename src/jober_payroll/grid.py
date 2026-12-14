@@ -42,6 +42,7 @@ class Grid:
     hidden_cols: set = field(default_factory=set)
     uncached: dict = field(default_factory=dict)    # (r, c) → "'시트'!K7 =SUM(..)" 수식만 있고 계산 결과가 저장되지 않은 칸
     row_texts: dict = field(default_factory=dict)   # r → 그 직원 블록의 다른 글자 칸 (llm/layout이 펼친 격자에서만)
+    hidden_sheet: bool = False                     # 숨김·매우 숨김 시트는 제목만 남기고 내용은 읽지 않는다
 
     def get(self, r, c):
         cell = self.cells.get((r, c))
@@ -129,6 +130,10 @@ def load_xlsx(path):
     try:
         for ws in source.worksheets:
             g = Grid(fname, ws.title, kind="xlsx")
+            if ws.sheet_state != "visible":
+                g.hidden_sheet = True
+                grids.append(g)
+                continue
             g.hidden_rows = {r for r, d in ws.row_dimensions.items() if d.hidden}
             for key, d in ws.column_dimensions.items():
                 if d.hidden:

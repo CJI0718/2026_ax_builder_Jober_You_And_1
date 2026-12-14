@@ -6,6 +6,7 @@ Playwright에 이미 설치된 Chrome 또는 Edge를 사용한다. 메일·모�
 import argparse
 import logging
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -95,7 +96,7 @@ def check(browser, base, shots, pt=False, story=False):
             click("가상 거래처 불러오기")
         page.locator('[data-state="office"]').click()
         snap("story-agency")
-        page.locator(".client-row:visible").first.locator('a[href$="/files"]').click()
+        page.locator(".client-row:visible").first.get_by_role("link", name=re.compile(r"^파일 [0-9]+개$")).click()
         page.get_by_role("link", name="읽은 칸과 금액 보기").first.click()
         snap("story-office")
         if errors:
@@ -233,7 +234,7 @@ def check(browser, base, shots, pt=False, story=False):
         snap("pt-agency-small")
         page.locator('[data-state="office"]').click()
         office = page.locator(".client-row:visible").first
-        office.locator('a[href$="/files"]').click()
+        office.get_by_role("link", name=re.compile(r"^파일 [0-9]+개$")).click()
         snap("pt-office-files")
         page.get_by_role("link", name="읽은 칸과 금액 보기").first.click()
         snap("pt-office-review")

@@ -54,6 +54,7 @@
       </div>
     </div>
     {% set method, why = reading(res) %}
+    {% include "_sheet_notice.html" %}
     <div class="reading-grid">
       <div><span>인식 방법</span><b>{{ method }}</b><p>{{ why }}</p></div>
       <div><span>지급·공제·실지급액 검산</span><b>{{ x.verified }} / {{ x.n }}건 일치</b>

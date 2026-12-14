@@ -24,6 +24,8 @@ def views(path: str) -> dict[str, Grid]:
         return _CACHE[key]
     out: dict[str, Grid] = {}
     for g in source_grids(path):
+        if g.hidden_sheet:
+            continue
         view = copy(g)
         view.context = []
         out[f"grid:{g.sheet}"] = view
