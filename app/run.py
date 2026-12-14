@@ -131,6 +131,40 @@ def _inject():
     return {"reviewer": reviewer(), "nrules": len(STORE.rules), "co": co}
 
 
+def _where():
+    """올린 파일이 어디서 처리되는지 화면에 사실대로 적는다 (docs/24: 인터넷 서버에서도 '내 PC에서만'이라고 나오던 것)."""
+    from jober_payroll.llm.config import enabled
+    place = "인터넷 시험 서버에서 처리 — 가상 데이터만 올려 주세요" if os.environ.get("JOBER_PASSWORD") else "내 PC에서 처리"
+    ai = "규칙이 못 읽는 표는 OpenAI로 보내요" if enabled() else "외부 전송 없음"
+    return f"{place}, {ai}"
+
+
+app.jinja_env.globals["where_processed"] = _where
+
+
+def _unread():
+    """직원을 한 명도 못 읽은 파일과 이유 — 회사 고르기에 안 나타나므로 따로 알린다."""
+    out = []
+    for k, res in STATE["results"].items():
+        if res.records or k.startswith("sample:"):
+            continue
+        log = " ".join(res.skipped + res.errors)
+        if "호출 실패" in log:
+            code = re.search(r"HTTP (\d{3})", log)
+            why = {"401": "AI 키가 맞지 않아요 (OPENAI_API_KEY 확인)", "403": "AI 키에 이 모델을 쓸 권한이 없어요",
+                   "404": "AI 키의 프로젝트에서 이 모델을 쓸 수 없어요",
+                   "429": "AI 사용 한도나 잔액이 부족해요 (OpenAI 결제·한도 확인)"}.get(code.group(1) if code else "")
+            why = why or ("AI 키가 설정되지 않았어요" if "OPENAI_API_KEY 없음" in log else "AI 호출에 실패했어요. 잠시 뒤 다시 올려 주세요")
+        elif "AI 사용 상한" in log:
+            why = "오늘 AI로 읽을 수 있는 파일 수를 다 썼어요"
+        elif any(str(c.value).startswith("OCR 불가") for g in RV._grids(STATE["paths"][k]) for c in g.cells.values()):
+            why = "스캔본·사진은 이 서버에서 읽을 수 없어요 (글자 인식은 Windows에서만 돼요)"
+        else:
+            why = "직원 표를 찾지 못했어요" + ("" if "LLM 보조" in log else " (AI 보조가 꺼져 있어요)")
+        out.append((res.file, why))
+    return out
+
+
 # ───────────────────────── 회사(사업장) · 귀속월 단위
 
 def _pkey(r):
@@ -212,7 +246,9 @@ def home_root():
         p = _cookie("co_period")
         return redirect(url_for("co_home", wp=last, period=p if p in cos[last]["periods"] else cos[last]["periods"][-1]))
     rows = sorted(cos.items(), key=lambda kv: (kv[0].startswith("("), kv[0]))
-    return render_template("picker.html", rows=rows, msg=request.args.get("msg"))
+    # 전에 보던 회사가 있는데 파일이 하나도 없다 = 파일을 뺐거나 서버가 다시 켜지며 지워짐 (처음 상태로 버튼은 쿠키도 지운다)
+    return render_template("picker.html", rows=rows, msg=request.args.get("msg"), unread=_unread(),
+                           lost=last if last and not STATE["results"] else None)
 
 
 @app.route("/c/<wp>/<period>/")
@@ -550,8 +586,11 @@ def upload():
         period = max(p for w, p in wps)
         return redirect(url_for("co_files", wp=wp, period=period,
                                 msg=f"{len(names)}개 파일을 읽었어요" + (f" · 형식이 달라 {len(bad)}개 건너뜀" if bad else "")))
-    return redirect(url_for("home_root", pick=1, msg=f"{len(names)}개 파일을 읽었어요. 회사를 골라 주세요."
-                            + (f" · 형식이 달라 {len(bad)}개 건너뜀" if bad else "")))
+    # 직원을 못 읽은 파일은 _unread()가 이유와 함께 따로 보여 주므로, 성공 문구는 읽은 게 있을 때만
+    msg = f"{len(names)}개 파일을 읽었어요. 회사를 골라 주세요." if wps else ""
+    if bad:
+        msg += f" · 형식이 달라 {len(bad)}개 건너뜀"
+    return redirect(url_for("home_root", pick=1, msg=msg.strip(" ·") or None))
 
 
 @app.route("/file/<path:key>")

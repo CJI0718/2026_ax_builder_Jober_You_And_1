@@ -63,3 +63,54 @@ def test_unsolved_file_is_not_sent_twice_and_daily_cap(tmp_path, monkeypatch):
     assert len(calls) == n                 # 같은 파일은 다시 보내지 않는다
     res = go(cache=False, daily_files=1)   # 오늘 1개를 이미 썼다
     assert len(calls) == n and any("상한" in x for x in res.skipped)
+
+
+@pytest.fixture
+def web(tmp_path, monkeypatch):
+    """업로드 폴더를 임시 폴더로 바꾼 앱."""
+    import run
+    monkeypatch.setenv("JOBER_LLM", "0")
+    monkeypatch.setattr(run, "UPLOADS", str(tmp_path / "uploads"))
+    monkeypatch.setattr(run, "STORE", run.RV.Store(str(tmp_path / "review")))
+    monkeypatch.setattr(run, "PRELOAD_SAMPLES", False)
+    monkeypatch.setattr(run, "STATE", {"results": {}, "index": {}, "processed_at": None, "paths": {}})
+    return run, run.app.test_client()
+
+
+def _post(client, path):
+    with open(path, "rb") as f:
+        return client.post("/upload", data={"file": (f, os.path.basename(path))}, follow_redirects=True).get_data(as_text=True)
+
+
+@pytest.mark.skipif(not os.path.isfile(CASE_A), reason="회사A 없음")
+def test_unreadable_upload_says_why_instead_of_looking_reset(web, monkeypatch):
+    run, c = web
+    page = _post(c, CASE_A)
+    assert "읽지 못한 파일 1개" in page and os.path.basename(CASE_A) in page
+    assert "아직 올린 급여대장이 없어요" not in page and "파일을 읽었어요" not in page
+    res = next(iter(run.STATE["results"].values()))
+    for log, want in (("호출 실패: RuntimeError: HTTP 401: b'sk-abc'", "AI 키가 맞지 않아요"), ("호출 실패: RuntimeError: HTTP 429: b''", "한도")):
+        monkeypatch.setattr(res, "skipped", [log])
+        page = c.get("/?pick=1").get_data(as_text=True)
+        assert want in page and "sk-abc" not in page
+
+
+def test_readable_upload_then_lost_files_are_explained(web):
+    import shutil
+    run, c = web
+    f = os.path.join(ROOT, "data", "raw", "카페소라결_급여대장_2026-11.csv")
+    assert "카페소라결" in _post(c, f)
+    assert "/c/" in c.get("/").headers["Location"]           # 고른 회사를 기억한다
+    c.get("/", follow_redirects=True)
+    shutil.rmtree(run.UPLOADS); run.load_all()                # 서버가 다시 켜져 파일이 사라진 상황
+    page = c.get("/").get_data(as_text=True)
+    assert "카페소라결" in page and "다시 올려 주세요" in page
+
+
+def test_page_tells_where_files_are_processed(web, monkeypatch):
+    _, c = web
+    monkeypatch.delenv("JOBER_PASSWORD", raising=False)
+    assert "내 PC에서 처리, 외부 전송 없음" in c.get("/?pick=1").get_data(as_text=True)
+    monkeypatch.setenv("JOBER_PASSWORD", PW); monkeypatch.setenv("JOBER_LLM", "1")
+    page = c.get("/?pick=1").get_data(as_text=True)
+    assert "인터넷 시험 서버" in page and "OpenAI" in page and "외부 전송 없음" not in page
