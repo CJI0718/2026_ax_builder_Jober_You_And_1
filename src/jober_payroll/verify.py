@@ -78,6 +78,9 @@ def _item(rec, std):
 
 def _sum_check(rec, kind, total, label):
     items = [i for i in rec.items if i.kind == kind and i.amount.value is not None]
+    target = "gross" if kind == ItemKind.PAY else "deduction_total"
+    if any(gap.target == target or gap.item and gap.item.kind == kind for gap in rec.amount_gaps):
+        return Check(label, None, "숫자로 확인할 칸이 있어 합계 검산 대기"), None
     if total is None or total.value is None:
         if ("지급총액" if kind == ItemKind.PAY else "공제총액") in rec.formula_refs:
             return Check(label, None, "원본 합계 수식의 계산 결과가 저장되지 않음"), None
@@ -91,7 +94,8 @@ def _sum_check(rec, kind, total, label):
 
 def sums_passed(rec: PayrollRecord) -> bool:
     """지급 항목합과 실지급액을 비교했고, 비교 가능한 모든 검산이 맞았을 때만 집계."""
-    if rec.formula_refs or len(rec.checks) != 3 or rec.checks[0].ok is not True or rec.checks[2].ok is not True:
+    if (rec.formula_refs or rec.amount_gaps or len(rec.checks) != 3
+            or rec.checks[0].ok is not True or rec.checks[2].ok is not True):
         return False
     # 공제총액이 비면 세 번째 검산에서 공제 항목합을 사용한다.
     return rec.checks[1].ok is True or (rec.checks[1].ok is None and
@@ -103,7 +107,11 @@ def run_checks(rec: PayrollRecord):
     c1, d1 = _sum_check(rec, ItemKind.PAY, rec.gross, "지급 항목합 = 지급총액")
     c2, d2 = _sum_check(rec, ItemKind.DEDUCTION, rec.deduction_total, "공제 항목합 = 공제총액")
     rec.checks += [c1, c2]
-    if rec.gross and rec.net and rec.gross.value is not None and rec.net.value is not None:
+    if any(gap.target in ("gross", "net", "deduction_total")
+           or (gap.item and gap.item.kind == ItemKind.DEDUCTION and not rec.deduction_total)
+           for gap in rec.amount_gaps):
+        rec.checks.append(Check("지급총액 − 공제총액 = 실지급액", None, "숫자로 확인할 칸이 있어 검산 대기"))
+    elif rec.gross and rec.net and rec.gross.value is not None and rec.net.value is not None:
         ded = rec.deduction_total.value if rec.deduction_total and rec.deduction_total.value is not None else \
             sum((i.amount.value for i in rec.deduction_items()), Decimal(0))
         diff = rec.gross.value - ded - rec.net.value
@@ -128,10 +136,12 @@ def run_checks(rec: PayrollRecord):
         rec.questions.append(f"공제 항목합과 공제총액이 {won(d2)}원 다름 — 원본 합계 수식이 일부 항목을 빠뜨렸는지 확인")
     if rec.checks[2].ok is False:
         rec.questions.append("지급총액 − 공제총액이 실지급액과 다름")
-    if c1.ok is None and rec.income_type != IncomeType.BUSINESS and "지급총액" not in rec.formula_refs:
+    if (c1.ok is None and rec.income_type != IncomeType.BUSINESS and "지급총액" not in rec.formula_refs
+            and not (rec.gross and rec.gross.value is not None) and not any(g.target == "gross" for g in rec.amount_gaps)):
         rec.questions.append("지급총액 열이 없어 임금총액을 확정할 수 없음")
     # 실지급액을 못 읽었으면(공제표가 따로 있거나 열을 놓침) 공제가 빠진 명세서가 나갈 수 있다 — 확정하지 않는다
-    if c1.ok is not None and (rec.net is None or rec.net.value is None) and "실지급액" not in rec.formula_refs:
+    if (c1.ok is not None and (rec.net is None or rec.net.value is None)
+            and "실지급액" not in rec.formula_refs and not any(g.target == "net" for g in rec.amount_gaps)):
         rec.questions.append("실지급액을 원본에서 읽지 못함 — 공제 내역(별도 공제표 등)이 빠졌는지 확인")
 
 
@@ -310,7 +320,10 @@ def legal_checklist(rec: PayrollRecord):
     out.append((3, "임금 총액", "ok" if rec.gross and rec.gross.value is not None else "missing",
                 won(rec.gross.value) + "원" if rec.gross and rec.gross.value is not None else "원본에 없음"))
     pays = [i for i in rec.pay_items() if i.amount.value]
-    out.append((4, "임금 구성항목별 금액", "ok" if pays else "missing", f"{len(pays)}개 항목"))
+    pay_gaps = sum(1 for gap in rec.amount_gaps if gap.item and gap.item.kind == ItemKind.PAY)
+    pay_status = "partial" if pay_gaps else "ok" if pays else "missing"
+    out.append((4, "임금 구성항목별 금액", pay_status,
+                f"{len(pays)}개 항목" + (f" · 금액 확인 대기 {pay_gaps}개" if pay_gaps else "")))
     var = [i for i in pays if i.name_std in VARIABLE_ITEMS or i.calc_basis]
     done = [i for i in var if i.calc_basis]
     att_known = [k for k in ("근무일수", "근로시간", "연장시간", "야간시간", "휴일시간") if k in rec.attendance]
@@ -322,9 +335,13 @@ def legal_checklist(rec: PayrollRecord):
         st, msg = "partial", f"{len(var)}개 중 {len(done)}개만 계산방법 확인: 미확인 " + ", ".join(i.name_raw for i in var if not i.calc_basis)
     out.append((5, "계산방법 (연장·야간·휴일 시간 수 포함)", st, msg))
     deds = [i for i in rec.deduction_items() if i.amount.value]
-    out.append((6, "공제 항목별 금액과 총액", "ok" if rec.deduction_total and rec.deduction_total.value is not None else
-                ("partial" if deds else "ok"), f"{len(deds)}개 항목, 총액 " +
-                (won(rec.deduction_total.value) if rec.deduction_total and rec.deduction_total.value is not None else "원본에 없음")))
+    ded_gaps = sum(1 for gap in rec.amount_gaps if gap.target == "deduction_total" or
+                   gap.item and gap.item.kind == ItemKind.DEDUCTION)
+    total = rec.deduction_total.value if rec.deduction_total else None
+    ded_status = "partial" if ded_gaps or (deds and total is None) else "ok"
+    total_text = won(total) if total is not None else "확인 필요" if ded_gaps else "원본에 없음"
+    out.append((6, "공제 항목별 금액과 총액", ded_status,
+                f"{len(deds)}개 항목, 총액 " + total_text + (f" · 금액 확인 대기 {ded_gaps}개" if ded_gaps else "")))
     return out
 
 

@@ -78,6 +78,15 @@ class LineItem:
 
 
 @dataclass
+class AmountGap:
+    """원본에서 금액을 읽지 못해 비어 있는 항목. 담당자가 확인하기 전에는 합산하지 않는다."""
+    target: str
+    question: str
+    source: SourceRef
+    item: LineItem | None = None
+
+
+@dataclass
 class Employee:
     name: str
     birth: str | None = None
@@ -140,6 +149,7 @@ class PayrollRecord:
     audits: list = field(default_factory=list)            # [audit.Audit] 공제검산·유형신호·달력·시점
     context_refs: dict[str, list[SourceRef]] = field(default_factory=dict)  # 원본 직원행의 사업장·월·지급일 칸
     formula_refs: dict[str, list[SourceRef]] = field(default_factory=dict)  # 금액 대신 계산식만 저장된 칸
+    amount_gaps: list[AmountGap] = field(default_factory=list)
 
     def pay_items(self):
         return [i for i in self.items if i.kind == ItemKind.PAY]

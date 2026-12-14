@@ -47,8 +47,13 @@ def evidence(path, rec, tables, marks=()):
         for ref in refs:
             if ref in positions:
                 add(label, "수식 결과 없음", _address(ref), warning=True)
+    previewed = set()
     for label, value, addr in _manual_checks(rec):
         add(label, value, addr.split("!")[-1], warning=True)
+        previewed.add(addr.split("!")[-1])
+    for gap in rec.amount_gaps:
+        if gap.item and gap.source in positions and _address(gap.source) not in previewed:
+            add(gap.item.name_std or gap.item.name_raw, "숫자로 확인 필요", _address(gap.source), warning=True)
     source_amounts = [rec.gross, rec.deduction_total, rec.net, *(i.amount for i in rec.items), *rec.attendance.values()]
     for amount in source_amounts:
         if amount is None or not amount.source:
@@ -62,6 +67,10 @@ def evidence(path, rec, tables, marks=()):
         address = _address(src)
         if src.sheet and src.sheet != win["sheet"]:
             address = f"{src.sheet} · {address}"
+        if (amount.edit or {}).get("unread") or any(gap.source == src for gap in rec.amount_gaps):
+            add(cell["label"], "원본 표기 확인 필요" if not amount.edit else "원본 표기 확인 후 수정", address,
+                warning=not amount.edit, changed=bool(amount.edit) or pos in marked)
+            continue
         add(cell["label"], cell["v"] or "빈칸", address, changed=pos in marked)
     return dict(sheet=win["sheet"], entries=entries, row=rec.row_source.row, file=rec.file,
                 marked=sum(e["changed"] for e in entries), source=_address(rec.row_source))

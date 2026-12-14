@@ -1230,7 +1230,8 @@ def review_view(rid):
         qs.sort(key=lambda x: not worklist.needs_office(rec, x[0]))
     remaining = _review_rows(mode, rec)
     number = next((n for n, r in enumerate(remaining, 1) if r.record_id == rid), None)
-    amounts = [(f"{i.kind.value}:{i.name_raw}", i.kind.value, i.name_raw, i.name_std, i.amount) for i in rec.items] + \
+    items = [gap.item for gap in rec.amount_gaps if gap.item] + rec.items
+    amounts = [(f"{i.kind.value}:{i.name_raw}", i.kind.value, i.name_raw, i.name_std, i.amount) for i in items] + \
         [(t, "합계", lab, lab, a) for t, lab, a in (("gross", "지급총액", rec.gross),
                                                  ("deduction_total", "공제총액", rec.deduction_total),
                                                  ("net", "실지급액", rec.net))]

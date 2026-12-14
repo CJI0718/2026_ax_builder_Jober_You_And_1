@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from contextlib import ExitStack
+from importlib import import_module
 import os
 from pathlib import Path
 import random
@@ -18,7 +19,7 @@ from openpyxl.utils import get_column_letter
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from jober_payroll import pipeline, workbook_trials as w
-from jober_payroll.llm import assist, config
+from jober_payroll.llm import config
 from jober_payroll.random_ledgers import _script
 from jober_payroll.schema import Status
 from jober_payroll.verify import sums_passed
@@ -93,6 +94,7 @@ def sample(folder, rng, index, scenario):
 
 def process(path, mode, spec, folder):
     """실제 process_file 경로에서 배치 결정만 오프라인 각본으로 대체한다."""
+    assist = import_module("jober_payroll.llm.assist")
     real = assist.assist
     used = []
 
@@ -101,6 +103,9 @@ def process(path, mode, spec, folder):
                          log_dir=str(folder / mode)))
 
     with ExitStack() as stack:
+        stack.enter_context(patch.object(config, "transport", side_effect=AssertionError("오프라인 전용 시험")))
+        stack.enter_context(patch.object(assist, "LOG_DIR", str(folder / "logs")))
+        stack.enter_context(patch.object(assist, "CACHE_DIR", str(folder / "cache")))
         stack.enter_context(patch.object(config, "enabled", return_value=mode != "rule"))
         stack.enter_context(patch.object(assist, "assist", offline))
         result = pipeline.process_file(str(path))

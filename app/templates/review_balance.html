@@ -1,3 +1,34 @@
+{% if rec.amount_gaps %}
+<section class="balance" aria-label="금액 표기 확인">
+  {% for gap in rec.amount_gaps %}
+  {% set name = gap.item.name_raw if gap.item else {'net':'실지급액','gross':'지급총액','deduction_total':'공제총액'}[gap.target] %}
+  <article class="balance-line gap" data-target="{{ gap.target }}">
+    <div class="balance-head">
+      <h2>{{ name }} · 숫자로 확인할 칸</h2>
+      {% if win and gap.source in win.positions %}
+      <a class="cell-link" href="#{{ win.positions[gap.source] }}">원본 {{ gap.source.label() }} 보기</a>
+      {% else %}<span class="small">원본 위치 {{ gap.source.label() }}</span>{% endif %}
+    </div>
+    <p class="small">입력한 표기를 금액으로 읽지 못해 검산을 멈췄어요. 원본이나 작성처 회신에서 확인한 금액을 원 단위로 넣어 주세요.</p>
+    {% if rec.amount_gaps|selectattr('target', 'equalto', gap.target)|list|length > 1 %}
+      <p class="small">같은 이름의 열이 여러 개예요. 각 칸이 구분된 원본을 요청해 주세요.</p>
+    {% else %}
+    <details class="balance-edit">
+      <summary>{{ name }} 금액 입력</summary>
+      <form action="{{ url_for('review_act', rid=rec.record_id) }}" method="post">
+        <input type="hidden" name="revision" value="{{ revision }}">
+        <input type="hidden" name="op" value="set_amount">
+        <input type="hidden" name="target" value="{{ gap.target }}">
+        <label>확인한 {{ name }} (원)<input name="value" required autocomplete="off" placeholder="직접 입력"></label>
+        <label>확인 근거<input name="reason" required maxlength="300" placeholder="예시 · 작성처 회신 확인"></label>
+        <button class="btn">저장하고 다시 검산</button>
+      </form>
+    </details>
+    {% endif %}
+  </article>
+  {% endfor %}
+</section>
+{% endif %}
 {% if balance %}
 <section class="balance" aria-label="합계 다시 확인">
   {% for b in balance %}
@@ -17,7 +48,7 @@
     </div>
     {% endif %}
     {% if a.edit %}
-      <div class="balance-log">원본 {{ a.edit.orig|won }}{% if a.edit.previous is defined %} → 직전 {{ a.edit.previous|won }}{% endif %} → 현재 <b>{{ a.value|won }}원</b> · {{ a.edit.by }} · {{ a.edit.reason }}</div>
+      <div class="balance-log">원본 {{ '숫자 미판독' if a.edit.unread else a.edit.orig|won }}{% if a.edit.previous is defined %} → 직전 {{ a.edit.previous|won }}{% endif %} → 현재 <b>{{ a.value|won }}원</b> · {{ a.edit.by }} · {{ a.edit.reason }}</div>
     {% endif %}
     {% if not b.passed %}
     <details class="balance-edit">

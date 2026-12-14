@@ -134,6 +134,7 @@ def build(channel="chrome", full=False):
         guide = root / GUIDE
         text = guide.read_text(encoding="utf8").replace("outputs/final/" + BACKUP, BACKUP)
         text = text.replace("](27_최종시안_검증.md)", f"]({REPO}/blob/{commit}/docs/27_최종시안_검증.md)")
+        text = text.replace("README의 설치 방법", "00_시작하기.txt의 설치 방법")
         guide.write_text(text, encoding="utf8")
         (root / "00_시작하기.txt").write_text(start_here(commit), encoding="utf-8-sig")
         names.append("00_시작하기.txt")

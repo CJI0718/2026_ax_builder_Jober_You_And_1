@@ -24,7 +24,7 @@ from .context import (DEFAULT_YEAR, UNIT_LABELS, find_pay_date, find_period, fin
                       find_workplace, parse_date, row_field, title_fields)
 from .grid import Grid, source_grids
 from .normalize import parse_amount, parse_hours
-from .schema import (Amount, Employee, IncomeType, ItemKind, LineItem,
+from .schema import (Amount, AmountGap, Employee, IncomeType, ItemKind, LineItem,
                      PayrollRecord, SourceRef, Status)
 
 
@@ -93,6 +93,21 @@ def _norm_date(v) -> str | None:
         return None
     d, _, _ = parse_date(v)
     return d or str(v)
+
+
+def _unreadable(rec, raw, cell, target, item=None):
+    question = f"'{raw}' 칸이 숫자가 아님: {cell.value!r} ({cell.ref.label()})"
+    rec.amount_gaps.append(AmountGap(target, question, cell.ref, item))
+    rec.questions.append(question)
+
+
+def _total_amount(rec, role, raw, cell, unit):
+    key = {H.GROSS: "gross", H.DEDTOT: "deduction_total", H.NET: "net"}[role]
+    amount = _money(cell, unit)
+    setattr(rec, key, amount)
+    if (amount and amount.value is None
+            and parse_amount(cell.value, unit_multiplier=unit).kind in ("text", "invalid")):
+        _unreadable(rec, raw, cell, key)
 
 
 def _money(cell, unit) -> Amount | None:
@@ -1404,18 +1419,16 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
             if a is None:
                 continue
             if a.value is None:
-                if parse_amount(v).kind == "exempt":
+                kind = parse_amount(v, unit_multiplier=unit).kind
+                if kind == "exempt":
                     rec.notes.append(f"'{raw}' 칸에 '{v}' ({cell.ref.label()}) — 금액 없음으로 읽음")
-                elif parse_amount(v).kind == "text":
-                    rec.questions.append(f"'{raw}' 칸이 숫자가 아님: {v!r} ({cell.ref.label()})")
+                elif kind in ("text", "invalid"):
+                    item = LineItem(ItemKind.PAY if role == H.PAY else ItemKind.DEDUCTION, raw, std, a)
+                    _unreadable(rec, raw, cell, f"{item.kind.value}:{raw}", item)
                 continue  # '-'·빈칸은 항목 없음 (0으로 만들지 않음)
             rec.items.append(LineItem(ItemKind.PAY if role == H.PAY else ItemKind.DEDUCTION, raw, std, a))
-        elif role == H.GROSS:
-            rec.gross = _money(cell, unit)
-        elif role == H.DEDTOT:
-            rec.deduction_total = _money(cell, unit)
-        elif role == H.NET:
-            rec.net = _money(cell, unit)
+        elif role in (H.GROSS, H.DEDTOT, H.NET):
+            _total_amount(rec, role, raw, cell, unit)
         elif role == H.CTX:
             continue
         elif role == H.INFO:
@@ -1522,30 +1535,30 @@ def _parse_card(g: Grid, res: FileResult, year):
                 r += 1
                 continue
             hit = H.lookup(lab)
-            amt = _money(g.cell(r, hc + 1), unit)
+            cell = g.cell(r, hc + 1)
             if hit and hit[0] in (H.GROSS, H.DEDTOT, H.NET):
-                if hit[0] == H.GROSS:
-                    rec.gross = amt
-                elif hit[0] == H.DEDTOT:
-                    rec.deduction_total = amt
-                else:
-                    rec.net = amt
+                _total_amount(rec, hit[0], lab, cell, unit)
                 r += 1
                 continue
             if isinstance(lab, str) and lab.startswith("위 금액"):
                 break
-            if amt is not None and amt.value is not None:
+            amt = _money(cell, unit)
+            if amt is not None and (amt.value is not None or (hit and hit[0] in (H.PAY, H.DED)
+                    and parse_amount(cell.value, unit_multiplier=unit).kind in ("text", "invalid"))):
                 std = hit[1] if hit else None
                 li = LineItem(kind, str(lab), std, amt)
                 if basis_col and g.get(r, basis_col):
                     li.calc_basis = str(g.get(r, basis_col)).strip()
                     li.basis_evidence = f"원본 '산출근거' 열 그대로 ({g.cell(r, basis_col).ref.label()})"
-                rec.items.append(li)
+                if amt.value is None:
+                    _unreadable(rec, lab, cell, f"{kind.value}:{lab}", li)
+                else:
+                    rec.items.append(li)
             r += 1
     # 실지급액이 공제 쪽 열에 있음
     if rec.net is None:
         c = right("실지급액")
-        rec.net = _money(c, unit) if c else None
+        _total_amount(rec, H.NET, "실지급액", c, unit)
     _check_scale([(1, rec)], unit, unit_src)
     _check_fraction([(1, rec)])
     res.records.append(rec)

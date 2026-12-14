@@ -63,7 +63,7 @@ def _sig(results):
 
 def test_off_does_not_import_assist(monkeypatch):
     monkeypatch.setenv("JOBER_LLM", "0")
-    sys.modules.pop("jober_payroll.llm.assist", None)
+    monkeypatch.delitem(sys.modules, "jober_payroll.llm.assist", raising=False)
     from jober_payroll.pipeline import process_file
     f = sorted(os.listdir(RAW))[0]
     process_file(os.path.join(RAW, f))

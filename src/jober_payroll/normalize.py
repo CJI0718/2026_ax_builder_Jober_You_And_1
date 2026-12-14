@@ -38,6 +38,8 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
         d = Decimal(str(raw))
         if not d.is_finite():
             return Parsed(None, "invalid", "유한한 금액이 아님")
+        if d and d.adjusted() + len(str(unit_multiplier)) > 24:
+            return Parsed(None, "invalid", "금액 자릿수 확인 필요")
         if isinstance(raw, float) and d.adjusted() < 27:
             q = d.quantize(Decimal(1))
             if q != d and abs(q - d) < FLOAT_NOISE:
@@ -66,10 +68,16 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
         note.append(f"'{s[0]}' 음수 표시")
         neg, s = True, s[1:].strip()
     if s.startswith("(") and s.endswith(")"):
+        if neg:
+            return Parsed(None, "invalid", "음수 표시가 겹침")
         neg, s = True, s[1:-1].strip()
         note.append("괄호 음수")
     m = re.fullmatch(r"([△▲\-]?\s*[\d,]+\s*원?)\s*\(([^()]*[가-힣][^()]*)\)", s)
     if m:                           # '200,000(비과세)' — 괄호 안이 글이면 설명으로 보고 앞 숫자만
+        annotation = re.sub(r"\s", "", m[2])
+        included = re.fullmatch(r"정산[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)원?포함", annotation)
+        if not included and re.search(r"[\d+\-△▲]|추가|보류|미확정|미지급|예정|제외|취소|확인|변경|차감|미정", annotation):
+            return Parsed(None, "invalid", "금액 또는 적용 여부가 적힌 괄호 확인 필요")
         s = m.group(1).strip()
         note.append(f"괄호 설명 '({m.group(2)})' 떼고 읽음")
     if s.endswith("원"):
@@ -87,7 +95,15 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
     elif re.search(r"(?<=\d)\s*KRW$", s, re.I):
         s = s[:-3].strip()
         note.append("'KRW' 제거")
-    s = s.replace(" ", "")
+    if neg and s.startswith(("-", "+")):
+        return Parsed(None, "invalid", "부호가 겹침")
+    if " " in s and re.fullmatch(r"[+-]?[\d., ]+", s):
+        s = re.sub(r"^([+-]) +", r"\1", s)
+        s = re.sub(r" *, *", ",", s)
+        if " " in s:
+            if not re.fullmatch(r"[+-]?\d{1,3}(?: +\d{3})+(?:\.\d+)?", s):
+                return Parsed(None, "invalid", "금액 안의 공백 위치 확인 필요")
+            s = s.replace(" ", "")
 
     if not _NUM_RE.match(s):
         return Parsed(None, "text", f"숫자 아님: {raw!r}")
@@ -95,6 +111,8 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
         d = Decimal(s.replace(",", ""))
     except InvalidOperation:
         return Parsed(None, "invalid", f"변환 실패: {raw!r}")
+    if d and d.adjusted() + len(str(unit_multiplier)) > 24:
+        return Parsed(None, "invalid", "금액 자릿수 확인 필요")
     if neg:
         if d < 0:
             return Parsed(None, "invalid", f"음수 표시가 겹침: {raw!r}")

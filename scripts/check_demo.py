@@ -210,6 +210,35 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
         rows = page.locator("tbody tr")
         assert rows.count() == 1 and "하현빈" in rows.inner_text() and "2,896,122원" in rows.inner_text()
         snap("balance-sent", target=rows)
+        data = list(csv.reader(io.StringIO(demo[0].read_text(encoding="utf-8-sig"))))
+        data[0][0] = data[0][0].replace("데모카페", "가상표기상점")
+        data[2][data[1].index("식대")] = "200,000(추가 5만원)"
+        buf = io.StringIO()
+        csv.writer(buf).writerows(data[:-1])
+        page.goto(base + "/?pick=1")
+        with page.expect_navigation(timeout=30000):
+            page.locator(".upload-zone input[type=file]").set_input_files({
+                "name": "가상표기상점_급여대장_2026-07.csv", "mimeType": "text/csv", "buffer": buf.getvalue().encode("utf-8-sig")})
+        page.get_by_role("link", name="홈", exact=True).click()
+        page.locator(".status-links").get_by_text("확인 필요").click()
+        page.get_by_role("row").filter(has_text="하현빈").get_by_text("확인하기").click()
+        gap = page.locator('.balance-line[data-target="지급:식대"]')
+        assert "식대 · 숫자로 확인할 칸" in gap.inner_text()
+        assert "5/6" in page.locator(".toolbar").inner_text()
+        snap("balance-gap", target=gap)
+        gap.locator(".cell-link").click()
+        assert "200,000(추가 5만원)" in page.locator("#cell-note").inner_text()
+        page.locator("#cell-note button").click()
+        page.set_viewport_size({"width": 320, "height": 720})
+        gap.locator("summary").click()
+        gap.locator("input[name=value]").fill("200,000")
+        gap.locator("input[name=reason]").fill("가상 작성처 식대 금액 회신 확인")
+        snap("balance-fill", target=gap)
+        with page.expect_navigation(timeout=30000):
+            gap.locator("button").click()
+        assert not gap.count() and "보류 → 확정" in page.locator(".flash").inner_text()
+        assert "6/6" in page.locator(".toolbar").inner_text()
+        assert "원본 숫자 미판독" in page.locator(".vals").inner_text()
         if errors:
             raise AssertionError(errors)
         return

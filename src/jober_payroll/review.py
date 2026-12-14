@@ -196,7 +196,8 @@ def file_sha(path: str) -> str:
 def parse_won(text) -> Decimal:
     """직접 수정에서 잘못 놓인 쉼표나 단위 때문에 금액이 달라지지 않게 한다."""
     s = str(text if text is not None else "").strip().removesuffix("원").strip()
-    if len(s) > 40 or not re.fullmatch(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?", s):
+    if (len(s) > 40 or not re.fullmatch(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?", s)
+            or len(s.split(".")[0].replace(",", "").lstrip("-")) > 24 or len(s.partition(".")[2]) > 24):
         raise ValueError("금액으로 읽을 수 없어요. 123,000 또는 123000처럼 입력해 주세요.")
     return Decimal(s.replace(",", ""))
 
@@ -381,6 +382,12 @@ def _find_item(rec, key: str):
 
 
 def check_target(rec, key, *, pay_only=False):
+    gaps = [x for x in rec.amount_gaps if x.target == key]
+    if gaps:
+        if (pay_only or len(gaps) != 1
+                or any(f"{i.kind.value}:{i.name_raw}" == key for i in rec.items)):
+            raise ValueError("같은 이름의 열이 있거나 아직 금액을 읽지 못했어요. 각 칸이 구분된 원본을 요청해 주세요.")
+        return
     if not pay_only and key in ("gross", "deduction_total", "net"):
         return
     item = _find_item(rec, key or "")
@@ -390,26 +397,46 @@ def check_target(rec, key, *, pay_only=False):
 
 def _set_amount(rec, target: str, value: Decimal, a: dict):
     edit = {"orig": None, "by": a["by"], "at": a["at"], "reason": a["reason"], "action_id": a["id"]}
+    gap = next((x for x in rec.amount_gaps if x.target == target), None)
+    if gap:
+        try:
+            check_target(rec, target)
+        except ValueError:
+            return False
+        if gap.item:
+            if gap.item.kind == ItemKind.PAY and rec.income_type == IncomeType.DAILY:
+                rec.items = [i for i in rec.items if not (i.synthetic and i.name_raw == "지급총액(일급)")]
+            rec.items.append(gap.item)
+        rec.amount_gaps.remove(gap)
+        if gap.question in rec.questions:
+            rec.questions.remove(gap.question)
+        edit["unread"] = True
 
     def track(old):
         previous = None if old is None or old.value is None else str(old.value)
         if old and old.edit:
             edit["orig"] = old.edit["orig"]
             edit["previous"] = previous
+            if old.edit.get("unread"):
+                edit["unread"] = True
         else:
             edit["orig"] = previous
+
+    def replacement(src):
+        origin = "원본 표기 확인" if edit.get("unread") else f"원본 {won(edit['orig'])}"
+        return Amount(value, src, unit="원", note=f"담당자 수정 ({origin})", edit=edit)
 
     if target in ("gross", "deduction_total", "net"):
         old = getattr(rec, target)
         track(old)
         src = old.source if old is not None else _human_ref(rec, a["by"])
-        setattr(rec, target, Amount(value, src, unit="원", note=f"담당자 수정 (원본 {won(edit['orig'])})", edit=edit))
+        setattr(rec, target, replacement(src))
         return True
     item = _find_item(rec, target)
     if item is None:
         return False
     track(item.amount)
-    item.amount = Amount(value, item.amount.source, unit="원", note=f"담당자 수정 (원본 {won(edit['orig'])})", edit=edit)
+    item.amount = replacement(item.amount.source)
     return True
 
 
@@ -629,7 +656,7 @@ def linked_candidates(rec: PayrollRecord) -> list[dict]:
     이미 담당자가 직접 고친 칸은 건드리지 않는다.
     """
     edited_items = [i for i in rec.items if i.amount.edit]
-    if not edited_items:
+    if not edited_items or rec.amount_gaps:
         return []
     if len({(i.kind, i.name_raw) for i in rec.items}) != len(rec.items):
         return []  # 같은 원본 항목이 여러 번 나오면 키 하나로 합계 후보를 계산하지 않는다.
@@ -800,6 +827,8 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
     if not os.path.exists(path) or rec.row_source is None:
         return None
     want, shared = {}, {}
+    for gap in rec.amount_gaps:
+        want[gap.source] = (gap.item.name_raw if gap.item else "합계") + " · 숫자 확인 필요"
     for i in rec.items:
         if not i.synthetic or i.amount.source.sheet or i.amount.source.page:
             label = f"{i.kind.value} · {i.name_std or i.name_raw}"
