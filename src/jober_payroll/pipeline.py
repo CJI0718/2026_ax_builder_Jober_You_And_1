@@ -22,7 +22,8 @@ SUPPORTED = (".xlsx", ".xlsm", ".csv", ".pdf", ".xls", ".docx", ".hwpx", ".hwp",
 def process_file(path: str, store=None, *, patterns=True) -> FileResult:
     """추출 → (ver1) 담당자 조치·위임 규칙 적용 → 검산·판정. 교차 대조·확인 처리는 finish()에서."""
     from .review import apply_pre, file_sha
-    res = extract_file(path)
+    from . import attendance
+    res = extract_file(path, join_attendance=False)
     if patterns:
         from .patterns import recover
         recover(path, res)
@@ -33,6 +34,8 @@ def process_file(path: str, store=None, *, patterns=True) -> FileResult:
             assist(path, res)
         except Exception as e:                       # LLM 쪽이 실패해도 규칙 엔진 결과는 그대로
             res.skipped.append(f"LLM 보조 실패: {type(e).__name__}: {e}")
+    # 패턴 복구·AI 적용으로 직원이 바뀔 수 있어 최종 원본 행들에 한 번만 연결한다.
+    attendance.join(res)
     sha = file_sha(path)
     res.sha = sha
     for r in res.records:

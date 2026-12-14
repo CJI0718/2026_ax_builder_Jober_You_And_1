@@ -42,6 +42,15 @@
   </table></div>
   <div id="cell-note" aria-live="polite" class="cell-note" hidden><span></span><button type="button" class="btn small ghost">읽은 값으로 돌아가기</button></div>
   {% if win.unread %}<div class="small q">⚠ 이 직원 행에 데이터로 읽지 않은 숫자 칸이 {{ win.unread }}개 있어요. 명세서에 빠진 항목이 없는지 확인하세요.</div>{% endif %}
+  {% if win.aux %}{% set aux = win.aux %}
+  <h4 class="att-title">연결한 근태표 <span class="muted small">{{ aux.sheet }} · {{ aux.name }} · {{ aux.row }}행</span></h4>
+  <div class="origwrap" tabindex="0" role="region" aria-label="근태표 원본 칸"><table class="orig">
+    <thead><tr><th></th>{% for c in aux.cells %}<th>{{ c.col }}</th>{% endfor %}</tr></thead>
+    <tbody><tr class="hdrrow"><th>{{ aux.header }}</th>{% for c in aux.cells %}<td>{{ c.header }}</td>{% endfor %}</tr>
+      <tr class="recrow"><th>{{ aux.row }}</th>{% for c in aux.cells %}<td id="{{ c.id }}" class="hit" title="근태 · {{ c.label }}"><span class="cv">{{ c.v }}</span></td>{% endfor %}</tr>
+    </tbody>
+  </table></div>
+  {% endif %}
   {% else %}
   <div class="muted small">이 레코드의 원본 칸을 표로 보여 줄 수 없어요 (카드형·PDF 일부). 오른쪽 '원본 위치'로 확인하세요.</div>
   {% endif %}
@@ -70,7 +79,17 @@
     </tbody>
   </table></div>
   <div class="checks-line">{% for c in rec.checks %}<span class="ckrow inline"><span class="ck {{ 'y' if c.ok else ('n' if c.ok == False else 'q') }}">{{ '✓' if c.ok else ('✗' if c.ok == False else '–') }}</span> <span class="small">{{ c.name }} <span class="muted">{{ c.detail }}</span></span></span>{% endfor %}</div>
-  {% if rec.attendance %}<div class="small muted">근태: {% for k, a in rec.attendance.items() %}{{ k }} {{ a.value|won }}{% if a.source.sheet or a.source.page %} ({{ a.source.short() }}){% else %} ({{ a.source.cell }}){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
+  {% if rec.attendance %}
+  <h4 class="att-title">근태와 단가</h4>
+  <div class="att-list">{% for k, a in rec.attendance.items() %}
+    <div class="att-item"><span>{{ k }}</span>
+      <b>{{ a.value|won }}{% if k in ('시급','일당','시간당강사료') %}원{% elif k.endswith('일수') %}일{% elif k.endswith('시간') %}시간{% endif %}</b>
+      {% if win and a.source in win.positions %}
+      <a class="cell-link" href="#{{ win.positions[a.source] }}" aria-label="{{ k }} 원본 {{ a.source.label() }}">{{ a.source.label() }}</a>
+      {% else %}<span class="muted">{{ a.source.label() }}</span>{% endif %}
+    </div>
+  {% endfor %}</div>
+  {% endif %}
   {% if rec.memo %}<div class="small"><b>원본 메모</b> {{ rec.memo }}</div>{% endif %}
 </section>
 </div>

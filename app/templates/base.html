@@ -25,11 +25,11 @@
     <a class="small" href="{{ url_for('home_root', pick=1) }}">회사 바꾸기</a>
   </div>
   {% set here = request.endpoint %}
-  <nav class="tabs" aria-label="주 메뉴">
+  <nav class="tabs company-tabs" aria-label="주 메뉴">
     <a href="{{ url_for('co_home', wp=co.wp, period=co.period) }}" {% if here == 'co_home' %}aria-current="page"{% endif %}>홈</a>
     <a href="{{ url_for('co_files', wp=co.wp, period=co.period) }}" {% if here == 'co_files' %}aria-current="page"{% endif %}>자료함</a>
     <a href="{{ url_for('co_check', wp=co.wp, period=co.period) }}" {% if here in ('co_check', 'review_view') %}aria-current="page"{% endif %}>확인{% if co.hold %} <span class="tag hold">{{ co.hold }}</span>{% endif %}</a>
-    <a href="{{ url_for('co_insurance', wp=co.wp, period=co.period) }}" {% if here == 'co_insurance' %}aria-current="page"{% endif %}>4대보험 맞춰보기</a>
+    <a href="{{ url_for('co_insurance', wp=co.wp, period=co.period) }}" {% if here == 'co_insurance' %}aria-current="page"{% endif %}>4대보험<span class="tab-extra"> 맞춰보기</span></a>
     <a href="{{ url_for('co_send', wp=co.wp, period=co.period) }}" {% if here in ('co_send', 'statement') %}aria-current="page"{% endif %}>명세서·발송</a>
     <a href="{{ url_for('co_settings', wp=co.wp, period=co.period) }}" {% if here in ('co_settings', 'settings', 'rules', 'inquiry') %}aria-current="page"{% endif %}>회사 설정</a>
   </nav>

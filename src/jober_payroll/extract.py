@@ -19,7 +19,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, ROUND_HALF_UP
 
-from . import headers as H
+from . import attendance, headers as H
 from .context import (DEFAULT_YEAR, UNIT_LABELS, find_pay_date, find_period, find_unit,
                       find_workplace, parse_date)
 from .grid import Grid, source_grids
@@ -255,7 +255,7 @@ def _row_income(rec, table: IncomeType, texts) -> tuple[IncomeType, str | None]:
 
 # ───────────────────────── 진입점
 
-def extract_file(path: str, default_year=DEFAULT_YEAR) -> FileResult:
+def extract_file(path: str, default_year=DEFAULT_YEAR, *, join_attendance=True) -> FileResult:
     fname = os.path.basename(path)
     res = FileResult(fname, fname.lower().rsplit(".", 1)[-1])
     try:
@@ -273,7 +273,8 @@ def extract_file(path: str, default_year=DEFAULT_YEAR) -> FileResult:
         except Exception as e:
             res.errors.append(f"시트 '{g.sheet}' 처리 실패: {type(e).__name__}: {e}")
     _fill_workplace(res)
-    _join_aux(res)
+    if join_attendance:
+        attendance.join(res)
     return res
 
 
@@ -290,56 +291,6 @@ def _fill_workplace(res: FileResult):
             r.notes.append(f"사업장명은 같은 파일의 다른 시트에서 가져옴: {wp}")
 
 
-def _aux_attendance(g: Grid):
-    """성명 + 근태 열 2개 이상인 보조 시트 (금액 열 없음)."""
-    for r in range(1, min(g.nrows, 10) + 1):
-        lk = _row_lookups(g, r)
-        if any(std == "성명" for _, std in lk.values()) and sum(1 for role, _ in lk.values() if role == H.ATT) >= 2:
-            month_col = next((c for c, v in g.row_values(r) if H.norm(v) == "월"), None)
-            title = " ".join(_row_text(g, x) for x in range(1, r))
-            tm = re.search(r"(\d{1,2})\s*월", title)
-            rows = []
-            for rr in range(r + 1, g.nrows + 1):
-                name = g.get(rr, next(c for c, d in lk.items() if d[1] == "성명"))
-                if not _is_name(name):
-                    continue
-                month = None
-                if month_col and g.get(rr, month_col):
-                    mm = re.search(r"(\d{1,2})", str(g.get(rr, month_col)))
-                    month = int(mm.group(1)) if mm else None
-                elif tm:
-                    month = int(tm.group(1))
-                att = {}
-                for c, (role, std) in lk.items():
-                    if role == H.ATT and g.cell(rr, c) is not None:
-                        a = _money(g.cell(rr, c), 1) if std == "시급" else _hours(g.cell(rr, c))
-                        if a and a.value is not None:
-                            att[std] = a
-                nm, code, _ = _clean_name(name)     # 'E001 강채훈'·줄바꿈 직책도 급여 표와 같은 이름으로
-                rows.append({"name": nm, "code": code, "month": month, "att": att})
-            return {"sheet": g.sheet, "rows": rows}
-    return None
-
-
-def _join_aux(res: FileResult):
-    for aux in res.aux:
-        for rec in res.records:
-            m = int(rec.period[5:]) if rec.period else None
-            mine = {str(c) for c in (rec.employee.emp_no, getattr(rec, "name_code", None)) if c}
-            same = [x for x in aux["rows"] if x["name"] == rec.employee.name and (x["month"] in (None, m))
-                    and not (x.get("code") and mine and str(x["code"]) not in mine)]   # 코드가 양쪽에 있으면 같아야
-            dup = sum(1 for r in res.records if r.employee.name == rec.employee.name and r.period == rec.period)
-            if len(same) != 1 or dup != 1:
-                continue  # 같은 이름이 둘 이상이면 붙이지 않는다
-            added = []
-            for k, a in same[0]["att"].items():
-                if k not in rec.attendance:
-                    rec.attendance[k] = a
-                    added.append(k)
-            if added:
-                rec.notes.append(f"근태 보조 시트 '{aux['sheet']}'에서 이름으로 붙임: {', '.join(added)}")
-
-
 def _extract_grid(g: Grid, res: FileResult, year, file_texts):
     if g.nrows == 0:
         return
@@ -352,10 +303,10 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
         g = g.transpose()
         hdr_rows = _header_rows(g, allow_item_name=True)
     if not hdr_rows:
-        aux = _aux_attendance(g)
+        aux = attendance.read(g)
         if aux:
             res.aux.append(aux)
-            res.skipped.append(f"'{g.sheet}': 근태 보조 시트 → 이름으로 시간 붙이기에 사용 ({len(aux['rows'])}행)")
+            res.skipped.append(f"'{g.sheet}': 근태 보조 시트 · 직원과 귀속월 대조 대상 {len(aux['rows'])}행")
         else:
             res.skipped.append(f"'{g.sheet}': 직원 표 헤더(성명·금액 열)를 못 찾음 — 목록/보조 시트로 보고 건너뜀")
         return

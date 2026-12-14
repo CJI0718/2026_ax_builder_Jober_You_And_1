@@ -49,12 +49,23 @@
 .rv .orig th { z-index: 1; }
 .rv .orig td.current, .rv .vals tr.current td { background: var(--lime); color: #111; }
 .rv .orig td.current { outline: 2px solid #111; outline-offset: -2px; }
+.rv .att-title { margin: 20px 0 8px; }
+.rv .att-item { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: center; gap: 8px; padding: 7px 6px; font-size: 14px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.rv .att-item b { text-align: right; font-variant-numeric: tabular-nums; }
+.rv .att-item :last-child { text-align: right; }
+.rv .att-item.current { background: var(--lime); }
 .rv a.cell-link { font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; color: var(--hr-ink); }
 .cell-note:not([hidden]) { background: var(--gray); border-radius: 12px; padding: 12px; margin: 12px 0 0;
   display: flex; align-items: center; flex-wrap: wrap; gap: 10px; justify-content: space-between; font-size: 14px; }
 .rv .vals td.src { white-space: normal; overflow-wrap: anywhere; min-width: 80px; }
 .rv .vals td:nth-child(2), .rv .vals td:nth-child(3) { white-space: normal; overflow-wrap: anywhere; }
 .rv .vals summary { padding: 4px 0; }
+@media screen and (min-width: 601px) {
+  .rv .vals td:nth-child(2), .rv .vals td:nth-child(3) { word-break: keep-all; overflow-wrap: break-word; }
+  .rv .vals td.src { width: 29%; word-break: keep-all; }
+  .rv .vals td.src a { display: inline-block; }
+}
 @media screen and (max-width: 1000px) {
   .rv { grid-template-columns: minmax(0, 1fr); }
   .rv .card, .qcard, #act, .linked { overflow-wrap: anywhere; }
@@ -63,6 +74,11 @@
   #linked, #act, #audit, .qcard, .origwrap { scroll-margin-block-start: 14px; }
 }
 @media screen and (max-width: 600px) {
+  .top nav.tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; overflow: visible; }
+  .top nav.tabs.company-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .top nav.tabs a { padding: 9px 1px; text-align: center; min-height: 40px; }
+  .top nav.tabs a[aria-current="page"] { background: var(--hr-soft); color: var(--hr-ink); }
+  .top .company-tabs .tab-extra { display: none; }
   .review-title .muted { display: block; margin-top: 6px; }
   .review-next a { font-size: 13px; padding: 9px 12px; }
   .rv .vals, .rv .vals tbody { display: block; width: 100%; }

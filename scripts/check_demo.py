@@ -47,6 +47,9 @@ def check(browser, base, shots, pt=False, story=False):
             "els => els.filter(el => el.scrollWidth > el.clientWidth + 1).length")
         if clipped:
             errors.append((label, "모바일 본문 가로 넘침"))
+        menu = page.locator(".top nav.tabs")
+        if menu.count() and menu.evaluate("el => el.scrollWidth > el.clientWidth + 1"):
+            errors.append((label, "주 메뉴 일부가 화면 밖에 있음"))
         print(label, page.title(), flush=True)
         if shots:
             page.screenshot(path=shots / f"{label}.png", animations="disabled")
@@ -262,6 +265,17 @@ def check(browser, base, shots, pt=False, story=False):
         assert "별도로 보관" in page.locator(".file-progress").inner_text()
         assert "새로 발송 가능 4건" in page.locator(".file-progress").inner_text()
         snap("pt-pair-done")
+        page.get_by_role("link", name="읽은 칸과 금액 보기").first.click()
+        hours = page.locator('.att-list a[href^="#att-"]').first
+        hours.click()
+        assert "근태집계" in hours.inner_text() and "근태집계" in page.locator("#cell-note").inner_text()
+        assert page.locator('.orig td.current[id^="att-"]').count() == 1
+        snap("pt-hours-small")
+        click("읽은 값으로 돌아가기")
+        assert hours.evaluate("link => document.activeElement === link")
+        page.set_viewport_size({"width": 1366, "height": 900})
+        hours.click()
+        snap("pt-hours")
     if errors:
         raise AssertionError(errors)
 

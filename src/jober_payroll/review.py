@@ -61,6 +61,8 @@ KINDS = [
          "누락된 시트의 회사·귀속월과 직원 수를 확인하고, 시트별로 항목명이 있는 파일로 나눠 다시 올려 주세요."),
     Kind("name_conflict", r"직원 성명 후보가 여러 열", OWNER_OFFICE, "none", "직원 성명 열 충돌",
          "한 줄에 다른 이름이 두 개 이상 있어요. 급여를 받을 직원과 검토자·예금주의 열 제목을 구분한 파일을 요청하세요."),
+    Kind("attendance_conflict", r"근태 보조 시트|같은 직원·월의 근태가 여러 행", OWNER_OFFICE, "none", "근태표 대조 필요",
+         "급여대장과 근태표의 사번·생년월일·귀속월과 시간을 확인해 주세요. 한 직원의 한 달 근태가 한 행에 있는 최종본으로 교체하세요."),
     Kind("layout_verify", r"LLM 배치표로 읽은 표", OWNER_STAFF, "ack", "AI가 연결한 열 확인",
          "왼쪽 원본에서 직원, 지급·공제 항목과 합계의 열이 맞는지 확인해 주세요. 맞으면 대조한 근거를 남기세요."),
     Kind("code_legend", r"원본 코드에 항목명 범례가 없음", OWNER_OFFICE, "ack", "급여 항목 코드 대조",
@@ -732,6 +734,33 @@ def _fmt(v):
     return str(v).strip()
 
 
+def _attendance_row(grids, rec, positions):
+    """연결한 근태 행의 원본 헤더·입력값만 가져온다. 다른 직원이나 숨긴 칸은 표시하지 않는다."""
+    from .attendance import read
+    times = {a.source: k for k, a in rec.attendance.items() if a.source and a.source.sheet
+             and a.source.sheet != rec.row_source.sheet and a.source.row and a.source.col}
+    if not times or len({(ref.sheet, ref.row) for ref in times}) != 1:
+        return None
+    src = next(iter(times))
+    g = next((g for g in grids if g.sheet == src.sheet and not g.hidden_sheet), None)
+    if not g or src.row in g.hidden_rows:
+        return None
+    aux = read(g)
+    if not aux or not any(r["row"] == src.row and r["name"] == rec.employee.name for r in aux["rows"]):
+        return None
+    cells = []
+    for ref in sorted(times, key=lambda x: x.col):
+        cell = g.cell(ref.row, ref.col)
+        if not cell or cell.ref != ref or ref.col in g.hidden_cols:
+            continue
+        positions[ref] = f"att-{ref.row}-{ref.col}"
+        cells.append({"id": positions[ref], "col": _col_name(g, ref.col), "label": times[ref],
+                      "header": _fmt(g.get(aux["header"], ref.col)), "v": _fmt(cell.value)})
+    if cells:
+        return {"sheet": g.sheet, "row": src.row, "header": aux["header"], "cells": cells,
+                "name": _fmt(g.get(src.row, aux["cols"]["성명"]))}
+
+
 def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
     """레코드 값이 나온 원본 칸 주변을 표로 잘라 준다. 읽은 칸은 표시, 같은 행인데 읽지 않은 숫자 칸도 표시."""
     if not os.path.exists(path) or rec.row_source is None:
@@ -813,8 +842,10 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
                 unread += 1
             cells.append({"v": _fmt(v), "state": state, "label": lab or "", "id": f"cell-{r}-{c}"})
         out_rows.append({"r": r, "cells": cells, "is_rec": r in rec_rows})
+    positions = {ref: f"cell-{r}-{c}" for ref, (r, c) in refs.items()}
+    aux = _attendance_row(grids, rec, positions)
     return {"sheet": grid.sheet, "kind": grid.kind, "cols": [_col_name(grid, c) for c in cset], "rows": out_rows,
-            "positions": {ref: f"cell-{r}-{c}" for ref, (r, c) in refs.items()},
+            "positions": positions, "aux": aux,
             "transposed": transposed, "unread": unread}
 
 

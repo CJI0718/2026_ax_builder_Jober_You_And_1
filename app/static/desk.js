@@ -11,7 +11,8 @@ if (cellNote) {
       document.querySelectorAll('.rv .current').forEach(el => el.classList.remove('current'));
       previousLink = link;
       cell.classList.add('current');
-      link.closest('tr').classList.add('current');
+      link.closest('tr, .att-item').classList.add('current');
+      cell.closest('.origwrap').after(cellNote);
       cellNote.querySelector('span').textContent = cell.title + ' · ' + link.textContent + ' · ' + (cell.textContent || '빈칸');
       cellNote.hidden = false;
       cell.scrollIntoView({block: 'center', inline: 'center'});
