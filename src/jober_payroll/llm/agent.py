@@ -63,11 +63,15 @@ def _system() -> str:
 
 배치표 JSON 형식
 {{"views": ["보기id", ...], "first_data_row": 첫 직원 블록 시작 행, "block_height": 블록 행 수(1~{L.MAX_BLOCK}),
- "fields": [{{"dr": 블록 안 행(0부터), "c": 열 번호, "label": "원본 헤더", "role": "id|att|pay|ded|gross|dedtot|net|info|ignore", "std": "표준명 또는 null"}}, ...],
+ "start_rows": {{"보기id": [직원 시작 행, ...]}}  (선택: 소계·구분 줄이 끼어 간격이 일정하지 않을 때. 모든 보기를 적고, 숨긴 시험용 줄·소계는 뺀다),
+ "fields": [{{"dr": 블록 안 행(0부터), "c": 열 번호, "part": (선택) 한 칸에 값이 여러 개일 때 몇 번째인지(0부터), "label": "원본 헤더", "role": "id|att|pay|ded|gross|dedtot|net|info|ignore", "std": "표준명 또는 null"}}, ...],
  "context": ["(선택) 귀속월·사업장명이 적힌 표 바깥 글자"]}}
 - role=id의 std: 성명(정확히 1개 필수)·사번·부서·직위·생년월일·입사일·퇴사일·급여형태·메모
 - role=pay의 std: {pay}
 - role=ded의 std: {ded}
+- part: 칸을 '/'와 줄바꿈(⏎으로 보임)으로 나눈 조각 번호. 예) "195,750 / 154,210"은 part 0=국민연금, 1=건강보험.
+  "B-101⏎류승룡⏎물류본부 / 상무"는 성명이 part 1. "기본급 5,200,000"처럼 이름이 붙은 값은 금액만 읽히므로 그대로 쓴다.
+- 이 형식에 없는 키는 거절된다. 결과의 unread_money_rows는 금액이 있는데 어느 직원에도 안 들어간 행이다.
 - gross=지급총액, dedtot=공제총액, net=실지급액(실수령액) — std 생략 가능
 
 예시 (직원 1명 = 2행, 1행: 성명·기본급·지급총액 / 2행: 국민연금·공제총액·실지급액):
@@ -79,6 +83,13 @@ def _system() -> str:
  {{"dr": 1, "c": 3, "label": "공제총액", "role": "dedtot", "std": null}},
  {{"dr": 1, "c": 4, "label": "실지급액", "role": "net", "std": null}}]}}
 """
+
+
+def rank(ev) -> tuple:
+    """배치표끼리 비교: 검산까지 맞은 직원 수 → 금액 줄을 덮은 비율 → 읽은 직원 수. (비율만 보면 1명만 읽은 배치표가 이긴다)"""
+    if not ev or not ev.get("ok"):
+        return (0, 0, 0)
+    return (ev.get("sums_ok", 0), ev.get("coverage", 0), ev.get("n", 0))
 
 
 @dataclass
@@ -102,7 +113,7 @@ class Run:
 
     def best(self):
         ok = [t for t in self.tries if t["eval"].get("ok")]
-        return max(ok, key=lambda t: (t["eval"]["score"], t["eval"]["n"]), default=None)
+        return max(ok, key=lambda t: rank(t["eval"]), default=None)
 
     def summary(self) -> dict:
         return {"file": self.file, "model": self.model, "turns": self.turns, "tool_calls": self.tool_calls,

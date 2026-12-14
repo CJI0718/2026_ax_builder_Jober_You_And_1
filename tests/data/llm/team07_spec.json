@@ -1,0 +1,197 @@
+{
+ "views": [
+  "pdftable:p1:t0",
+  "pdftable:p2:t0"
+ ],
+ "first_data_row": 2,
+ "block_height": 3,
+ "fields": [
+  {
+   "dr": 0,
+   "c": 1,
+   "label": "사번",
+   "part": 0,
+   "role": "id",
+   "std": "사번"
+  },
+  {
+   "dr": 0,
+   "c": 1,
+   "label": "성명",
+   "part": 1,
+   "role": "id",
+   "std": "성명"
+  },
+  {
+   "dr": 0,
+   "c": 1,
+   "label": "부서·직급",
+   "part": 2,
+   "role": "id",
+   "std": "부서"
+  },
+  {
+   "dr": 0,
+   "c": 1,
+   "label": "1줄1열",
+   "part": 3,
+   "role": "id",
+   "std": "직위"
+  },
+  {
+   "dr": 0,
+   "c": 2,
+   "label": "기본급",
+   "part": 0,
+   "role": "pay",
+   "std": "기본급"
+  },
+  {
+   "dr": 0,
+   "c": 2,
+   "label": "직책수당",
+   "part": 1,
+   "role": "pay",
+   "std": "직책수당"
+  },
+  {
+   "dr": 0,
+   "c": 3,
+   "label": "식대(비과세)",
+   "part": 0,
+   "role": "pay",
+   "std": "식대"
+  },
+  {
+   "dr": 0,
+   "c": 3,
+   "label": "차량유지비",
+   "part": 1,
+   "role": "pay",
+   "std": "자가운전보조금"
+  },
+  {
+   "dr": 0,
+   "c": 4,
+   "label": "연장수당",
+   "part": 0,
+   "role": "pay",
+   "std": "연장근로수당"
+  },
+  {
+   "dr": 0,
+   "c": 4,
+   "label": "정기상여",
+   "part": 1,
+   "role": "pay",
+   "std": "상여금"
+  },
+  {
+   "dr": 0,
+   "c": 5,
+   "label": "1줄5열",
+   "part": 1,
+   "role": "gross",
+   "std": null
+  },
+  {
+   "dr": 0,
+   "c": 6,
+   "label": "국민연금",
+   "part": 0,
+   "role": "ded",
+   "std": "국민연금"
+  },
+  {
+   "dr": 0,
+   "c": 6,
+   "label": "건강보험",
+   "part": 1,
+   "role": "ded",
+   "std": "건강보험"
+  },
+  {
+   "dr": 0,
+   "c": 7,
+   "label": "장기요양",
+   "part": 0,
+   "role": "ded",
+   "std": "장기요양보험"
+  },
+  {
+   "dr": 0,
+   "c": 7,
+   "label": "고용보험",
+   "part": 1,
+   "role": "ded",
+   "std": "고용보험"
+  },
+  {
+   "dr": 0,
+   "c": 8,
+   "label": "소득세",
+   "part": 0,
+   "role": "ded",
+   "std": "소득세"
+  },
+  {
+   "dr": 0,
+   "c": 8,
+   "label": "지방소득세",
+   "part": 1,
+   "role": "ded",
+   "std": "지방소득세"
+  },
+  {
+   "dr": 0,
+   "c": 9,
+   "label": "1줄9열",
+   "part": 1,
+   "role": "dedtot",
+   "std": null
+  },
+  {
+   "dr": 0,
+   "c": 10,
+   "label": "1줄10열",
+   "part": 1,
+   "role": "net",
+   "std": null
+  },
+  {
+   "dr": 1,
+   "c": 2,
+   "label": "2줄2열",
+   "role": "info",
+   "std": null
+  },
+  {
+   "dr": 1,
+   "c": 6,
+   "label": "2줄6열",
+   "role": "ignore",
+   "std": null
+  },
+  {
+   "dr": 2,
+   "c": 2,
+   "label": "지급항목 ① (기본 / 직책)",
+   "role": "ignore",
+   "std": null
+  }
+ ],
+ "start_rows": {
+  "pdftable:p1:t0": [
+   2,
+   5,
+   8,
+   11,
+   14
+  ],
+  "pdftable:p2:t0": [
+   2,
+   5,
+   8
+  ]
+ }
+}

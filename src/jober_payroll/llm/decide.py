@@ -40,7 +40,7 @@ def _vname(vid):
 
 
 def _row_text(g, r):
-    return "  ".join(f"({c}){str(v)[:24]}" for c, v in g.row_values(r))
+    return "  ".join(f"({c}){str(v).replace(chr(10), '⏎')[:60]}" for c, v in g.row_values(r))
 
 
 def structure_body(cfg, views):
@@ -85,6 +85,12 @@ def candidates(ans, views, k=2):
         for h, ph in _top(ans, f"h__{_vname(vid)}", k):
             for r, pr in _top(ans, f"r__{_vname(vid)}", k):
                 out.append((pv * ph * pr, vid, int(h), int(r)))
+        ids = id_starts(views[vid])
+        if ids:         # 사번 모양으로 찾은 시작 행 — 간격이 불규칙한 표(소계가 낀 표)도 잡는다
+            gaps = [b - a for a, b in zip(ids, ids[1:])]
+            h = max(set(gaps), key=gaps.count)
+            if 2 <= h <= L.MAX_BLOCK:
+                out.append((pv * 0.9, vid, h, ids[0]))
         for h, first in periods(views[vid]).items():
             tops = [int(r) for r, _ in _top(ans, f"r__{_vname(vid)}", k)] or [first]
             for r in tops:
@@ -121,48 +127,122 @@ def siblings(views, vid):
     return same if len(same) > 1 else [vid]
 
 
-def field_cells(grids, top, h):
-    """블록 안 '값' 칸: 모든 쪽·모든 블록에서 한 번이라도 값이 있고, 블록마다 늘 같은 글자(라벨)가 아닌 칸.
+def _shape(v) -> str | None:
+    """사번처럼 생긴 글자의 모양: 'NC-101' → 'AA-999', '1004' → '9999'. 날짜·금액·글은 None."""
+    t = str(v).split("\n")[0].strip()
+    if not re.fullmatch(r"[A-Za-z]{0,5}-?\d{2,6}(-\d{1,4})?", t) or re.fullmatch(r"(19|20)\d\d-\d\d?", t):
+        return None
+    return re.sub(r"[A-Za-z]", "A", re.sub(r"\d", "9", t))
+
+
+def id_starts(g) -> list[int]:
+    """코드가 찾는 직원 시작 행: 앞쪽 3열에서 모양이 같은 사번이 2번 이상 나오는 행들 (간격이 불규칙해도 됨)."""
+    best = []
+    for c in range(1, min(3, g.ncols) + 1):
+        by = {}
+        for r in range(1, g.nrows + 1):
+            sh = _shape(g.get(r, c)) if g.get(r, c) is not None else None
+            if sh:
+                by.setdefault(sh, []).append(r)
+        for rows in by.values():
+            if len(rows) >= 2 and len(rows) > len(best):
+                best = rows
+    return best
+
+
+def block_starts(g, top, h):
+    """시작 행 목록: 사번으로 찾은 것이 top에서 시작하면 그것, 아니면 일정 간격."""
+    ids = id_starts(g)
+    if ids and ids[0] == top and h > 1:
+        return ids
+    return list(range(top, g.nrows + 1, h))
+
+
+def field_cells(grids, top, h, starts=None):
+    """블록 안 '값': 모든 쪽·모든 블록에서 한 번이라도 값이 있고, 블록마다 늘 같은 글자(라벨)가 아닌 것.
     (1차 실측: 앞 3명만 보면 일부 직원에게만 있는 상여금·직무수당 칸을 놓침)
-    반환: {(dr, c): [예시 값 최대 2개]}"""
+    한 칸에 늘 같은 개수의 값이 들어 있으면('연금 / 건강') 값마다 따로 묻는다.
+    반환: {(dr, c) 또는 (dr, c, part): [예시 값 최대 2개]}"""
     seen = {}
-    for g in grids:
-        t = top
-        while t <= g.nrows:
+    for i, g in enumerate(grids):
+        for t in (starts[i] if starts else range(top, g.nrows + 1, h)):
             for dr in range(h):
-                for c, v in g.row_values(t + dr):
-                    seen.setdefault((dr, c), []).append(str(v).strip())
-            t += h
+                if t + dr <= g.nrows:
+                    for c, v in g.row_values(t + dr):
+                        seen.setdefault((dr, c), []).append(str(v).strip())
     cells = {}
+
+    def put(key, vals):
+        if len(vals) >= 2 and len(set(vals)) == 1 and not re.search(r"\d", vals[0]) and vals[0] != "-":
+            return                # 블록마다 같은 글자 = 라벨 ('식대 200,000'처럼 숫자가 있으면 모두 같은 금액인 것)
+        cells[key] = list(dict.fromkeys(vals))[:2]
     for (dr, c), vals in sorted(seen.items()):
-        if len(vals) >= 2 and len(set(vals)) == 1 and not re.fullmatch(r"[\d,.\-]+", vals[0]):
-            continue          # 블록마다 같은 글자 = 라벨
-        ex = []
-        for v in vals:
-            if v not in ex:
-                ex.append(v)
-            if len(ex) == 2:
-                break
-        cells[(dr, c)] = ex
+        ks = [len(L.tokens(v)) for v in vals]
+        k = max(set(ks), key=ks.count)
+        if 2 <= k <= 6 and ks.count(k) >= 0.6 * len(ks):
+            for part in range(k):
+                put((dr, c, part), [L.tokens(v)[part] for v in vals if len(L.tokens(v)) > part])
+        else:
+            put((dr, c), vals)
     return cells
 
 
-def label_of(g, top, h, dr, c):
-    """칸의 헤더 글자: ① 첫 블록 바로 위 h줄 헤더 띠의 같은 칸 ② 같은 블록 줄의 라벨 글자(세로 카드형)."""
+_MARKS = "①②③④⑤⑥⑦⑧⑨"
+
+
+def label_of(g, top, h, dr, c, part=None, ex=()):
+    """값의 헤더 글자: ① 값마다 붙은 이름('기본급 5,200,000') ② 머리글 칸의 '② 소득세'처럼 줄 번호가 맞는 것
+    ③ 첫 블록 바로 위 h줄 헤더 띠의 같은 칸 ④ 그 열의 가장 가까운 머리글 중 조각 수가 맞는 것
+    ⑤ 같은 블록 줄에서 왼쪽에 있는 라벨 글자(세로 카드형)."""
+    named = [m.group(1).strip() if m else None for m in (L._NAMED.fullmatch(x) for x in ex)]
+    if named and named[0] and len(set(named)) == 1 and len(named[0]) <= 20:
+        return named[0]
+
+    def piece(v):
+        ts = L.tokens(v)
+        return ts[part] if part is not None and part < len(ts) else " ".join(v.split())
+    for r in range(top - 1, max(0, top - 7), -1):
+        v = g.get(r, c)
+        if isinstance(v, str) and dr < len(_MARKS) and _MARKS[dr] in v:
+            line = next(x for x in v.split("\n") if _MARKS[dr] in x)
+            return piece(line.split(_MARKS[dr], 1)[1])
     hr = top - h + dr
     if hr >= 1:
         v = g.get(hr, c)
         if isinstance(v, str) and v.strip():
-            return v.strip()
-    for cc, v in g.row_values(top + dr):
-        if cc != c and isinstance(v, str) and v.strip() and not re.fullmatch(r"[\d,.\-\s]+", v):
-            return v.strip()
+            return piece(v)
+    if part is not None:
+        for r in range(top - 1, max(0, top - 7), -1):
+            v = g.get(r, c)
+            if isinstance(v, str) and part < len(L.tokens(v)):
+                return piece(v)
+    for cc, v in sorted(g.row_values(top + dr), reverse=True):
+        if cc < c and isinstance(v, str) and v.strip() and not re.search(r"\d", v):
+            return piece(v)
     return ""
 
 
-def cells_body(cfg, g, vid, top, h, cells):
+def legend(g) -> dict:
+    """표 밖 범례 줄 '코드 | 뜻' → {코드: 뜻}. 같은 코드에 뜻이 둘이면 쓰지 않는다."""
+    out, dup = {}, set()
+    for r in range(1, g.nrows + 1):
+        vals = g.row_values(r)
+        if len(vals) == 2 and all(isinstance(v, str) for _, v in vals):
+            code, mean = (v.strip() for _, v in vals)
+            if re.fullmatch(r"[A-Za-z][A-Za-z0-9_\-]{1,15}", code) and re.search(r"[가-힣]", mean) and len(mean) <= 20:
+                dup |= {code} if code in out else set()
+                out[code] = mean
+    return {k: v for k, v in out.items() if k not in dup}
+
+
+def _cname(key):
+    return "c_" + "_".join(str(x) for x in key)
+
+
+def cells_body(cfg, g, vid, top, h, cells, starts=None):
     band = [f"{r}: {_row_text(g, r)}" for r in range(max(1, top - max(h, 3)), top)]
-    blocks = [f"{r}: {_row_text(g, r)}" for r in range(top, min(g.nrows, top + 2 * h - 1) + 1)]
+    firsts = (starts or [top, top + h])[:2]
+    blocks = [f"{r}: {_row_text(g, r)}" for s in firsts for r in range(s, min(g.nrows, s + h - 1) + 1)]
     from ..normalize import parse_amount
     notes = [f"{r}: {_row_text(g, r)}" for r in range(top, g.nrows + 1)
              if g.row_values(r) and not any(parse_amount(v).value is not None for _, v in g.row_values(r))][:40]
@@ -172,26 +252,34 @@ def cells_body(cfg, g, vid, top, h, cells):
             + ("\n[표 안·아래의 숫자 없는 줄 (범례·각주일 수 있음)]\n" + "\n".join(notes) if notes else "")
             + ("\n[표 바깥 글자]\n" + " / ".join(getattr(g, "context", [])[:8]) if getattr(g, "context", None) else ""))
     opts = _choices()
+    codes = legend(g)
     qs = []
-    for (dr, c), ex in cells.items():
-        lab = label_of(g, top, h, dr, c)
-        qs.append({"type": "choice", "name": f"c_{dr}_{c}",
-                   "instructions": f"블록 안 {dr + 1}번째 줄 {c}열 칸. 헤더/라벨 글자: '{lab}'. "
+    for key, ex in cells.items():
+        dr, c, part = (*key, None)[:3]
+        lab = label_of(g, top, h, dr, c, part, ex)
+        mean = f" (범례에 적힌 뜻: '{codes[lab]}')" if lab in codes else ""
+        nth = "" if part is None else f" 안의 {part + 1}번째 값 (칸을 '/'·줄바꿈으로 나눔)"
+        qs.append({"type": "choice", "name": _cname(key),
+                   "instructions": f"블록 안 {dr + 1}번째 줄 {c}열 칸{nth}. 헤더/라벨 글자: '{lab}'{mean}. "
                                    f"이 칸에 들어 있는 값 예: {', '.join(repr(x) for x in ex)}. 이 칸은 무엇인가? "
                                    "'정산' 열은 건강보험정산·장기요양정산 외에는 pay:?/ded:? 로.",
                    "choices": opts})
     return {"model": cfg.decision_model, "input": text, "questions": qs}
 
 
-def assemble(ans, g, top, h, cells, vids):
+def assemble(ans, g, top, h, cells, vids, start_rows=None):
     fields, probs = [], {}
-    for dr, c in cells:
-        tops = _top(ans, f"c_{dr}_{c}", 1)
+    for key in cells:
+        dr, c, part = (*key, None)[:3]
+        tops = _top(ans, _cname(key), 1)
         if not tops:
             continue
         val, p = tops[0]
-        lab = label_of(g, top, h, dr, c) or f"{dr + 1}줄{c}열"
+        ex = cells[key] if isinstance(cells, dict) else ()
+        lab = label_of(g, top, h, dr, c, part, ex) or f"{dr + 1}줄{c}열"
         f = {"dr": dr, "c": c, "label": lab}
+        if part is not None:
+            f["part"] = part
         if val.startswith("id:"):
             f.update(role="id", std=val[3:])
         elif val in ("gross", "dedtot", "net", "att", "info", "ignore"):
@@ -203,16 +291,35 @@ def assemble(ans, g, top, h, cells, vids):
             continue
         if f["role"] == "att":
             f["role"] = "info"      # 근태 표준명은 묻지 않았으므로 표시용으로 (금액 검산에 안 들어감)
-        probs[(dr, c)] = p
+        probs[key] = p
         fields.append(f)
     _tidy(fields, probs, ans)
-    return {"views": vids, "first_data_row": top, "block_height": h, "fields": fields}
+    spec = {"views": vids, "first_data_row": top, "block_height": h, "fields": fields}
+    if start_rows:
+        spec["start_rows"] = start_rows
+    return spec
+
+
+def _repair(spec, ev, views, year):
+    """표준명을 못 붙인 지급·공제 칸이 사실은 메모('사우회비 15,000'이 적힌 정산내역 칸)일 수 있다.
+    하나씩 빼 보고 검산이 맞는 직원이 늘 때만 표시용(info)으로 바꾼다. 모델을 부르지 않는다."""
+    for i, f in enumerate(spec["fields"]):
+        if f["role"] in ("pay", "ded") and not f.get("std"):
+            s2 = {**spec, "fields": [{**x, "role": "info"} if j == i else x for j, x in enumerate(spec["fields"])]}
+            e2 = L.evaluate(s2, views, year)
+            if e2.get("ok") and e2["sums_ok"] > ev.get("sums_ok", 0):
+                spec, ev = s2, e2
+    return spec, ev
+
+
+def _fkey(f):
+    return (f["dr"], f["c"]) if f.get("part") is None else (f["dr"], f["c"], f["part"])
 
 
 def _tidy(fields, probs, ans):
     """형식 검사에 걸릴 것을 결정적으로 정리: 성명 1개(성명 확률 최대 칸), 정산 열, 같은 표준명 중복(확률 높은 칸만)."""
     def p_name(f):
-        a = ans.get(f"c_{f['dr']}_{f['c']}") or {}
+        a = ans.get(_cname(_fkey(f))) or {}
         return next((x["probability"] for x in a.get("probabilities", []) if x["value"] == "id:성명"), 0)
     names = [f for f in fields if f["role"] == "id" and f["std"] == "성명"]
     if len(names) != 1:
@@ -232,7 +339,7 @@ def _tidy(fields, probs, ans):
     exact = lambda f: re.sub(r"\s", "", f["label"]) == f["std"]
     for fs in by.values():
         # 같은 표준명이 여러 칸: 헤더 글자가 표준명과 똑같은 칸 우선, 그다음 확률 (실측: 직무수당·직책수당 → 둘 다 직책수당)
-        fs.sort(key=lambda f: (not exact(f), -probs.get((f["dr"], f["c"]), 0)))
+        fs.sort(key=lambda f: (not exact(f), -probs.get(_fkey(f), 0)))
         for f in fs[1:]:
             if f["role"] == "id":
                 f.update(role="info", std=None)
@@ -272,18 +379,22 @@ def run_decisions(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
                 break
             tried.add(key)
             g = views[vid]
-            cells = field_cells([views[v] for v in sib], top, h)
-            if not cells:
+            by_id = h > 1 and all((id_starts(views[v]) or [0])[0] == top for v in sib)
+            starts = {v: id_starts(views[v]) for v in sib} if by_id else None
+            cells = field_cells([views[v] for v in sib], top, h, list(starts.values()) if starts else None)
+            if not cells or len(cells) > 390:
                 continue
-            ans = call(cells_body(cfg, g, vid, top, h, cells), f"칸 {vid} h={h} r={top}")
-            spec = assemble(ans, g, top, h, cells, sib)
+            ans = call(cells_body(cfg, g, vid, top, h, cells, starts and starts[vid]), f"칸 {vid} h={h} r={top}")
+            spec = assemble(ans, g, top, h, cells, sib, starts)
             ev = L.evaluate(spec, views, year)
-            run.tries.append({"spec": spec, "eval": ev})
             from .assist import _ok
+            if ev.get("ok") and ev.get("n") and not _ok(ev):
+                spec, ev = _repair(spec, ev, views, year)
+            run.tries.append({"spec": spec, "eval": ev})
             if _ok(ev):
                 run.final_spec, run.final_eval, run.stop = spec, ev, "검산 전원 통과"
                 break
-        else:
+        if run.final_spec is None:
             b = run.best()
             if b and b["eval"].get("n"):
                 run.final_spec, run.final_eval = b["spec"], b["eval"]

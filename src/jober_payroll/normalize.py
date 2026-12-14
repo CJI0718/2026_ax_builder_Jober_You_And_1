@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 DASHES = {"-", "–", "—", "−"}
+EXEMPT = {"면제", "제외", "해당없음", "비대상", "미가입"}   # 금액 칸에 글로 적은 "금액 없음"
 NEG_MARKS = ("△", "▲")   # 회계 서식의 음수 표시 (예: △12,000 = -12,000)
 FLOAT_NOISE = Decimal("0.000001")  # 엑셀 수식 결과의 부동소수 잡음 (199999.99999999997 등)
 _NUM_RE = re.compile(r"^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$|^[+-]?\d+(\.\d+)?$")
@@ -48,6 +49,9 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
             return Parsed(Decimal(0), "dash", "'-' → 0 (정책 근거 필요)")
         return Parsed(None, "dash", "'-' 의미 미확정")
 
+    if re.sub(r"\s", "", s) in EXEMPT:        # 금액 칸에 글로 적은 '없음' — 0으로 만들지 않고 항목 없음으로 (합계 검산은 그대로)
+        return Parsed(None, "exempt", f"'{s}' → 금액 없음")
+
     note = []
     neg = False
     t = unicodedata.normalize("NFKC", s)
@@ -61,6 +65,10 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
     if s.startswith("(") and s.endswith(")"):
         neg, s = True, s[1:-1].strip()
         note.append("괄호 음수")
+    m = re.fullmatch(r"([△▲\-]?\s*[\d,]+\s*원?)\s*\(([^()]*[가-힣][^()]*)\)", s)
+    if m:                           # '200,000(비과세)' — 괄호 안이 글이면 설명으로 보고 앞 숫자만
+        s = m.group(1).strip()
+        note.append(f"괄호 설명 '({m.group(2)})' 떼고 읽음")
     if s.endswith("원"):
         s = s[:-1].strip()
         note.append("'원' 제거")

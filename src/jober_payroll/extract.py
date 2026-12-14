@@ -189,16 +189,58 @@ def _is_name(v) -> bool:
         return False
     if re.fullmatch(r"[\d,.\-:]+(일|시간)?", s):
         return False
+    if re.search(r"[가-힣\d](팀|본부|사업부|부서)$", s) and len(s) >= 3:      # '기획팀'은 사람 이름이 아니라 부서
+        return False
     return bool(_PERSON_RE.fullmatch(s)) and len(re.sub(r"[^가-힣A-Za-z]", "", s)) >= 2
 
 
 def _income_type(ctx_text: str, sheet: str, col_raws: list[str]) -> IncomeType:
+    """표 전체로 본 소득 구분. 직원마다 다를 수 있으므로 최종 판단은 _row_income이 한다."""
     t = f"{ctx_text} {sheet} {' '.join(col_raws)}"
     if re.search(r"강사료|사업소득|3\.3%|\(3%\)", t):
         return IncomeType.BUSINESS
     if re.search(r"일용", t):
         return IncomeType.DAILY
     return IncomeType.WAGE
+
+
+_ROW_BUSINESS = re.compile(r"사업소득|3\.3\s*%|프리랜서|위촉")
+_ROW_DAILY = re.compile(r"일용")
+_ROW_WAGE = re.compile(r"근로소득|정규직|계약직|상용직|촉탁|^근로(?:자|\(|$)")
+
+
+def _row_income_word(texts) -> set:
+    """직원 줄의 짧은 글자 칸(고용구분·소득구분 등)이 말하는 소득 구분. 긴 글(비고·메모)은 보지 않는다."""
+    found = set()
+    for t in texts:
+        t = re.sub(r"\s+", "", str(t))
+        if len(t) > 16:
+            continue
+        if _ROW_DAILY.search(t):           # '일용근로소득'은 일용
+            found.add(IncomeType.DAILY)
+        elif _ROW_BUSINESS.search(t):
+            found.add(IncomeType.BUSINESS)
+        elif _ROW_WAGE.search(t):
+            found.add(IncomeType.WAGE)
+    return found
+
+
+def _row_income(rec, table: IncomeType, texts) -> tuple[IncomeType, str | None]:
+    """직원별 소득 구분과 물어볼 말. 사업소득은 명세서 대상에서 빠지므로, 근거가 엇갈리면 빼지 않고 보류한다.
+    (팀원 시험 04·08: 강사 2명 때문에 같은 표의 정규직까지 모두 '제외'되던 것)"""
+    said = _row_income_word(texts)
+    insured = [i.name_raw for i in rec.items if i.name_std in ("국민연금", "건강보험")
+               and i.kind == ItemKind.DEDUCTION and i.amount.value]
+    if len(said) == 1:
+        kind = next(iter(said))
+        if kind == IncomeType.BUSINESS and insured:
+            return IncomeType.WAGE, f"사업소득으로 적혀 있는데 {'·'.join(insured)}을(를) 공제함 — 근로자인지 확인 필요"
+        return kind, None
+    if len(said) > 1:
+        return IncomeType.WAGE, f"소득 구분이 엇갈림({' / '.join(sorted(k.value for k in said))}) — 근로자인지 확인 필요"
+    if table == IncomeType.BUSINESS and insured:
+        return IncomeType.WAGE, f"사업소득이 섞인 표인데 이 직원은 {'·'.join(insured)}을(를) 공제함 — 근로자인지 확인 필요"
+    return table, None
 
 
 # ───────────────────────── 진입점
@@ -643,6 +685,12 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
         for _, rec in built:
             if not rec.employee.birth and not rec.employee.emp_no:
                 rec.questions.append("표에 생년월일·사번 열이 있는데 이 행만 비어 있음 — 실제 직원인지, 식별 정보가 빠졌는지 확인")
+    # 직원마다 소득 구분이 적힌 표인데 이 줄에만 없음 → 표 전체 구분(사업소득)으로 조용히 빼지 않는다
+    if any(getattr(rec, "_income_said", False) for _, rec in built):
+        for _, rec in built:
+            if not rec._income_said and rec.income_type == IncomeType.BUSINESS:
+                rec.income_type = IncomeType.WAGE
+                rec.questions.append("다른 직원은 소득 구분이 적혀 있는데 이 직원은 없음 — 근로자인지 확인 필요")
     _negative_deduction_convention(built)
     _check_block_month(block, period, built)
     _check_totals(g, cols, built, totals, layout, unit)
@@ -749,6 +797,9 @@ def _check_block_month(block, period, built):
         return
     pm = int(period[5:7])
     for label, text in block:
+        # '11월 귀속 / 12월 10일 지급'의 12월은 지급일이지 다른 귀속월이 아니다
+        text = re.sub(r"(?:20\d\d\s*년\s*)?\d{1,2}\s*월\s*(?:\d{1,2}\s*일\s*)?지급", "", text) if "귀속" in text else text
+        text = re.sub(r"지급\s*일자?\s*[:：]?\s*(?:20\d\d\s*년\s*)?\d{1,2}\s*월", "", text)
         months = {int(m) for m in re.findall(r"(?<!\d)(\d{1,2})\s*월", text) if 1 <= int(m) <= 12}
         other = sorted(months - {pm})
         if other or re.search(r"소급|전월분|지난\s*달", text):
@@ -1287,7 +1338,9 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
             if a is None:
                 continue
             if a.value is None:
-                if parse_amount(v).kind == "text":
+                if parse_amount(v).kind == "exempt":
+                    rec.notes.append(f"'{raw}' 칸에 '{v}' ({cell.ref.label()}) — 금액 없음으로 읽음")
+                elif parse_amount(v).kind == "text":
                     rec.questions.append(f"'{raw}' 칸이 숫자가 아님: {v!r} ({cell.ref.label()})")
                 continue  # '-'·빈칸은 항목 없음 (0으로 만들지 않음)
             rec.items.append(LineItem(ItemKind.PAY if role == H.PAY else ItemKind.DEDUCTION, raw, std, a))
@@ -1312,6 +1365,12 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
             p = parse_amount(v)
             if p.value is not None and p.value != 0:
                 rec.questions.append(f"분류 못 한 열 '{raw}' = {v} ({cell.ref.label()}) — 지급/공제 어느 쪽인지 확인 필요")
+    # 수식만 있고 계산 결과가 저장되지 않은 칸 (프로그램이 만든 뒤 엑셀에서 저장한 적 없는 파일) — 빈칸으로 조용히 넘기지 않는다
+    blank = [(raw, g.uncached[(r, c)]) for c, (role, std, raw) in cols.items()
+             if role in _MONEY_ROLES and (r, c) in getattr(g, "uncached", {})]
+    if blank:
+        rec.questions.insert(0, f"수식의 계산 결과가 파일에 저장되어 있지 않은 칸: {', '.join(repr(x) for x, _ in blank)} "
+                                f"({blank[0][1]}) — 엑셀에서 열어 저장한 뒤 다시 올려 주세요")
     # 헤더가 없는 칸의 숫자 → 빠진 지급·공제 항목일 수 있으니 확정하지 않는다
     for c, v in g.row_values(r):
         if c in cols or c == name_col:
@@ -1320,6 +1379,14 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
         if p.value is not None and p.value != 0:
             ref = g.cell(r, c).ref.label()
             rec.questions.append(f"헤더 없는 칸에 숫자 {v!r} ({ref}) — 빠진 지급·공제 항목인지, 메모·계산용 숫자인지 확인")
+    texts = [v for c, v in g.row_values(r) if c != name_col and isinstance(v, str) and (c not in cols or cols[c][1] != "메모")]
+    income, ask = _row_income(rec, income, texts + list(getattr(g, "row_texts", {}).get(r, ())))
+    rec._income_said = bool(_row_income_word(texts + list(getattr(g, "row_texts", {}).get(r, ()))))
+    if ask:
+        rec.questions.append(ask)
+    elif income != rec.income_type:
+        rec.notes.append(f"소득 구분: 직원 줄의 표시에 따라 {income.value} (표 전체로는 {rec.income_type.value})")
+    rec.income_type = income
     # 일용: 항목 열 없이 지급총액만 있는 경우 → 일급 항목을 합계 셀에서 만든다
     if income == IncomeType.DAILY and not rec.pay_items() and rec.gross and rec.gross.value is not None:
         rec.items.insert(0, LineItem(ItemKind.PAY, "지급총액(일급)", "일급", rec.gross, synthetic=True))

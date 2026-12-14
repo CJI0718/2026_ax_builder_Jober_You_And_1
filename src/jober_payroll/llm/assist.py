@@ -30,7 +30,7 @@ def fingerprint(path: str) -> str:
         for r in range(1, min(g.nrows, 8) + 1):
             for _, v in g.row_values(r):
                 if isinstance(v, str) and not re.fullmatch(r"[\d,.\-\s/:()]+", v):
-                    words.append(re.sub(r"\d", "", v).strip())
+                    words.append(re.sub(r"\s+", " ", re.sub(r"\d", "", v)).strip())
         parts.append(vid.split(":")[0] + "|" + "|".join(words))
     return hashlib.sha1("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
@@ -48,10 +48,14 @@ def _cache_put(fp, spec):
 def _remap_views(spec, views):
     """캐시된 배치표의 보기 id가 이번 파일에 없으면(쪽 수가 달라짐) 같은 종류의 보기 전부로 바꾼다."""
     vs = [v for v in spec.get("views", []) if v in views]
-    if len(vs) == len(spec.get("views", [])):
+    if len(vs) == len(spec.get("views", [])) and not spec.get("start_rows"):
         return spec
     kind = (spec.get("views") or ["pdftable:"])[0].split(":")[0]
-    return {**spec, "views": sorted(v for v in views if v.startswith(kind + ":"))}
+    out = {**spec, "views": vs if len(vs) == len(spec.get("views", [])) else sorted(v for v in views if v.startswith(kind + ":"))}
+    if spec.get("start_rows"):       # 시작 행은 인원이 바뀌면 달라지므로 이 파일의 사번으로 다시 찾는다 (못 찾으면 새로 푼다)
+        from .decide import id_starts
+        out["start_rows"] = {v: id_starts(views[v]) for v in out["views"]}
+    return out
 
 
 # 규칙 엔진이 스스로 '표 구조를 잘못 읽었을 수 있다'고 남긴 보류 사유 (extract.py)
@@ -62,15 +66,21 @@ def trigger(res) -> str | None:
     """LLM을 부를 이유. None이면 부르지 않는다 (규칙 엔진 결과 그대로)."""
     if not res.records:
         return "0명"
-    if all(any(q.startswith(DOUBT_MARKS) for q in r.questions) for r in res.records):
+    if 2 * sum(_doubted(r) for r in res.records) >= len(res.records):      # 절반 이상 (전원이면 부서명을 직원으로 읽은 줄 때문에 놓침)
         return "구조 의심"
     return None
 
 
+def _doubted(rec) -> bool:
+    return any(q.startswith(DOUBT_MARKS) for q in rec.questions)
+
+
 def _better(rule_recs, ev, llm_recs) -> bool:
-    """구조 의심 파일에서 LLM 결과를 채택할 조건: 더 많이(같거나) 읽고, 전원 검산 통과, 규칙이 읽은 이름을 모두 포함."""
+    """구조 의심 파일에서 LLM 결과를 채택할 조건: 더 많이(같거나) 읽고, 배치표가 쓸 만하고(_good),
+    규칙이 의심 없이 읽은 이름을 모두 포함. (의심한 줄은 부서명 등을 직원으로 읽은 것일 수 있어 인원 비교에서 뺀다)"""
+    rule_recs = [r for r in rule_recs if not _doubted(r)]
     names = {r.employee.name for r in llm_recs}
-    return (ev.get("n", 0) >= len(rule_recs) and ev.get("sums_ok") == ev.get("n")
+    return (ev.get("n", 0) >= len(rule_recs) and _good(ev)
             and {r.employee.name for r in rule_recs} <= names)
 
 
@@ -103,8 +113,16 @@ def _ok(ev):
                 and ev.get("coverage", 0) >= MIN_COVERAGE)
 
 
+def _good(ev):
+    """배치표로 쓸 만함 = 금액 줄의 90% 이상을 읽고, 3분의 2 이상의 직원이 검산까지 맞음.
+    모든 직원이 같은 배치표를 쓰므로 대다수가 맞으면 배치는 맞은 것이고, 나머지는 원본 쪽 문제일 수 있다
+    (팀원 시험 08: 일부러 틀린 합계·'190,000×14일'). 검산이 안 맞는 직원은 어차피 보류된다."""
+    return bool(_ok(ev) or (ev and ev.get("ok") and ev.get("sums_ok", 0) >= 2
+                            and 3 * ev["sums_ok"] >= 2 * ev["n"] and ev.get("coverage", 0) >= MIN_COVERAGE))
+
+
 def _solve(path, year, transport, cfg, summary):
-    """모드별 풀이. react: GPT ReAct / decisions: Decisions API 객관식 / cascade: decisions → 전원 검산 통과 못 하면 react.
+    """모드별 풀이. react: GPT ReAct / decisions: Decisions API 객관식 / cascade: decisions → 쓸 만한 배치표(_good)가 아니면 react.
     transport는 테스트용 각본 — dict면 {'responses': fn, 'decisions': fn}, 함수면 그 모드의 전송."""
     tr = transport if isinstance(transport, dict) else {"responses": transport, "decisions": transport}
     mode = cfg.mode if cfg.mode in ("react", "decisions", "cascade") else "react"
@@ -114,7 +132,7 @@ def _solve(path, year, transport, cfg, summary):
         from .decide import run_decisions
         run = run_decisions(path, year, transport=tr.get("decisions"), cfg=cfg)
         parts.append(("decisions", run))
-    if mode == "react" or (mode == "cascade" and not _ok(run.final_eval)):
+    if mode == "react" or (mode == "cascade" and not _good(run.final_eval)):
         from .agent import run_agent
         run = run_agent(path, year, transport=tr.get("responses"), cfg=cfg)
         parts.append(("react", run))
@@ -123,9 +141,12 @@ def _solve(path, year, transport, cfg, summary):
         s = r.summary()
         for k in agg:
             agg[k] += s.get(k) or 0
-    last = parts[-1][1].summary()
+    from .agent import rank
+    best = max(parts, key=lambda x: rank(x[1].final_eval))      # 같으면 먼저 푼 쪽. 뒤에 돌린 ReAct가 더 나쁠 수도 있다
+    run = best[1]
+    last = run.summary()
     summary.update(source="모델", **agg, stop=" → ".join(f"{n}: {r.stop}" for n, r in parts), reason=last.get("reason", ""),
-                   seconds=round(sum(r.seconds for _, r in parts), 1), solved_by=parts[-1][0],
+                   seconds=round(sum(r.seconds for _, r in parts), 1), solved_by=best[0],
                    steps=[{"by": n, **{k: v for k, v in r.summary().items() if k not in ("file",)},
                            "cached_in": getattr(r, "cached_in", 0)} for n, r in parts])
     if len(parts) > 1:      # 기록에는 두 단계 모두 남긴다
@@ -150,7 +171,7 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
         spec = _remap_views(cached, views)
         ev = L.evaluate(spec, views, year)
         summary.update(source="캐시", turns=0, tool_calls=0, tokens_in=0, tokens_out=0)
-        if not ev.get("ok") or not ev.get("n"):
+        if not _ok(ev):
             spec, ev = None, None    # 캐시가 안 맞으면 새로 시도
     if spec is None:
         key = _file_key(path)
@@ -177,6 +198,7 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
                 if not cfg.trust:
                     rec.questions.append(TRUST_Q)
             replaced = len(res.records)
+            res.skipped.extend(ap.skipped)
             res.records[:] = ap.records          # 0명이면 덧붙임, 구조 의심이면 규칙 결과를 바꿔 끼움
             added = len(ap.records)
             summary["adopted"] = True

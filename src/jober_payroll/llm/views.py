@@ -11,7 +11,7 @@ import base64
 import io
 import os
 
-from ..grid import Cell, Grid, load
+from ..grid import Cell, Grid, drop_watermark, load
 from ..schema import SourceRef
 
 _CACHE: dict = {}
@@ -38,6 +38,7 @@ def _pdf_tables(path: str) -> dict[str, Grid]:
     out = {}
     with pdfplumber.open(path) as pdf:
         for pno, page in enumerate(pdf.pages, 1):
+            page = drop_watermark(page)
             for ti, t in enumerate(page.find_tables()):
                 rows = t.extract()
                 if not rows or len(rows) < 2:
@@ -48,7 +49,7 @@ def _pdf_tables(path: str) -> dict[str, Grid]:
                     for c, v in enumerate(row, 1):
                         if v is None or str(v).strip() == "":
                             continue
-                        v = str(v).replace("\n", " ").strip()
+                        v = str(v).strip()        # 줄바꿈은 남긴다 — 한 칸에 값이 여러 개일 수 있다 (layout.tokens)
                         g.cells[(r, c)] = Cell(v, SourceRef(fname, sheet=g.sheet, page=pno, row=r, col=c, raw_text=v))
                 g.nrows, g.ncols = len(rows), max(len(x) for x in rows)
                 top = t.bbox[1]
@@ -84,7 +85,7 @@ def show_raw(g, view: str, r0: int = 1, r1: int = 30, c0: int = 1, c1: int = 40)
     if g.context:
         lines.append("표 바깥 글자: " + " / ".join(g.context[:6]))
     for r in range(max(1, r0), r1 + 1):
-        vals = [f"({c}){str(v)[:24]}" for c, v in g.row_values(r) if c0 <= c <= c1]
+        vals = [f"({c}){str(v).replace(chr(10), '⏎')[:60]}" for c, v in g.row_values(r) if c0 <= c <= c1]
         lines.append(f"{r}: " + "  ".join(vals))
     return "\n".join(lines)
 

@@ -38,6 +38,8 @@ class Grid:
     transposed: bool = False
     hidden_rows: set = field(default_factory=set)   # 엑셀에서 숨긴 행·열 번호
     hidden_cols: set = field(default_factory=set)
+    uncached: dict = field(default_factory=dict)    # (r, c) → "'시트'!K7 =SUM(..)" 수식만 있고 계산 결과가 저장되지 않은 칸
+    row_texts: dict = field(default_factory=dict)   # r → 그 직원 블록의 다른 글자 칸 (llm/layout이 펼친 격자에서만)
 
     def get(self, r, c):
         cell = self.cells.get((r, c))
@@ -65,6 +67,7 @@ class Grid:
                  hidden_rows=set(self.hidden_cols), hidden_cols=set(self.hidden_rows))
         for (r, c), cell in self.cells.items():
             g.cells[(c, r)] = cell
+        g.uncached = {(c, r): v for (r, c), v in self.uncached.items()}
         return g
 
 
@@ -123,6 +126,10 @@ def load_xlsx(path):
                         formula=f if isinstance(f, str) and f.startswith("=") else None,
                         strike=bool(c.font is not None and c.font.strike),
                         color=_font_color(c), fill=_fill_color(c))
+                elif wf is not None:
+                    f = wf.cell(c.row, c.column).value
+                    if isinstance(f, str) and f.startswith("="):
+                        g.uncached[(c.row, c.column)] = f"'{ws.title}'!{c.coordinate} {f[:40]}"
         grids.append(g)
     return grids
 
@@ -194,12 +201,20 @@ def load_csv(path):
 _NUMTOK = re.compile(r"^[-+]?[\d,]+(\.\d+)?$|^-$")
 
 
+def drop_watermark(page):
+    """비스듬히 찍힌 글자(워터마크 '급여담당자 열람용' 등)를 뺀다 — 금액 칸에 글자가 섞여 들어온다 (팀원 시험 07).
+    똑바른 글자와 90도로 누운 글자는 그대로 둔다."""
+    slant = lambda o: o.get("object_type") == "char" and abs(o["matrix"][0]) > 0.02 and abs(o["matrix"][1]) > 0.02
+    return page.filter(lambda o: not slant(o)) if any(slant(c) for c in page.chars) else page
+
+
 def load_pdf(path):
     import pdfplumber
     fname = os.path.basename(path)
     grids = []
     with pdfplumber.open(path) as pdf:
         for pno, page in enumerate(pdf.pages, 1):
+            page = drop_watermark(page)
             words = page.extract_words(keep_blank_chars=False, use_text_flow=False)
             if len(words) < 5:                       # 글자 레이어가 없는 쪽 = 스캔본 → OCR
                 grids.append(_scanned_page(path, fname, pno))
