@@ -181,8 +181,9 @@ def test_home_cards_month_upload_and_mail_draft(env):
     assert "지금 보내기" in pg and "에 보내기 (예약)" in pg and "번호 ✓" in pg
     c.post("/m/confirm/2026-07")
     page = c.get("/m").get_data(as_text=True)
-    assert "보냈어요" in page and "발송 완료" in page
-    assert "보냈어요" not in c.get("/m").get_data(as_text=True)          # 알림은 한 번만
+    note = 'class="mnote" role="status">보냈어요'                         # 위쪽 알림 띠 (PC 오른쪽 '최근 말' 칸과 별개)
+    assert note in page and "발송 완료" in page
+    assert note not in c.get("/m").get_data(as_text=True)              # 알림은 한 번만
     assert not mobile.todos(mobile.M())
     # 같은 판은 같은 직원에게 두 번 보내지 않는다 (파일 지문 기준)
     sv = mobile.M().data["sent_versions"]

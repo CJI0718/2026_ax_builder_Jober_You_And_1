@@ -84,6 +84,7 @@
     {% for n in notes %}<div class="mnote" role="status">{{ n.text }}{% if n.link %} <a href="{{ n.link.href }}">{{ n.link.label }} →</a>{% endif %}</div>{% endfor %}
 
 
+    <div class="mcols"><div class="mcol-main">
     {% if hero and hero.focus %}<a class="mlink mfocus-back" href="{{ url_for('mobile.home') }}">← 이번 달로</a>{% endif %}
     {% if hero %}
     <section class="mhero tone-{{ hero.tone }}" id="hero" data-tour="hero">
@@ -184,7 +185,8 @@
     </section>
     {% endfor %}
     {% endif %}
-
+    </div>
+    <aside class="mcol-side">
     {% if past %}
     <div class="msec">{{ '다른 달' if hero and hero.focus else '지난 달' }}</div>
     <div class="mpast">
@@ -193,6 +195,14 @@
       {% endfor %}
     </div>
     {% endif %}
+    {% if recent %}
+    <section class="mrecent">
+      <div class="msec">비서가 최근에 한 말</div>
+      {% for x in recent %}<div class="mrecent-i"><span class="muted small">{{ x.at[5:16]|replace('T', ' ')|replace('-', '/') }}</span>{{ x.text }}</div>{% endfor %}
+      <a class="mlink" href="{{ url_for('mobile.home', v='chat') }}#end">대화 기록 전체 →</a>
+    </section>
+    {% endif %}
+    </aside></div>
   </main>
   {% else %}
   <main class="mchat" id="chat">
