@@ -1,0 +1,15 @@
+{% macro person(x) -%}
+<a class="mlist-row mperson" href="{{ x.href }}">
+  <span class="mperson-main">
+    <b>{{ x.r.employee.name }}</b>
+    <span class="small muted">{{ x.r.employee.emp_no or x.r.employee.birth or '직원 식별 정보 없음' }}</span>
+    <span class="mperson-state">
+      {% if x.p %}<span>{{ x.p[:4] ~ '년 ' if x.p != '미상' else '' }}{{ x.label }}</span>{% endif %}
+      <span class="mtag ms-{{ x.state }}">{{ {'sent': '명세서 보냄', 'pending': '안 보냄', 'hold': '확인 필요', 'excluded': '명세서 대상 아님'}[x.state] }}</span>
+      {% if x.disp %}<span class="mtag warn">이의 {{ x.disp }}</span>
+      {% elif x.had_dispute %}<span class="mtag ms-sent">정정 완료</span>{% endif %}
+    </span>
+  </span>
+  <span class="mperson-net">{{ x.net }} <span aria-hidden="true">›</span></span>
+</a>
+{%- endmacro %}

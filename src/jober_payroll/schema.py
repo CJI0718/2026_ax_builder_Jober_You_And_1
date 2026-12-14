@@ -78,6 +78,15 @@ class LineItem:
 
 
 @dataclass
+class AmountGap:
+    """원본에서 금액을 읽지 못해 비어 있는 항목. 담당자가 확인하기 전에는 합산하지 않는다."""
+    target: str
+    question: str
+    source: SourceRef
+    item: LineItem | None = None
+
+
+@dataclass
 class Employee:
     name: str
     birth: str | None = None
@@ -125,6 +134,8 @@ class PayrollRecord:
     notes: list[str] = field(default_factory=list)      # 참고 메모 (보류 사유 아님)
     checks: list[Check] = field(default_factory=list)
     row_source: SourceRef | None = None
+    # 별도 대조표에 인쇄된 금액 쌍. 직원 명세서나 급여 항목에는 넣지 않는다.
+    notice_diffs: list[dict] = field(default_factory=list)
     # ver1 검토 계층 (review.py)
     confirmed_by: str | None = None                      # 자동 / 담당자 확인 / 위임 규칙
     actions: list[dict] = field(default_factory=list)    # 이 레코드에 적용된 담당자 조치
@@ -136,6 +147,10 @@ class PayrollRecord:
     escalated: list[str] = field(default_factory=list)    # 담당자 몫이지만 담당자가 '사무소에 묻기'로 넘긴 사유 코드
     # docs/20 검증 층 (audit.py) — 판정(status)을 바꾸지 않는 확인 결과
     audits: list = field(default_factory=list)            # [audit.Audit] 공제검산·유형신호·달력·시점
+    context_refs: dict[str, list[SourceRef]] = field(default_factory=dict)  # 원본 직원행의 사업장·월·지급일 칸
+    identity_conflicts: dict[str, list[SourceRef]] = field(default_factory=dict)  # 한 직원의 사번 또는 생년월일 후보가 서로 다른 칸
+    formula_refs: dict[str, list[SourceRef]] = field(default_factory=dict)  # 금액 대신 계산식만 저장된 칸
+    amount_gaps: list[AmountGap] = field(default_factory=list)
 
     def pay_items(self):
         return [i for i in self.items if i.kind == ItemKind.PAY]

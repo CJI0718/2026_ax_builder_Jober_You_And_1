@@ -2,18 +2,33 @@
 {% block title %}발송 이력{% endblock %}
 {% block body %}
 <h1>발송 이력 <span class="muted small">(모의)</span></h1>
-<p class="muted">실제 알림톡·메일·문자는 보내지 않습니다. 실서비스에서는 직원 연락처 명부 매칭 → 알림톡 템플릿(사전 승인) → 결과 수신까지 이 표에 쌓입니다.</p>
-<table class="grid">
+{% if msg %}<div role="status" class="flash {{ 'hold' if request.args.get('blocked', '0') != '0' else 'ok' }}">{{ msg }}</div>{% endif %}
+{% if request.args.get('wp') %}<p><strong>{{ request.args.wp }} · {{ request.args.period }}</strong>　<a href="{{ url_for('sent') }}">전체 회사 보기</a>
+{% if request.args.get('period') %} · {% if request.args.get('via') == 'mobile' %}<a href="{{ url_for('mobile.confirm', period=request.args.period) }}">급여 비서로 돌아가기</a>{% else %}<a href="{{ url_for('co_send', wp=request.args.wp, period=request.args.period) }}">발송 화면으로</a>{% endif %}{% endif %}</p>{% endif %}
+<p class="muted">현재 명세서와 내용이 같은 건만 열 수 있어요. 실제 전송은 없어요.</p>
+{% if log %}
+<div class="head-row work-tools history-tools">
+  <div class="filter-list" role="group" aria-label="발송 결과">
+    {% for k, label, count in [('all','전체',log|length),('ok','완료',log|length - blocked),('blocked','차단',blocked)] %}
+    <button type="button" aria-pressed="{{ 'true' if loop.first else 'false' }}" data-state="{{ k }}">{{ label }} {{ count }}</button>
+    {% endfor %}
+  </div>
+  <input type="search" aria-label="발송 이력 찾기" placeholder="직원 · 회사명 · 귀속월 · 채널 검색" id="history-find">
+</div>
+<p class="small muted" id="history-count" aria-live="polite">발송 시도 {{ log|length }}건</p>
+{% endif %}
+<div class="tablebox history-box"><table class="grid">
 <thead><tr><th>시각</th><th>사업장</th><th>귀속월</th><th>직원</th><th>채널</th><th class="r">실지급액</th><th>결과</th><th>연락처</th></tr></thead>
 <tbody>
 {% for x in log %}
-<tr><td class="small">{{ x.at }}</td><td>{{ x.workplace }}</td><td>{{ x.period }}</td>
-<td><a href="{{ url_for('statement', rid=x.record_id) }}">{{ x.name }}</a> <span class="muted small">{{ x.birth or '' }}</span></td>
-<td>{{ x.channel }}</td><td class="r">{{ x.net|won if x.net else '—' }}</td>
+<tr class="history-row" data-status="{{ 'blocked' if x.result.startswith('차단') else 'ok' }}"><td class="small">{{ x.at|replace('T',' ') }}</td><td>{{ x.workplace }}</td><td>{{ x.period }}</td>
+<td>{% if x.version in current %}<a href="{{ url_for('statement', rid=current[x.version]) }}">{{ x.name }}</a>{% else %}{{ x.name }} <span class="tag">이전 기록</span>{% endif %} <span class="muted small">{{ x.birth or '' }}</span></td>
+<td>{{ x.channel }}</td><td class="r">{{ (x.net|won ~ '원') if x.get('net') is not none else '—' }}</td>
 <td>{% if x.result.startswith('차단') %}<span class="badge b-보류">{{ x.result }}</span>{% else %}<span class="badge b-확정">{{ x.result }}</span>{% endif %}</td>
 <td class="small muted">{{ x.contact }}</td></tr>
 {% else %}
-<tr><td colspan="8" class="muted">아직 발송 이력이 없어요.</td></tr>
+<tr><td colspan="8" class="muted">{{ '현재 표시할 수 있는 발송 이력이 없어요.' if history_issue else '아직 발송 이력이 없어요.' }}</td></tr>
 {% endfor %}
-</tbody></table>
+</tbody></table></div>
+<p hidden id="history-empty" role="status">조건에 맞는 발송 이력이 없어요. 검색어나 발송 결과를 바꿔 보세요.</p>
 {% endblock %}

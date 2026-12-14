@@ -15,16 +15,12 @@ os.chdir(ROOT)
 sys.path[:0] = [HERE, os.path.join(ROOT, "src")]
 os.environ.setdefault("JOBER_DEMO_DIR", os.path.join("data", "demo2027"))
 os.environ["JOBER_MAIL_POLL_MIN"] = "0"
+os.environ.update(JOBER_LLM="0", JOBER_AI_HEADERS="0", JOBER_REAL="0")
+tmp = tempfile.mkdtemp(prefix="jober_demo_")
+os.environ["JOBER_OUTPUT_DIR"] = tmp
 sys.argv = ["run.py"]
 
 import run  # noqa: E402
-from jober_payroll import review as RV  # noqa: E402
-
-tmp = tempfile.mkdtemp(prefix="jober_demo_")
-run.OUT, run.UPLOADS = tmp, os.path.join(tmp, "uploads")
-run.SEND_LOG, run.REVIEW_DIR = os.path.join(tmp, "send_log.jsonl"), os.path.join(tmp, "review")
-run.STORE = RV.Store(run.REVIEW_DIR)
-import mobile  # noqa: E402,F401
 
 from flask import redirect, request  # noqa: E402
 
@@ -36,6 +32,7 @@ def _to_app():
         return redirect("/m")
 
 
-PORT = int(os.environ.get("PORT", "5080"))
-print(f"최종 시연 서버: http://127.0.0.1:{PORT}/m  (상태 폴더 {tmp})", flush=True)
-run.app.run(host="127.0.0.1", port=PORT)
+if __name__ == "__main__":
+    PORT = int(os.environ.get("PORT", "5080"))
+    print(f"최종 시연 서버: http://127.0.0.1:{PORT}/m  (상태 폴더 {tmp})", flush=True)
+    run.app.run(host="127.0.0.1", port=PORT)

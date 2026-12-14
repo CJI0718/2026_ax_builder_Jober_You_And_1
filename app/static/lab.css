@@ -1,0 +1,64 @@
+.lab { max-width: 1060px; margin: 0 auto; word-break: keep-all; font-variant-numeric: tabular-nums; }
+.lab-head, .lab-caption, .lab-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px 20px; flex-wrap: wrap; }
+.lab h1 { line-height: 1.2; }
+.lab h2 { font-size: 22px; margin: 8px 0 14px; }
+.lab-head .eyebrow { color: var(--hr-ink); }
+.lab-cases, .lab-methods, .lab-staff, .lab-equation, .lab-proof { display: grid; gap: 10px; }
+.lab-cases { grid-template-columns: repeat(4, 1fr); margin-top: 16px; background: var(--gray); padding: 5px; border-radius: 14px; }
+.lab a:not(.btn) { text-underline-offset: 4px; }
+.lab nav a { text-decoration: none; padding: 10px; border-radius: 10px; font-weight: 600; text-align: center; }
+.lab nav a:hover { background: var(--hr-soft); color: var(--hr-ink); }
+.lab-cases [aria-current] { background: white; box-shadow: 0 2px 6px #0001; }
+.lab-note { margin: 14px 0; }
+.lab-methods { grid-template-columns: repeat(3, 1fr); scroll-margin-top: 92px; }
+.lab .lab-methods a { display: grid; grid-template-columns: auto 1fr auto; text-align: left; gap: 4px 12px; align-items: baseline; padding: 14px 20px; border: 1px solid var(--line); border-radius: 16px; }
+.lab-methods strong { font-size: 18px; }
+.lab-methods small, .lab-methods span { color: var(--muted); font-size: 14px; font-weight: 500; }
+.lab-methods span { grid-column: 1/-1; }
+.lab .lab-methods [aria-current] { background: var(--hr-soft); border-color: var(--hr-ink); box-shadow: inset 0 0 0 1px var(--hr-ink); }
+.lab-proof { grid-template-columns: 182px minmax(0, 1fr); padding: 20px; border: 1px solid var(--line); border-radius: 20px; gap: 26px; scroll-margin-top: 90px; }
+.lab-staff { align-content: start; gap: 4px; }
+.lab .lab-staff a { display: flex; justify-content: space-between; padding: 11px 15px; }
+.lab-staff a[aria-current] { background: var(--gray); box-shadow: inset 3px 0 var(--hr-ink); }
+.lab-caption { font-size: 14px; }
+.lab .ok { color: var(--ok); }
+.lab .hold { color: var(--hold); }
+.lab-equation { grid-template-columns: repeat(4, 1fr); }
+.lab-equation div { background: var(--gray); padding: 12px 16px; border-radius: 12px; }
+.lab-equation span { display: block; font-size: 14px; }
+.lab code { font-size: 13px; background: #fff; color: var(--hr-ink); padding: 1px 4px; border: 1px solid var(--line); border-radius: 5px; }
+.lab-equation strong { font-size: clamp(18px, 2.2vw, 24px); font-weight: 600; }
+.lab-equation .match { background: var(--ok-soft); color: var(--ok); }
+.lab-equation .mismatch { background: var(--hold-soft); color: var(--hold); }
+.lab-status { margin: 14px 0; font-weight: 500; }
+.lab summary { padding: 10px 0; font-weight: 600; cursor: pointer; }
+.lab-items { border-top: 1px solid var(--line); }
+.lab-items > div { display: grid; grid-template-columns: 1fr auto minmax(90px, 18%); padding: 8px 0; align-items: center; }
+.lab-items b { text-align: right; }
+.lab-info { margin-top: 12px; color: var(--muted); font-size: 14px; }
+@media (max-width: 925px) {
+  .lab .lab-methods a { grid-template-columns: auto; gap: 0; padding: 8px 12px; }
+  .lab-proof { grid-template-columns: 100%; padding: 14px; gap: 16px; }
+  .lab-staff { grid-template-columns: repeat(5, 1fr); }
+  .lab .lab-staff a { padding: 9px 10px; }
+  .lab-equation div { padding: 10px; }
+}
+@media (max-width: 650px) {
+  .lab h1 { font-size: 24px; }
+  .lab h2 { font-size: 19px; }
+  .lab-actions { font-size: 13px; gap: 6px; width: 100%; }
+  .lab-actions .btn { padding: 10px 12px; }
+  .lab-cases, .lab-equation { grid-template-columns: repeat(2, 1fr); gap: 4px; }
+  .lab-methods { gap: 5px; }
+  .lab-note, .lab-status { font-size: 14px; }
+  .lab .lab-methods a { padding: 8px 2px; text-align: center; font-size: 14px; }
+  .lab-methods strong { font-size: 16px; }
+  .lab-methods small { font-size: 13px; }
+  .lab-methods span { display: none; }
+  .lab-proof { padding: 12px 8px; }
+  .lab-staff { gap: 2px; }
+  .lab .lab-staff a { flex-direction: column; font-size: 13px; padding: 6px 0; }
+  .lab-staff a[aria-current] { box-shadow: inset 0 -3px var(--hr-ink); }
+  .lab-caption, .lab-items, .lab-equation span { font-size: 13px; }
+  .lab code { font-size: 12px; }
+}

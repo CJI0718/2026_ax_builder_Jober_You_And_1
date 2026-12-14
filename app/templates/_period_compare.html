@@ -1,0 +1,39 @@
+{% if comparison %}
+{% set c = comparison %}
+{% macro delta(value) %}{{ '+' if value > 0 else '' }}{{ value|won }}원{% endmacro %}
+<details class="month-compare" id="month-compare">
+  <summary>지난달과 비교 <span>{{ c.previous }} → {{ c.period }}</span>
+    {% if c.changes %}<b>반복 지급 항목 변동 {{ c.changes|length }}건</b>{% endif %}
+  </summary>
+  <div class="compare-content">
+    <p>명세서 대상 <strong>{{ c.last_people }}명 → {{ c.people }}명</strong>
+      {% if c.paired %} · 두 달 모두 대조된 {{ c.paired }}명의 실지급액 합계는
+        {% if c.paired_delta %}<strong>{{ c.paired_delta|abs|won }}원</strong> {{ '늘었어요' if c.paired_delta > 0 else '줄었어요' }}.{% else %}같아요.{% endif %}
+      {% endif %}</p>
+    <div class="compare-amounts">
+      {% for row in c.rows %}
+      <div><span>{{ row.label }}</span><strong>{{ delta(row.delta) }}</strong>
+        <span>{{ row.before|won }}원 → {{ row.after|won }}원</span></div>
+      {% endfor %}
+    </div>
+    {% if c.compared %}
+    <p class="compare-help">세 달 연속 대장에 있는 {{ c.compared }}명을 비교했어요. 지난 두 달에 같은 금액을 지급했고 이번 달에는 금액이 없는 항목을 표시해요.</p>
+    {% for x in c.changes %}
+    <article>
+      <strong>{{ x.person.name }} · {{ x.item }}</strong>
+      {% if x.namesake %}<span class="compare-id">{{ x.person.emp_no or x.person.birth }}</span>{% endif %}
+      <p>지난 두 달 매월 {{ x.amount|won }}원 · 이번 달 0원 또는 미기재</p>
+      <p>지급 조건이 달라졌는지 원본에서 확인해 주세요. 금액과 발송 상태는 그대로예요.</p>
+      <nav aria-label="{{ x.person.name }} {{ x.item }} 원본 대조">
+        {% for when, rid in [(c.older, x.older), (c.previous, x.prior), (c.period, x.current)] %}
+        <a href="{{ url_for('mobile.row', rid=rid, revision=c.versions[rid], back='month') if mobile_compare else url_for('review_view', rid=rid, comparison=c.versions[rid]) }}">{{ when[5:]|int }}월 원본</a>
+        {% endfor %}
+      </nav>
+    </article>
+    {% else %}<p>이 기준에 해당하는 지급 항목은 없어요.</p>{% endfor %}
+    {% else %}
+    <p class="compare-help">세 달 연속 같은 직원으로 확인된 자료가 있어야 반복 지급 항목을 비교할 수 있어요.</p>
+    {% endif %}
+  </div>
+</details>
+{% endif %}

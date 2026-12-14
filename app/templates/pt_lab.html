@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}판독 방식 비교{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="{{ url_for('static', filename='lab.css') }}">{% endblock %}
+{% block body %}
+{% macro here(c=case, m=method, person=index, bad=issue, anchor='') -%}
+{{ url_for('lab.show', case=c, method=m, person=person, issue=bad|int, _anchor=anchor) }}
+{%- endmacro %}
+<section class="lab">
+  <div class="lab-head">
+    <div><span class="eyebrow">PT 전용 · 카페소라결 · 가상 직원 {{ total }}명</span>
+      <h1>같은 급여, 네 가지 양식</h1>
+    </div>
+    <div class="lab-actions">
+      <a href="{{ url_for('lab.show', case=case, issue=issue|int, download=1) }}" download>이 엑셀 받기 ↓</a>
+      <a class="btn" href="{{ here(bad=not issue, person=0) }}">{{ '원래 금액 복원' if issue else '실지급액에 10만 원 더하기' }}</a>
+    </div>
+  </div>
+  <nav class="lab-cases" aria-label="가상 엑셀 양식">
+    {% for key, info in cases.items() %}
+    <a href="{{ here(c=key) }}" {% if case == key %}aria-current="page"{% endif %}>{{ info[0] }}</a>
+    {% endfor %}
+  </nav>
+  <div class="lab-note" role="status">
+    {% if issue %}<b class="hold">하현빈 님의 {{ cases[case][1] }}에 100,000원을 더했어요.</b> 다른 직원의 검산도 확인해 보세요.
+    {% else %}엑셀 한 칸을 바꾸면 세 방식이 같은 오류를 찾아내는지 확인할 수 있어요.{% endif %}
+  </div>
+  <nav id="methods" class="lab-methods" aria-label="판독 방식">
+    {% for key, name in methods.items() %}
+      {% set data = results[key] %}
+      <a href="{{ here(m=key, anchor='methods') }}" {% if method == key %}aria-current="page"{% endif %}>
+        <strong>{{ name }}</strong>
+        <small>{{ '지금 실행' if key == 'rule' else '저장한 배치표' }}</small>
+        {% if data %}
+          <b class="{{ 'ok' if data.score.검산통과 == total else 'hold' }}">검산 {{ data.score.검산통과 }}/{{ total }}</b>
+          <span>금액 일치 {{ data.score.금액일치 }}/{{ total }} · 항목 일치 {{ data.score.항목명일치 }}/{{ total }}</span>
+        {% else %}<b class="hold">비교 불가</b>{% endif %}
+      </a>
+    {% endfor %}
+  </nav>
+  <p class="muted small">외부 AI 호출 없이 Cascade와 ReAct가 과거에 정한 칸 배치를 다시 씁니다. 현재 코드가 열 제목을 대조하고 금액을 엑셀에서 읽습니다.</p>
+  {% set data = results[method] %}
+  {% if data %}
+    {% set r, valid = data.people[index] %}
+    {% set expected = r.gross.value - r.deduction_total.value %}
+    {% set delta = r.net.value - expected %}
+    <section class="lab-proof" id="proof">
+      <nav class="lab-staff" aria-label="직원별 검산">
+        {% for row, good in data.people %}
+        <a href="{{ here(person=loop.index0, anchor='proof') }}" {% if loop.index0 == index %}aria-current="page"{% endif %}>
+          {{ row.employee.name }} <span class="{{ 'ok' if good else 'hold' }}">{{ '일치' if good else '차이' }}</span>
+        </a>
+        {% endfor %}
+      </nav>
+      <article>
+        <div class="lab-caption"><b>{{ r.employee.name }} · {{ methods[method] }}</b>
+          <span class="muted">{{ r.net.source.sheet }} 시트 · 단위 원</span></div>
+        <h2 class="{{ 'ok' if valid else 'hold' }}">{% if delta %}{{ r.net.source.cell }}에서 {{ delta|abs|won }}원 차이{% elif valid %}계산과 실지급액이 일치해요{% else %}지급·공제 항목합을 확인하세요{% endif %}</h2>
+        <div class="lab-equation">
+          {% for label, cell, value in [('지급총액', r.gross.source.cell, r.gross.value),('공제총액', r.deduction_total.source.cell, r.deduction_total.value),('지급 − 공제', '', expected),('엑셀 실지급액', r.net.source.cell, r.net.value)] %}
+          <div {% if loop.last %}class="{{ 'match' if valid else 'mismatch' }}"{% endif %}>
+            <span>{{ label }} {% if cell %}<code>{{ cell }}</code>{% endif %}</span><strong>{{ value|won }}</strong>
+          </div>
+          {% endfor %}
+        </div>
+        <p class="lab-status">{% if delta %}발송 보류 · 엑셀 금액이 계산보다 {{ delta|abs|won }}원 {{ '많아요' if delta > 0 else '적어요' }}. 원본을 확인하세요.
+          {% elif not valid %}발송 보류 · 원본 항목과 합계를 대조하세요.
+          {% elif r.status.value == '보류' %}검산 통과 · 항목 연결과 명세서 기재사항은 추가 확인이 필요해요.
+          {% else %}검산 통과 · 판정 {{ r.status.value }}{% endif %}</p>
+        <details class="lab-items">
+          <summary>지급·공제 항목과 원본 칸 보기</summary>
+          {% for item in r.items if item.amount.value %}
+          <div><span>{{ item.kind.value }} · {{ item.name_raw }}{% if item.name_std and item.name_std != item.name_raw %} → {{ item.name_std }}{% endif %}</span>
+            <code>{{ item.amount.source.cell }}</code><b>{{ item.amount.value|won }}</b></div>
+          {% endfor %}
+        </details>
+      </article>
+    </section>
+  {% else %}
+    <p class="flash hold">이 방식의 배치 기록이나 직원별 원본 칸을 확인할 수 없어요. 다른 방식을 선택해 주세요.</p>
+  {% endif %}
+  <details class="lab-info">
+    <summary>어떻게 비교했나요?</summary>
+    <p>카페소라결 2026년 11월 CSV를 네 가지 엑셀로 바꿨습니다. 오류를 넣어도 기준 CSV는 그대로 둡니다. 각 방식의 결과에서 직원을 골라 원본 칸을 대조해 보세요.</p>
+    <p>규칙은 현재 양식 인식 코드를 실행합니다. Cascade는 단계별로 열과 행을 정한 12월 14일 기록을, ReAct는 배치 적용과 검산을 반복한 12월 10일 기록을 씁니다. 이 양식에서 얻은 배치로만 비교하므로 새 파일에 대한 AI 정확도를 뜻하지 않습니다.</p>
+    <p>검산은 항목합과 지급·공제·실지급 관계를 살핍니다. 금액 일치는 기준 CSV의 총액 세 개와 지급·공제 항목 금액을, 항목 일치는 0원이 아닌 항목의 표준명과 금액을 함께 대조합니다. 숫자는 조건을 만족한 직원 수입니다.</p>
+    <p>이 화면은 업무함과 분리되어 있습니다. 검산을 통과해도 여기서 급여를 확정하거나 명세서를 보내지 않습니다.</p>
+  </details>
+</section>
+{% endblock %}

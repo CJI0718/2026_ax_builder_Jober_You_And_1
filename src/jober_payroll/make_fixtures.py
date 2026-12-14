@@ -150,7 +150,7 @@ def main():
     print("xls", "ok" if ok else f"건너뜀 (엑셀 없음/실패: {err.strip()[-120:]})")
     make_png(os.path.join(OUT, f"{STEM}_F4_표그림.png")); print("png")
     make_png(os.path.join(OUT, f"{STEM}_F5_스캔사진.png"), scan=True); print("scan png")
-    import fitz
+    import pymupdf as fitz
     from PIL import Image
     img = os.path.join(OUT, f"{STEM}_F5_스캔사진.png")
     jpg = os.path.join(tempfile.gettempdir(), "scan_tmp.jpg")

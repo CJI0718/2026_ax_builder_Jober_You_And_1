@@ -81,6 +81,106 @@ def test_layouts_with_irregular_blocks_and_shared_cells(k, n):
                 or i.amount.value == 0
 
 
+def test_05_korean_and_english_headers_with_cost_centers(monkeypatch):
+    from jober_payroll import pipeline, review
+    monkeypatch.setenv("JOBER_LLM", "0")
+    res = pipeline.process_file(path("05"))
+    pipeline.finish([res])
+    assert len(res.records) == 5 and not res.errors
+    for r in res.records:
+        assert (r.workplace, r.period, r.pay_date) == ("Apex Global Solutions Korea Ltd.", "2026-11", "2026-11-25")
+        assert "Summary_부서요약" in r.workplace_source
+        assert r.employee.name == truth()["05"][r.employee.emp_no][0]
+        assert r.gross is r.deduction_total is r.net is None and r.status == Status.REVIEW
+        assert {"no_formula_result", "summary_company"} <= {review.classify(q).code for q in r.questions}
+        assert not any("분류 못 한 열" in q for q in r.questions)
+    x = next(r for r in res.records if r.employee.emp_no == "KR-804")
+    amounts = {a.name_std: (a.amount.source.cell, a.amount.value) for a in x.items}
+    assert amounts["국민연금"] == ("K7", 216000)
+    assert amounts["건강보험"] == ("L7", 170160)
+    assert amounts["연장근로수당"] == ("F7", 500000)
+
+
+def test_02_offline_recovery_with_shared_cells(monkeypatch):
+    from jober_payroll import pipeline, review
+    monkeypatch.setenv("JOBER_LLM", "0")
+    res = pipeline.process_file(path("02"))
+    pipeline.finish([res])
+    assert len(res.records) == 4
+    want = truth()["02"]
+    for r in res.records:
+        assert r.layout == "한 칸 여러 금액"
+        assert r.workplace == "(주)서초디자인랩" and not r.employee.birth
+        assert (r.employee.name, (r.gross.value, r.deduction_total.value, r.net.value)) == want[r.employee.emp_no]
+        assert r.status == Status.REVIEW and not any(q.startswith("사업장명") for q in r.questions)
+        assert len(r.checks) >= 3 and all(c.ok for c in r.checks)
+        window = review.original_window(path("02"), r, res.tables)
+        assert len(window["shared"]) == 3
+        assert [rr["r"] for rr in window["rows"] if not rr["is_rec"]] == [4, 5, 6]
+        assert all(i.amount.source in window["positions"] for i in r.items)
+        assert sum(c["v"] == "가림" for rr in window["rows"] for c in rr["cells"]) >= 3
+    r = res.records[2]
+    amount = next(i.amount for i in r.items if i.name_std == "건강보험")
+    assert amount.value == 108120 and amount.source.cell == "D15"
+    assert "정산 -12,000 포함" in amount.source.raw_text
+
+
+def test_07_offline_all_pages_without_neighbouring_employees(monkeypatch):
+    from jober_payroll import pipeline, review
+    monkeypatch.setenv("JOBER_LLM", "0")
+    res = pipeline.process_file(path("07"))
+    pipeline.finish([res])
+    assert len(res.records) == 8 and not res.skipped and not res.errors
+    want = truth()["07"]
+    assert [t.n_records for t in res.tables] == [5, 3]
+    for r in res.records:
+        assert r.layout == "PDF 항목별 금액" and r.status == Status.REVIEW
+        assert (r.workplace, r.period, r.pay_date) == ("(주)대한해운물류", "2026-11", "2026-12-10")
+        assert (r.employee.name, (r.gross.value, r.deduction_total.value, r.net.value)) == want[r.employee.emp_no]
+        assert len(r.checks) == 3 and all(c.ok for c in r.checks)
+        win = review.original_window(path("07"), r, res.tables)
+        assert [row["r"] for row in win["rows"]] == [1, r.row_source.row]
+        assert len(win["shared"]) == 6 and len(r.items) == 12
+        assert all(i.amount.source in win["positions"] for i in r.items)
+        assert all(f"{i.amount.value:,}" in i.amount.source.raw_text for i in r.items)
+
+
+@pytest.mark.parametrize("mode", ["react", "cascade"])
+def test_07_model_reversal_preserves_sums_but_must_restore_every_label(tmp_path, mode):
+    from jober_payroll.extract import FileResult
+    from jober_payroll.llm.config import Config
+    from jober_payroll.random_ledgers import _script
+    s = spec("07")
+    for f in s["fields"]:
+        if f["role"] in ("pay", "ded"):
+            f["part"] = 1 - f["part"]
+    transport = _script(s, "정상")
+    transport["decisions"] = lambda body: {"answers": [], "usage": {}}
+    res = FileResult("test.pdf", "pdf")
+    result = A.assist(path("07"), res, transport=transport, cfg=Config(mode=mode, cache=False, trust=True),
+                      log_dir=str(tmp_path))
+    assert result["solved_by"] == "react" and result["added"] == 8
+    verify_all(res.records)
+    want = truth()["07"]
+    for r in res.records:
+        assert r.status == Status.REVIEW and all(check.ok for check in r.checks)
+        assert any("순서를 바로잡음" in note for note in r.notes)
+        assert r.employee.name == want[r.employee.emp_no][0] and len(r.items) == 12
+        for item in r.items:
+            assert f"{item.name_raw} {item.amount.value:,}" in item.amount.source.raw_text.splitlines()
+    assert next(i.amount.value for i in res.records[0].items if i.name_std == "기본급") == 5200000
+
+
+def test_07_missing_page_never_scores_as_complete_or_saves_to_cache():
+    s, v = spec("07"), V.views(path("07"))
+    first = s["views"][0]
+    s["views"] = [first]
+    s["start_rows"] = {first: s["start_rows"][first]}
+    a, ev = L.apply(s, v), L.evaluate(s, v)
+    assert len(a.records) == 5 and all(any("3명의 원본 행이 빠짐" in q for q in r.questions) for r in a.records)
+    assert ev["sums_ok"] == ev["n"] and ev["unread_money_rows"] and not A._ok(ev) and not A._good(ev)
+
+
 def test_08_income_types_and_hidden_row():
     ap = L.apply(spec("08"), V.views(path("08")))
     kinds = {r.employee.emp_no: r.income_type for r in ap.records}
@@ -88,6 +188,62 @@ def test_08_income_types_and_hidden_row():
     assert all(v == IncomeType.WAGE for e, v in kinds.items() if e.startswith("NC-"))
     assert any("24행은 숨긴 행" in s for s in ap.skipped)
     assert {r.period for r in ap.records} == {"2026-12"}
+
+
+def test_08_offline_preserves_the_printed_error_and_excludes_only_business(monkeypatch):
+    from jober_payroll import pipeline, review
+    monkeypatch.setenv("JOBER_LLM", "0")
+    res = pipeline.process_file(path("08"))
+    pipeline.finish([res])
+    want = truth()["08"]
+    assert len(res.records) == 12 and not res.errors
+    assert any("24행은 숨긴 행" in line for line in res.skipped)
+    assert any("부서별 인원·금액 요약 3행" in line for line in res.skipped)
+    assert any("직원 2명 · 3개 항목" in line for line in res.skipped)
+    assert not any("읽지 않은 시트" in line for line in res.skipped)
+    by_id = {r.employee.emp_no: r for r in res.records}
+    assert set(by_id) == set(want)
+    assert by_id["NC-112"].employee.join_date == "2026-12-14"
+    assert by_id["NC-208"].employee.leave_date == "2026-12-18"
+    assert any(review.classify(q).code == "prorate" for q in by_id["NC-112"].questions)
+    for code, r in by_id.items():
+        name, amounts = want[code]
+        assert r.employee.name == name and not r.employee.birth
+        assert r.period == "2026-12" and r.pay_date == "2027-01-10"
+        assert r.status == (Status.EXCLUDED if code == "EX-301" else Status.REVIEW)
+        assert not any("공단 고지 대조표와 공제액" in q for q in r.questions)
+        if code in ("EX-302", "EX-303"):
+            assert r.income_type == IncomeType.DAILY
+        if code == "NC-229":
+            assert r.gross.value - amounts[0] == 100000
+            assert (r.deduction_total.value, r.net.value) == amounts[1:]
+            assert all(any(f"{n}행)과 직원 금액 합이 다름" in q for q in r.questions) for n in (50, 64))
+            assert any("100,000원 다름" in q for q in r.questions)
+        else:
+            assert (r.gross.value, r.deduction_total.value, r.net.value) == amounts
+        win = review.original_window(path("08"), r, res.tables)
+        assert all(i.amount.source in win["positions"] for i in r.items)
+        assert all(row["r"] != 24 for row in win["rows"])
+        assert "Q" not in win["cols"] and "TEST-999" not in str(win)
+    assert [(r.employee.emp_no, d["left"], d["right"], d["difference"])
+            for r in res.records for d in r.notice_diffs] == [
+                ("NC-112", "F7", "G7", -68100), ("NC-208", "D10", "E10", 91280), ("NC-208", "F10", "G10", 71910)]
+    assert next(i.amount.value for i in by_id["NC-208"].items if i.name_std == "국민연금") == 124720
+
+
+@pytest.mark.parametrize("row,col,new", [
+    (1, 1, "2026년 11월 공단 고지 대조표"), (5, 1, "XX-001"), (5, 2, "다른이름"),
+    (5, 4, 9999999), (4, 8, "실지급액"), (6, 1, "NC-101"),
+])
+def test_08_never_link_different_month_staff_or_changed_control_column(row, col, new):
+    from copy import deepcopy
+    from jober_payroll import references, sheets
+    v = V.views(path("08"))
+    records = L.apply(spec("08"), v).records
+    g = deepcopy(next(g for g in v.values() if "공단고지" in g.sheet))
+    assert references.auxiliary(g, records)
+    g.cell(row, col).value = new
+    assert not references.auxiliary(g, records) and sheets.possible_rows(g)
 
 
 def test_missed_employee_row_holds_everyone():

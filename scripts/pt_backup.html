@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>자버 급여 · 오프라인 시연</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#111;background:#eef0f4;font:15px/1.45 "Pretendard","Malgun Gothic",system-ui,sans-serif;letter-spacing:-.03em;height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+button{font:inherit;font-weight:600;letter-spacing:inherit;cursor:pointer;border:0;color:inherit;border-radius:24px;background:none;padding:9px 16px}
+button:hover{background:#edf1ff}
+button:focus-visible{outline:3px solid #537ae8;outline-offset:3px}
+button:disabled{color:#a3a8b4;cursor:default}
+header,footer{background:#fff;display:flex;align-items:center;gap:16px;padding:10px clamp(12px,2vw,40px)}
+header{justify-content:space-between;border-bottom:1px solid #e5e7ed}
+.brand{font-size:19px;letter-spacing:-.065em;white-space:nowrap}
+.brand span{display:inline-block;font-weight:700;font-size:12px;padding:4px 9px;border-radius:16px;background:#ecfe75;vertical-align:2px;margin-left:8px;letter-spacing:-.025em}
+nav{display:flex;align-items:center;background:#f5f6f8;border-radius:32px;padding:3px;gap:3px}
+nav button{font-size:14px;padding:7px 16px}
+nav button[aria-current=true]{background:#161719;color:white}
+.options{display:flex;align-items:center;gap:4px}
+.options button{font-weight:500;font-size:14px;padding:7px 11px}
+#area{min-height:0;min-width:0;display:flex;align-items:stretch;justify-content:center;gap:clamp(24px,5vw,100px);padding:14px 12px}
+#canvas{display:flex;min-width:0;min-height:0;flex:1;overflow:auto;overscroll-behavior:contain}
+#frame{position:relative;flex:none;margin:auto}
+#screen{display:block;cursor:zoom-in;border-radius:8px;width:100%;height:auto;box-shadow:0 4px 16px #14255212;user-select:none}
+.phone #screen{border-radius:18px}
+.zoom #screen{cursor:zoom-out}
+#hit{position:absolute;display:block;padding:0;min-width:24px;min-height:22px;border-radius:12px;border:2px solid #2e60ef;background:rgba(100,150,255,.06);box-shadow:0 0 0 2px #fff,0 0 0 6px #2e60ef40;transform:translate(-50%,-50%)}
+#hit:hover{background:#7998ff35}
+#hit[hidden],aside{display:none}
+aside{flex:none;align-self:center;width:min(37vw,480px);padding:8px 0}
+aside small{display:inline-flex;align-items:center;gap:8px;font-size:15px;color:#264aa6;font-weight:700}
+aside small::before{content:"";width:9px;height:9px;border-radius:50%;background:#668ef6}
+aside h1{margin:16px 0;font-size:clamp(23px,2.6vw,44px);letter-spacing:-.055em;line-height:1.36;word-break:keep-all}
+aside p{color:#596170;font-size:16px;line-height:1.7;word-break:keep-all}
+footer{position:relative;border-top:1px solid #e1e4ea;min-height:70px}
+#progress{position:absolute;top:-2px;left:0;background:#6387f2;height:3px}
+#count{font-size:14px;font-weight:700;color:#3758af;white-space:nowrap;font-variant-numeric:tabular-nums}
+#caption{margin:0;flex:1;font-size:clamp(14px,1.26vw,19px);font-weight:600;word-break:keep-all}
+.controls{display:flex;gap:8px;align-items:center}
+#next{border-radius:28px;min-width:140px;background:#111;color:white;display:flex;align-items:center;gap:16px;justify-content:center;padding:12px 21px}
+#next::after{content:"→";color:#ecfe75;font-size:20px;line-height:1}
+#next:hover{background:#303338}
+@media(min-width:900px) and (min-height:520px){
+.phone:not(.zoom) aside{display:block}
+.phone:not(.zoom) #canvas{flex:0 1 440px}
+}
+@media(max-width:960px){
+header,footer{gap:9px}
+nav button,.options button{font-size:13px;padding:6px 10px}
+#next{padding:10px 14px;font-size:14px;gap:10px}
+}
+@media(max-width:780px){
+header{display:grid;grid-template-columns:1fr auto;padding:8px 12px}
+nav{grid-column:1/-1;grid-row:2}
+nav button{flex:1;padding:6px 3px}
+.brand{font-size:17px}.brand span{font-size:11px;margin-left:4px}
+#area{padding:9px}
+footer{display:grid;grid-template-columns:auto minmax(0,1fr);padding:11px 14px max(10px,env(safe-area-inset-bottom))}
+#caption{grid-column:1/-1;font-size:15px}
+#count{grid-column:1;grid-row:2}
+.controls{grid-column:2;grid-row:2;justify-content:flex-end}
+.controls button{font-size:13px;padding:9px}
+#next{font-size:13px;min-width:0;padding:10px 13px;gap:8px}
+}
+@media(max-width:420px){#full{display:none}#caption{font-size:14px}#count{font-size:12px}.controls{gap:3px}#next{padding:9px 11px}}
+@media(max-height:480px){nav{display:none}header{padding-top:3px;padding-bottom:3px}footer{min-height:40px;padding-top:5px;padding-bottom:5px}#area{padding:5px}}
+</style>
+</head>
+<body>
+<header>
+<strong class="brand">자버 급여 <span>오프라인 시연</span></strong>
+<nav aria-label="시연 구간">
+<!--CHAPTERS-->
+</nav>
+<div class="options"><button id="zoom" aria-pressed="false">확대</button><button id="full">전체 화면</button></div>
+</header>
+<main id="area">
+<aside><small>가상 자료 · 모의 발송</small><h1 id="heading"></h1>
+<p>하단 버튼이나 방향키로 이동하세요.<br>실제 모바일 웹에서 캡처한 화면입니다.</p></aside>
+<div id="canvas">
+<div id="frame"><img id="screen" alt="" draggable="false"><button id="hit" aria-label="다음 단계"></button></div>
+</div>
+</main>
+<footer>
+<div id="progress"></div><span id="count"></span><p aria-live="polite" id="caption"></p>
+<div class="controls"><button id="prev" aria-label="이전 단계">이전</button><button id="next"></button></div>
+</footer>
+<script>
+const steps=/*STEPS*/[];
+const el=id=>document.getElementById(id);
+const nav=[...document.querySelectorAll('nav button')];
+const chapters=nav.map(b=>steps.findIndex(s=>s.name===b.dataset.start));
+const panel=el('canvas'), img=el('screen'), frame=el('frame'), hit=el('hit');
+const titles={
+'story-try':'시연용 가게로 바로 시작하기',
+'story-7':'이번 달 실지급액을 한눈에',
+'story-confirm':'보내기 전에 한 명씩 확인',
+'story-sent':'발송을 마치고 결과 확인',
+'story-inbox':'직원에게 도착한 알림톡',
+'story-employee':'지급·공제 내역과 계산 근거'
+};
+let idx=0,zoom=false;
+function fit(){
+ const s=steps[idx];
+ const ratio=zoom?Math.max(1, panel.clientWidth/s.w*1.28):Math.min((panel.clientWidth-14)/s.w,(panel.clientHeight-14)/s.h);
+ frame.style.width=Math.floor(s.w*ratio)+'px';
+ frame.style.height=Math.floor(s.w*ratio)*s.h/s.w+'px';
+ if(zoom){
+   const [x,y,w,h]=s.hit||[0,0,1,1];
+   panel.scrollLeft=frame.offsetWidth*(x+w/2)-panel.clientWidth/2;
+   panel.scrollTop=frame.offsetHeight*(y+h/2)-panel.clientHeight/2;
+ }else{panel.scrollTo(0,0)}
+}
+function setZoom(value){
+ zoom=value;
+ document.body.classList.toggle('zoom',zoom);
+ el('zoom').setAttribute('aria-pressed',String(zoom));
+ el('zoom').textContent=zoom?'맞춤':'확대';
+ fit();
+}
+function show(n){
+ idx=n>=steps.length?0:Math.max(n,0);
+ const s=steps[idx];
+ document.body.classList.toggle('phone',s.w<s.h);
+ img.alt=s.text;
+ img.src=s.image;
+ el('caption').textContent=s.text;
+ el('count').textContent=String(idx+1).padStart(2,'0')+' / '+steps.length;
+ el('progress').style.width=(100*(idx+1)/steps.length)+'%';
+ el('next').textContent=s.action;
+ el('prev').disabled=idx===0;
+ el('heading').textContent=s.heading||titles[s.name]||'';
+ nav.forEach((b,i)=>b.setAttribute('aria-current',String(idx>=chapters[i]&&idx<(chapters[i+1]||steps.length))));
+ hit.hidden=!s.hit;
+ if(s.hit){
+  const [x,y,w,h]=s.hit;
+  hit.style.left=(100*(x+w/2))+'%';
+  hit.style.top=(100*(y+h/2))+'%';
+  hit.style.width=(100*w)+'%';
+  hit.style.height=(100*h)+'%';
+  hit.setAttribute('aria-label',s.action);
+ }
+ setZoom(false);
+ document.body.dataset.index=idx;
+}
+nav.forEach((b,i)=>b.onclick=()=>show(chapters[i]));
+el('prev').onclick=()=>show(idx-1);
+hit.onclick=el('next').onclick=()=>show(idx+1);
+el('zoom').onclick=img.onclick=()=>setZoom(!zoom);
+el('full').onclick=async()=>{
+ try{if(document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen()}
+ catch{el('full').textContent='F11로 전체 화면'}
+};
+if(!document.fullscreenEnabled)el('full').hidden=true;
+document.addEventListener('fullscreenchange',()=>el('full').textContent=document.fullscreenElement?'창으로':'전체 화면');
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey)return;
+ const move={ArrowLeft:idx-1,ArrowRight:idx+1,Home:0,End:steps.length-1};
+ if(Object.hasOwn(move,e.key)){e.preventDefault();show(move[e.key])}
+ if(e.key==='Escape'&&zoom)setZoom(false);
+});
+window.addEventListener('resize',fit);
+img.onload=fit;
+show(0);
+</script>
+</body>
+</html>

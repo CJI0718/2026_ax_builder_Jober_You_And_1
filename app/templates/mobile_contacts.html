@@ -13,20 +13,20 @@
   <main class="mhome">
     {% if why %}<div class="mnote">{{ why }}</div>{% endif %}
     {% if saved and not setup %}
-    <div class="msec">바로 연락하기</div>
+    <div class="msec">{{ '저장한 연락처' if config.PT_MODE else '바로 연락하기' }}</div>
     {% for c in saved %}
     {% set col = rc.get(c.role, oc) %}
     <section class="mtodo mcontact has-off" style="--fg:{{ col[0] }};--bg:{{ col[1] }}">
       <div class="mtodo-t"><span class="mbadge">{{ c.role }}</span>{% if c.source %}{{ c.source }}{% endif %}</div>
       <div class="mtodo-b"><b>{{ c.office or c.person }}</b>{% if c.office and c.person %} · {{ c.person }}{% endif %}<br>
         <span class="small muted">{{ c.phone }}{% if c.phone and c.email %} · {% endif %}{{ c.email }}</span></div>
-      <div class="mchips">
+      {% if not config.PT_MODE %}<div class="mchips">
         {% if tel(c.phone)|length >= 8 %}<a class="chip dark" href="tel:{{ tel(c.phone) }}">📞 전화하기</a>{% endif %}
         {% if c.email %}<a class="chip" href="mailto:{{ c.email }}">✉️ 메일 쓰기</a>{% endif %}
-      </div>
+      </div>{% endif %}
     </section>
     {% endfor %}
-    <p class="small muted">전화·메일은 사장님 휴대폰의 전화·메일 앱에서 직접 해요. 앱이 대신 걸거나 보내지 않아요.</p>
+    {% if not config.PT_MODE %}<p class="small muted">전화·메일은 사장님 휴대폰의 전화·메일 앱에서 직접 해요. 앱이 대신 걸거나 보내지 않아요.</p>{% endif %}
     {% endif %}
 
     <div class="msec">{{ '연락처 넣기' if setup or not saved else '고치기' }}</div>

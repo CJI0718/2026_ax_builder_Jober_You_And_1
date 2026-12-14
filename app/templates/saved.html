@@ -1,32 +1,32 @@
 {% extends "base.html" %}
-{% block title %}결과 저장{% endblock %}
+{% block title %}급여 결과 보관{% endblock %}
 {% block body %}
-<p><a href="{{ url_for('dashboard') }}">← 대시보드</a></p>
-<h1>결과를 저장했어요</h1>
-<section class="card">
-  <div>보관 위치 <code>{{ s.root|replace('\\', '/') }}</code></div>
-  <div class="muted small">폴더 구조: 결과 / 사업장 / 귀속월 / (명세서/·급여데이터 xlsx·json) · 같은 위치에 다시 저장하면 덮어씁니다 · git에는 올라가지 않습니다(outputs/ 제외)</div>
-  <div class="kpis" style="margin-top:10px">
-    <div class="kpi"><span>{{ s.folders|length }}</span>폴더</div>
-    <div class="kpi ok"><span>{{ s.pdf }}</span>명세서 PDF</div>
-    <div class="kpi"><span>{{ s.xlsx }}</span>xlsx</div>
-    <div class="kpi"><span>{{ s.json }}</span>json</div>
-    {% if s.html_fallback %}<div class="kpi hold"><span>{{ s.html_fallback }}</span>HTML(글꼴 없음)</div>{% endif %}
+<div class="page-context"><span>급여 결과 보관</span><span>{{ s.at }} 저장</span></div>
+<section class="bundle-head">
+  <div>
+    <h1>{% if s.groups == 1 %}{{ s.folders[0].workplace }} · {{ s.folders[0].period }}{% else %}사업장·귀속월별 {{ s.groups }}개 폴더{% endif %}</h1>
+    <p>급여 내역 {{ s.count }}건 중 <b>확정된 {{ s.pdf + s.html_fallback }}건</b>의 명세서를 만들었어요.</p>
+    <div class="small muted">명세서 PDF {{ s.pdf }}개 {% if s.html_fallback %}· 인쇄용 HTML {{ s.html_fallback }}개 {% endif %}· 엑셀 {{ s.xlsx }}개 · JSON {{ s.json }}개</div>
+    {% if s.html_fallback %}<p>PDF 변환이 어려운 명세서는 HTML로 보관했어요. 브라우저에서 열고 인쇄 창에서 ‘PDF로 저장’을 선택하세요.</p>{% endif %}
   </div>
+  <a class="btn" href="{{ url_for('saved_zip', batch=batch) }}">ZIP 내려받기 <span>{{ (s.size / 1024)|round(0, 'ceil')|int }} KB</span></a>
 </section>
-<table class="grid">
-<thead><tr><th>사업장</th><th>귀속월</th><th>원본 파일</th><th class="r">인원</th><th class="r">명세서</th><th>저장된 파일</th></tr></thead>
-<tbody>
+{% if s.repeated %}<p class="flash hold">원본별로 저장한 내역 중 {{ s.repeated }}건의 이름·지급일·금액이 겹쳐요. 합산하거나 직원에게 전달하기 전에 자료함에서 중복 여부를 확인해 주세요.</p>{% endif %}
+{% if s.count > s.pdf + s.html_fallback %}
+<p class="flash hold">보류·제외 {{ s.count - s.pdf - s.html_fallback }}건은 명세서를 발급하지 않았어요. 엑셀의 ‘확인필요’ 시트에서 이유를 확인하세요.</p>
+{% endif %}
+<p class="muted small">저장 당시의 결과예요. 이후 수정한 내용은 다시 저장해 주세요. 파일에는 직원 개인정보와 급여 내역이 들어 있어요.</p>
+<details class="bundle-path"><summary>저장 위치 보기</summary><code>{{ path }}</code></details>
+<div class="head-row">
+  <h2>포함된 자료</h2>
+  <a class="btn small ghost" href="{{ url_for('dashboard') }}">거래처 현황으로</a>
+</div>
 {% for f in s.folders %}
-<tr>
-  <td>{{ f.workplace }}</td><td>{{ f.period }}</td><td class="small">{{ f.file }}</td>
-  <td class="r">{{ f.n }}</td><td class="r ok">{{ f.pdf }}</td>
-  <td class="small qcol"><code>{{ f.rel|replace('\\', '/') }}</code>
-    {% for x in f.files if x != '명세서' %}<div>📄 {{ x }}</div>{% endfor %}
-    <div>📁 명세서/ {{ f.pdfs|length }}개{% if f.pdfs %} <span class="muted">({{ f.pdfs[:3]|join(', ') }}{% if f.pdfs|length > 3 %} …{% endif %})</span>{% endif %}</div>
-    {% if f.pdf < f.n %}<div class="muted">보류·제외 {{ f.n - f.pdf }}명은 명세서를 만들지 않음 → xlsx '확인필요' 시트</div>{% endif %}
-  </td>
-</tr>
+<details class="bundle-item" {% if s.folders|length == 1 %}open{% endif %}>
+  <summary><b>{{ f.workplace }}</b> · {{ f.period }}<span>급여 내역 {{ f.n }}건 · 명세서 {{ f.pdf }}개</span></summary>
+  <div class="small muted">원본 {{ f.file }}</div>
+  <ul>{% for x in f.files + f.statements %}<li>{{ x }}</li>{% endfor %}</ul>
+  {% if f.period != '귀속월미상' %}<a class="btn small ghost" href="{{ url_for('co_send', wp=f.workplace, period=f.period) }}">현재 명세서·발송 화면 →</a>{% endif %}
+</details>
 {% endfor %}
-</tbody></table>
 {% endblock %}

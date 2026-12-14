@@ -14,6 +14,8 @@ import sys
 import openpyxl
 import pytest
 
+from mobile_form import alert_data, press_confirm, revision
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEMO = os.path.join(ROOT, "data", "demo")
 D07 = os.path.join(DEMO, "데모카페_급여대장_2026-07_처음보는헤더.csv")
@@ -146,7 +148,7 @@ def test_report_card_three_choices(boot):
     open(junk, "wb").write(b"%PDF-1.4 not really a payroll")
     run, mobile, c = start([D07, _month08_as_xlsx(tmp), junk])
     _setup(c, mobile)
-    c.post("/m/confirm/2026-07", data={"do": "now"})
+    press_confirm(c, "2026-07", "now")
 
     # 8월이 엑셀로 옴 → 요약 카드 하나, 선택지 3개 (연락처가 없으면 전화 대신 '연락처 넣기')
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})
@@ -158,7 +160,7 @@ def test_report_card_three_choices(boot):
     assert "2026-08" not in mobile.M().data["scheduled"]                     # 확인 전에는 보낼 준비로 안 넘어감
 
     # 확인 → 기록 + 다시 살펴서 보낼 준비
-    _press_act = c.post("/m/act", data={"action": "alerts_ok", "args": json.dumps({"period": "2026-08"}), "label": "✓ 확인"})
+    _press_act = c.post("/m/act", data=alert_data(home))
     assert _press_act.status_code == 302
     st = mobile.M().data
     assert all(x["state"] == "ok" for x in st["alerts"]["2026-08"]["items"]) and "2026-08" in st["scheduled"]
@@ -177,7 +179,7 @@ def test_report_card_three_choices(boot):
     assert 'href="tel:025551234"' in home and "세무사에게 전화" in home
     pg = c.get("/m/ask/2026-08/_all").get_data(as_text=True)
     assert "급여대장_스캔.pdf" in pg and "tax@example.com" in pg and "자동으로 보내지 않아요" in pg
-    c.post("/m/ask/2026-08/_all", data={"subject": "확인 요청", "body": "본문"})
+    c.post("/m/ask/2026-08/_all", data={"subject": "확인 요청", "body": "본문", "revision": revision(pg)})
     st = mobile.M().data
     assert all(x["state"] in ("ok", "asked") for x in st["alerts"]["2026-08"]["items"])
     assert any("급여대장_스캔.pdf" in w["title"] for w in mobile.waiting(mobile.M()))
@@ -191,12 +193,12 @@ def test_dispute_revision_any_shape(boot, kind):
     tmp, start = boot
     run, mobile, c = start([D07, D08, D09, _revised_09(tmp, kind)])
     _setup(c, mobile)
-    c.post("/m/confirm/2026-07", data={"do": "now"})
+    press_confirm(c, "2026-07", "now")
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})
     _press(c, mobile, "다음 달부터 자동")
-    c.post("/m/confirm/2026-08", data={"do": "now"})
+    press_confirm(c, "2026-08", "now")
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})
-    c.post("/m/confirm/2026-09", data={"do": "now"})
+    press_confirm(c, "2026-09", "now")
     st = mobile.M().data
     tok = next(t for t, a in st["alimtalk"].items() if a["period"] == "2026-09" and a["name"] == "윤동우")
     c.post(f"/e/{tok}/dispute", data={"code": "pay", "text": "식대가 덜 들어온 것 같아요"})
@@ -213,6 +215,7 @@ def test_dispute_revision_any_shape(boot, kind):
     assert "이전 판과 나란히" in pg and "CSV → XLSX" in pg and 'class="chg"' in pg and "150,000원" in pg
     if kind == "nobirth":                                                     # 이름으로만 맞춘 건 그렇다고 말함
         assert person["soft"] and any("이름으로만 맞춰 비교" in t for t in rev["asked"]) and "같은 사람인지 확인" in pg
+        assert not mobile.M().dispute(1).get("revised")
     else:
         assert not person["soft"] and not rev["soft"]
 
@@ -297,7 +300,7 @@ def test_offices_colored_and_switch(boot):
     offs = mobile.offices(mobile.M())
     assert [(o["role"], o["sender"]) for o in offs] == [("세무사", True), ("노무사", False)]
     assert offs[0]["fg"] != offs[1]["fg"]                                         # 역할마다 다른 색
-    c.post("/m/confirm/2026-07", data={"do": "now"})
+    press_confirm(c, "2026-07", "now")
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})                 # 8월: 평소와 다른 점 카드
     home = c.get("/m").get_data(as_text=True)
     assert "사무소 전체 ▾" in home and "mbadge" in home and offs[1]["name"] in home
@@ -307,7 +310,7 @@ def test_offices_colored_and_switch(boot):
     # 물어보기에서 노무사를 고르면 '답변 대기'가 노무사 쪽으로 간다
     page = c.get("/m/ask/2026-08/_all").get_data(as_text=True)
     assert "누구에게 물을까요?" in page and offs[1]["name"] in page
-    c.post("/m/ask/2026-08/_all", data={"office": offs[1]["name"], "subject": "s", "body": "b"})
+    c.post("/m/ask/2026-08/_all", data={"office": offs[1]["name"], "subject": "s", "body": "b", "revision": revision(page)})
     labor = c.get("/m", query_string={"o": offs[1]["name"]}).get_data(as_text=True)
     assert f"{offs[1]['name']}에 물어봄" in labor
 

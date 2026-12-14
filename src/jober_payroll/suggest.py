@@ -82,15 +82,15 @@ def suggest(rec: PayrollRecord, item) -> list[dict]:
         derive_calc_basis(c)
         own = c.items[idx].calc_basis
         if own:
-            reasons.append(("숫자", f"{s.code}(으)로 보면 산식이 원본 금액과 정확히 맞아요: {own}"))
+            reasons.append(("숫자", own))
         gained = [c.items[k] for k in _with_basis(c) - before - {idx}]
         for g in gained:
-            reasons.append(("숫자", f"{s.code}(으)로 보면 '{g.name_raw}' 계산방법이 원본 금액과 맞아요: {g.calc_basis}"))
+            reasons.append(("숫자", f"‘{g.name_raw}’ 계산에 적용하면 원본 금액과 맞아요. {g.calc_basis}"))
         kw = max((k for k in s.keywords if norm(k) and norm(k) in head), key=len, default=None)
         if kw:
-            reasons.append(("글자", f"헤더 '{item.name_raw}'에 '{kw}'가 들어 있어요 — {s.code}: {s.desc}"))
+            reasons.append(("글자", f"‘{item.name_raw}’에 ‘{kw}’가 들어 있어요. {s.desc}"))
         if s.code in ai:
-            reasons.append(("AI", f"AI 후보 (헤더 글자만 보고 판단): {ai[s.code]}"))
+            reasons.append(("AI", f"항목명만 보고 제안했어요. {ai[s.code]}"))
         if not reasons:
             continue
         num = any(t == "숫자" for t, _ in reasons)

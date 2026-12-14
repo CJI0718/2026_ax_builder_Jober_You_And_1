@@ -1,7 +1,8 @@
-# 필요한 것만 넣는다: 키(.env)·업로드(outputs)·시험 데이터는 이미지에 들어가지 않는다
+# 키·업로드·원본 자료 제외. 모바일 시연 메일함에서 쓰는 가상 CSV만 포함한다.
 *
 !app
 !src
 !requirements.txt
+!data/demo/*.csv
 **/__pycache__
 **/.env*

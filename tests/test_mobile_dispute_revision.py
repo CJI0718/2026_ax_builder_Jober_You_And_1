@@ -9,6 +9,8 @@ import sys
 
 import pytest
 
+from mobile_form import press_confirm
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEMO = os.path.join(ROOT, "data", "demo")
 
@@ -62,12 +64,12 @@ def test_dispute_then_revision_links_and_corrects_only_that_employee(env):
     c.get("/m")
     for lab in ["네, 시작", "내 메일 연결", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
-    c.post("/m/confirm/2026-07", data={"do": "now"})
+    press_confirm(c, "2026-07", "now")
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})
     _press(c, mobile, "다음 달부터 자동")
-    c.post("/m/confirm/2026-08", data={"do": "now"})
+    press_confirm(c, "2026-08", "now")
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})
-    c.post("/m/confirm/2026-09", data={"do": "now"})
+    press_confirm(c, "2026-09", "now")
     st = mobile.M().data
     assert "2026-09" in st["sent"]
 
@@ -95,7 +97,7 @@ def test_dispute_then_revision_links_and_corrects_only_that_employee(env):
     # 이미 보낸 달 → 바뀐 직원(윤동우)만 정정본, 보내면 이의제기 건은 정정 완료
     assert len(st["corrections"]["2026-09"]) == 1
     n = len(st["alimtalk"])
-    c.post("/m/confirm/2026-09", data={"do": "now"})
+    press_confirm(c, "2026-09", "now")
     st = mobile.M().data
     new = list(st["alimtalk"].values())[n:]
     assert [a["name"] for a in new] == ["윤동우"]

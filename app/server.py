@@ -2,7 +2,7 @@
 
 로컬에서는 예전처럼 python app/run.py 를 쓴다. 서버에서는 gunicorn이 이 파일의 application을 띄운다.
 - JOBER_PASSWORD가 없거나 짧으면 시작하지 않는다 (앱 자체에는 로그인이 없으므로 실수로 공개되는 것을 막음)
-- 앱은 전역 상태(STATE·헤더 덮어쓰기)를 쓰므로 요청을 하나씩 처리한다. /healthz는 기다리지 않는다
+- 앱은 전역 상태(STATE)를 쓰므로 요청을 하나씩 처리한다. /healthz는 기다리지 않는다
 """
 from __future__ import annotations
 

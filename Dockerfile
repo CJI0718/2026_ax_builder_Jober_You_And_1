@@ -6,6 +6,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt "gunicorn>=23,<24" "pymupdf<3"
 COPY app ./app
 COPY src ./src
+COPY data/demo/*.csv ./data/demo/
 RUN useradd --create-home jober && mkdir -p outputs loop/llm && chown -R jober outputs loop
 USER jober
 ENV PYTHONUNBUFFERED=1 PYTHONPATH=/srv/src TZ=Asia/Seoul

@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
+import secrets
 import json
 import os
 import re
@@ -44,8 +44,12 @@ def won(v) -> str:
     return f"{v:,}"
 
 
+def valid_period(period) -> bool:
+    return isinstance(period, str) and re.fullmatch(r"20[0-9]{2}-(?:0[1-9]|1[0-2])", period) is not None
+
+
 def month_label(period: str) -> str:
-    if not period or period == "미상" or len(period) < 7:
+    if not valid_period(period):
         return "귀속월 미상"
     return f"{int(period[5:7])}월"
 
@@ -105,7 +109,7 @@ class MobileStore:
 
     # 알림톡 (모의)
     def alimtalk(self, rid: str, name: str, period: str, kind="명세서") -> str:
-        token = hashlib.sha1(f"{rid}{period}{kind}{len(self.data['alimtalk'])}".encode()).hexdigest()[:12]
+        token = secrets.token_urlsafe(24)
         self.data["alimtalk"][token] = {"rid": rid, "name": name, "period": period, "at": _now(), "kind": kind}
         return token
 
@@ -135,22 +139,62 @@ def route_for(code: str, route_setting: str = "staff_only") -> bool:
 
 # ───────────────────────── 말 알아듣기 (음성·글자 공통, 정해진 명령만)
 
-def intent(text: str) -> dict:
-    """{'do': send|stop|month|disputes|status|help, 'period_month': int|None}"""
-    t = (text or "").strip().replace(" ", "")
-    m = re.search(r"(\d{1,2})월", t)
-    month = int(m.group(1)) if m else None
-    if re.search(r"멈춰|멈추|취소|보내지마|보류해", t):
-        return {"do": "stop", "month": month}
-    if re.search(r"보내|발송|전송", t):
-        return {"do": "send", "month": month}
+_MONTH = re.compile(r"(?<!\d)(?:(20\d{2})\s*(?:년|[./-])\s*(\d{1,2})(?!\d)\s*월?"
+                    r"|(20\d{2})(\d{2})(?!\d)\s*월?|(\d{1,2})\s*월|(20\d{2})\s*년)")
+
+
+def month_query(text):
+    """한 번에 한 귀속월을 지정한다. 잘못 쓴 월은 ‘월을 말하지 않음’과 구분한다."""
+    hits = list(_MONTH.finditer(text))
+    if len(hits) > 1:
+        raise ValueError("여러 달")
+    if not hits:
+        return None, None, text
+    match = hits[0]
+    y1, m1, y2, m2, m3, year = match.groups()
+    year = y1 or y2 or year
+    month = int(m1 or m2 or m3 or 0)
+    if (m1 or m2 or m3) and not 1 <= month <= 12:
+        raise ValueError("잘못된 월")
+    return year, month or None, (text[:match.start()] + " " + text[match.end():]).strip()
+
+
+def intent(text: str, reference=None) -> dict:
+    """월이 명확한 명령에만 연도와 월을 붙인다. 애매한 취소·중지 표현은 안내만 한다."""
+    try:
+        year, month, rest = month_query(text or "")
+    except ValueError:
+        return {"do": "ambiguous", "month": None}
+    t = re.sub(r"\s+", "", rest).strip("!?.。")
+    relative = re.findall(r"이번달|이달|지난달|전월|다음달", t)
+    if relative:
+        if year or month or len(relative) != 1 or not valid_period(reference):
+            return {"do": "ambiguous", "month": None}
+        shift = {"이번달": 0, "이달": 0, "지난달": -1, "전월": -1, "다음달": 1}[relative[0]]
+        rollover, m = divmod(int(reference[5:]) - 1 + shift, 12)
+        year, month = str(int(reference[:4]) + rollover), m + 1
+        t = t.replace(relative[0], "")
+    args = {"month": month}
+    if year:
+        args["year"] = year
+    if re.search(r"멈춰|멈추|취소|보내지|보류해", t):
+        cancel = re.fullmatch(
+            r"(?:급여|명세서|발송|전송|알림톡|예약|만|을|를|좀|분)*"
+            r"(?:멈춰|멈추세요|취소(?:해)?|보내지마(?:세요)?|보내지말아|보류해)(?:줘|줘요|주세요|줄래|요)?", t)
+        return {"do": "stop" if cancel and (not year or month) else "ambiguous", **args}
     if re.search(r"이의|문의|불만|이상하다", t):
-        return {"do": "disputes", "month": month}
-    if month and re.search(r"얼마|합계|나갔|보여|어땠", t) or (month and len(t) <= 4):
-        return {"do": "month", "month": month}
-    if re.search(r"왔어|메일|급여대장|도착", t):
-        return {"do": "status", "month": month}
-    return {"do": "help", "month": month}
+        return {"do": "disputes", **args}
+    if re.search(r"보내|발송|전송", t):
+        if (year and not month) or re.search(r"취소|하지마|보내지|안보내|[0-9]", t):
+            return {"do": "ambiguous", **args}
+        return {"do": "send", **args}
+    if re.search(r"왔어|메일|도착", t):
+        return {"do": "status", **args}
+    if month and (not t or re.search(r"얼마|합계|나갔|보여|어땠|급여", t)):
+        return {"do": "month", **args}
+    if "급여대장" in t:
+        return {"do": "status", **args}
+    return {"do": "help", **args}
 
 
 HELP = "이렇게 말해 보세요: ‘12월 명세서 보내줘’, ‘10월 얼마 나갔어?’, ‘멈춰’, ‘이의제기 보여줘’, ‘급여대장 왔어?’"

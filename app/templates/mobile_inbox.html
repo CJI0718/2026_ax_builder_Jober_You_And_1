@@ -22,11 +22,13 @@
       <pre class="mnotice" id="notice">{{ text }}</pre>
       <div class="m3">
         <button class="chip m3b" type="button" onclick="cp('notice', this)">📋 복사</button>
+        {% if not config.PT_MODE %}
         <a class="chip m3b" href="{{ sms }}">💬 문자로</a>
         <a class="chip m3b" href="{{ mailto }}">✉️ 메일로</a>
+        {% endif %}
       </div>
     </section>
-    <p class="small muted">문자·메일은 사장님 휴대폰 앱에서 직접 보내요. 앱이 대신 보내지 않아요.<br>
+    <p class="small muted">{% if not config.PT_MODE %}문자·메일은 사장님 휴대폰 앱에서 직접 보내요. 앱이 대신 보내지 않아요.<br>{% endif %}
       시제품의 주소(<code>.test</code>)는 실제로 메일을 받지 않는 예시예요. 시연에서는 ‘첫 메일 도착 (시연)’으로 보여 드려요.</p>
     <p class="small muted">실서비스에서는 이 주소로 온 메일 중 등록한 세무사·노무사가 보낸 것만 읽고, 주소가 새어 나가면 새 주소로 바꿀 수 있게 할 예정이에요.</p>
   </main>

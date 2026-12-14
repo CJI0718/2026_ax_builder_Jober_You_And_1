@@ -362,6 +362,32 @@ def test_same_ledger_mismatch_blocks(env):
     assert al and "작성처에 확인" in al[0]["detail"]                       # 확인 전에는 보내지 않음
 
 
+@pytest.mark.parametrize("case", ["swap", "item", "invalid"])
+def test_mail_pair_rechecks_each_employee_and_blocks_unreadable_copies(env, case):
+    import csv
+    import io
+    run, mobile, c = env
+    _, data = _demo("2026-07")
+    rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
+    if case == "swap":
+        rows[2][8:], rows[3][8:] = rows[3][8:], rows[2][8:]
+    if case == "item":
+        rows[2][8], rows[2][11] = "2,910,000", "210,000"
+    stream = io.StringIO()
+    csv.writer(stream).writerows(rows)
+    second = b"invalid" if case == "invalid" else _xlsx_from_csv(stream.getvalue().encode("utf-8-sig"))
+    st = _setup_with(c, mobile, [("급여대장.csv", data), ("급여대장.xlsx", second)], 23)
+    row = st["mails"][0]["pairs"][0]
+    assert row["same"] is (None if case == "invalid" else False)
+    if case == "item":
+        assert "식대" in row["detail"]
+    if case == "swap":
+        assert "하현빈" in row["detail"] and "지급총액" in row["detail"]
+    mst = mobile.M()
+    assert any(x["code"].startswith("pair:") for x in mobile.open_alerts(mst, "2026-07"))
+    assert mobile.mock_send(mst, "데모카페", "2026-07") == 0 and not run.read_log()
+
+
 def test_auto_check_on_open_and_poll(env):
     """앱을 열 때(10분 넘었으면)·주기 확인으로 새 급여대장을 읽는다. 보내지는 않는다. 같은 연결 오류는 한 번만 말한다."""
     run, mobile, c = env

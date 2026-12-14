@@ -3,6 +3,12 @@
 {% block body %}
 {% set e = rec.employee %}
 {% set nlegal = legal|selectattr(2, 'equalto', 'ok')|list|length %}
+{% if request.args.get('print_help') and rec.status == Status.CONFIRMED %}
+<div class="flash hold no-print" role="alert">
+  PDF 파일을 만들지 못했어요. 아래 명세서의 내용을 확인하고 인쇄 창에서 ‘PDF로 저장’을 선택하세요.
+  <button type="button" class="btn small" onclick="window.print()">인쇄 창 열기</button>
+</div>
+{% endif %}
 <div class="toolbar no-print">
   {% if co %}<a href="{{ url_for('co_send', wp=co.wp, period=co.period) }}">← 명세서·발송</a>{% else %}<a href="{{ url_for('file_view', key=key) }}">← {{ rec.file }}</a>{% endif %}
   <span class="spacer"></span>
@@ -14,11 +20,13 @@
   <a class="btn small {{ '' if not review else 'ghost' }}" href="{{ url_for('statement', rid=rec.record_id) }}">직원용 보기</a>
   <a class="btn small {{ '' if review else 'ghost' }}" href="{{ url_for('statement', rid=rec.record_id, view='review') }}">검토자 보기</a>
   {% if rec.status == Status.CONFIRMED %}<a class="btn small ghost" href="{{ url_for('statement_pdf', rid=rec.record_id) }}">PDF 내려받기</a>{% endif %}
-  <button class="btn small ghost" onclick="window.print()">인쇄</button>
+  <button class="btn small ghost" onclick="window.print()">{{ '인쇄' if rec.status == Status.CONFIRMED else '검토용 인쇄' }}</button>
 </div>
+{% if review %}<p class="small muted no-print">원본 칸과 담당자 메모는 이 화면에서만 보여요. 인쇄물과 PDF에는 직원용 내역이 들어갑니다.</p>{% endif %}
 
 <div class="layout {{ 'with-side' if review else '' }}">
 <article class="paper">
+  {% if rec.status != Status.CONFIRMED %}<p class="review-copy">{{ rec.status.value }} · 검토용 미리보기 · 발급 전</p>{% endif %}
   {% if logo %}<div class="plogo"><img src="{{ logo }}" alt="로고"></div>{% endif %}
   <h2 class="ptitle" style="color: {{ cfg.color }}">{{ rec.period[:4] if rec.period else '' }}년 {{ rec.period[5:]|int if rec.period else '' }}월 임금명세서</h2>
   <div class="pmeta" style="border-color: {{ cfg.color }}"><span>{{ cfg.display_name or rec.workplace }}</span>
@@ -29,9 +37,9 @@
     {% if cfg.show_dept %}<tr><th>부서</th><td>{{ e.dept or rec.section or '' }}</td><th>직급·직무</th><td>{{ e.position or e.pay_type or '' }}</td></tr>{% endif %}
     {% set a = rec.attendance %}
     <tr><th>근로일수</th><td>{{ a['근무일수'].value|won ~ '일' if a.get('근무일수') else '' }}</td>
-        <th>총 근로시간수</th><td>{{ a['근로시간'].value|won ~ '시간' if a.get('근로시간') else (a['소정근로시간'].value|won ~ '시간(소정)' if a.get('소정근로시간') else '') }}</td></tr>
-    <tr><th>연장근로시간수</th><td>{{ a['연장시간'].value|won ~ '시간' if a.get('연장시간') else '' }}</td>
-        <th>야간 / 휴일근로시간수</th><td>{{ a['야간시간'].value|won ~ '시간' if a.get('야간시간') else '' }} / {{ a['휴일시간'].value|won ~ '시간' if a.get('휴일시간') else '' }}</td></tr>
+        <th>총 근로시간수</th><td>{{ a['근로시간'].value|hours if a.get('근로시간') else (a['소정근로시간'].value|hours ~ '(소정)' if a.get('소정근로시간') else '') }}</td></tr>
+    <tr><th>연장근로시간수</th><td>{{ a['연장시간'].value|hours if a.get('연장시간') else '' }}</td>
+      <th>야간 / 휴일근로시간수</th><td>{{ a['야간시간'].value|hours if a.get('야간시간') else '—' }} / {{ a['휴일시간'].value|hours if a.get('휴일시간') else '—' }}</td></tr>
     {% if a.get('시급') %}<tr><th>시급</th><td colspan="3">{{ a['시급'].value|won }}원</td></tr>{% endif %}
   </table>
 
@@ -100,11 +108,16 @@
 </div>
 
 <section class="card actions no-print">
-{% if rec.status == Status.CONFIRMED %}
+{% if repeated(rec) %}<a href="{{ url_for('co_files', wp=rec.workplace, period=rec.period or '미상') }}#overlap">발송 전 자료함에서 중복 내역 확인하기 →</a>
+{% elif history_issue %}<a class="btn ghost" href="{{ url_for('sent') }}">발송 이력 확인하기</a>
+{% elif done %}<a class="btn ghost" href="{{ url_for('sent', wp=rec.workplace, period=rec.period) }}">발송 완료 · 이력 보기</a>
+{% elif locked %}<a href="{{ url_for('co_home', wp=rec.workplace, period=rec.period or '미상') }}">발송 잠김 · 확정본 확인하기</a>
+{% elif rec.status == Status.CONFIRMED %}
   <form action="{{ url_for('send') }}" method="post" class="inline">
+    <input type="hidden" name="version_{{ rec.record_id }}" value="{{ version(rec) }}">
     <input type="hidden" name="rid" value="{{ rec.record_id }}">
     <label>채널 <select name="channel">{% for c in channels %}<option>{{ c }}</option>{% endfor %}</select></label>
-    <button class="btn" onclick="return confirm('{{ rec.employee.name }} 님에게 실지급액 {{ rec.net.value|won if rec.net else '—' }}원 명세서를 보냅니다 (모의).\n원본과 금액을 확인했나요?')">이 명세서 발송 (모의)</button>
+    <button class="btn" data-name="{{ rec.employee.name }}" onclick="return confirm(this.dataset.name + ' 님의 실지급액 {{ rec.net.value|won if rec.net else '—' }}원 명세서를 가상 연락처로 보냅니다 (모의).\n원본과 금액을 확인했나요?')">이 명세서 발송 (모의)</button>
   </form>
 {% else %}
   <span class="muted">{{ rec.status.value }} 건이라 발송할 수 없어요.</span> {% if rec.status.value == '보류' %}<a class="btn small" href="{{ url_for('review_view', rid=rec.record_id) }}">검토·수정하러 가기</a>{% endif %}

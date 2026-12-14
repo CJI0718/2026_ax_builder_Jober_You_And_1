@@ -11,7 +11,7 @@
 <div class="mapp emp">
   <header class="mhead"><b>{{ cfg.display_name or rec.workplace }}</b><span class="mco">알림톡 (모의)</span></header>
   <main class="mchat">
-  {% if mode == 'done' %}
+  {% if mode == 'done' and disputes %}
     <div class="edone">
       <div class="echeck">✓</div>
       <b>보냈어요</b>
@@ -34,7 +34,8 @@
       <a class="chip" href="{{ url_for('mobile.employee', token=token) }}">취소</a>
     </form>
   {% else %}
-    {% if a.kind == '정정 안내' %}<div class="flash ok">정정된 명세서예요. 확인해 주세요.</div>{% endif %}
+    {% if a.follow_up %}<div class="flash ok">이의제기 #{{ a.follow_up }} 처리가 끝났어요. 아래에서 처리 이력을 확인해 주세요.</div>
+    {% elif a.kind == '정정 안내' %}<div class="flash ok">정정된 명세서예요. 확인해 주세요.</div>{% endif %}
     <h1 class="etitle">{{ rec.period[:4] }}년 {{ rec.period[5:]|int }}월 임금명세서</h1>
     <p class="small muted">{{ cfg.display_name or rec.workplace }} · {{ rec.employee.name }} · {{ rec.employee.birth or '' }} · 지급일 {{ rec.pay_date or '—' }}</p>
     <div class="ecard"><b>지급</b>

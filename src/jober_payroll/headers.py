@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+from contextvars import ContextVar
 
 # 역할
 ID = "id"            # 인적사항
@@ -28,6 +29,9 @@ def _add(role: str, std: str, *names: str):
 
 def norm(text) -> str:
     s = str(text or "")
+    s = re.sub(r"[\u200b\u2060\ufeff]", "", s)
+    # [천원]·[만원]을 원으로 취급하지 않도록 명시적인 원화 표기만 제거한다.
+    s = re.sub(r"\[\s*(?:원|KRW|₩)\s*\]\s*$", "", s, flags=re.I)
     s = re.sub(r"\(.*?\)", "", s)          # 소득세(3%) → 소득세
     s = re.sub(r"[\s\n\r·:.]", "", s)
     return s.lower()
@@ -91,11 +95,20 @@ _add(GROSS, "지급총액", "지급액계", "총지급액", "지급합계", "급
 _add(DEDTOT, "공제총액", "공제액계", "총공제액", "공제합계", "공제총액", "공제계", "totalded")
 _add(NET, "실지급액", "차인지급액", "실지급액", "실수령", "실수령액", "입금액", "netpay", "차감지급액", "실지급")
 # 맥락·표시
-_add(CTX, "귀속기간", "payperiod")
-_add(CTX, "지급일", "paydate")
+_add(CTX, "귀속기간", "payperiod", "귀속기간", "귀속월", "귀속년월", "귀속연월", "급여귀속월", "급여귀속년월", "급여귀속연월")
+_add(CTX, "지급일", "paydate", "지급일", "지급일자", "임금지급일", "임금지급일자", "급여지급일", "급여지급일자")
+_add(CTX, "사업장명", "사업장명", "회사명")
 _add(INFO, "비과세", "비과세")
 _add(INFO, "과세소득", "과세소득")
 _add(INFO, "전송현황", "나하고전송현황")
+
+
+def row_context(label):
+    """한 열의 값이 직원별 맥락인지 원본 헤더로만 판단한다. 모델 제안과 참고용 열은 제외한다."""
+    if not isinstance(label, str) or re.search(r"전월|이전|기존|변경\s*전|참고|예정|예상", label):
+        return None
+    hit = _SYN.get(norm(label))
+    return hit if hit and hit[0] == CTX else None
 
 # 2단 헤더 윗줄 그룹 라벨
 GROUP_LABELS = {
@@ -112,21 +125,74 @@ from .std_items import ORDINARY_ALLOWANCES as FIXED_ALLOWANCES  # noqa: E402
 
 # 탈부착 LLM 보조(docs/22)가 배치표를 적용하는 동안만 쓰는 '원문 그대로 → (역할, 표준명)' 덮어쓰기.
 # 평소엔 비어 있어 기존 동작과 똑같다. llm.layout.header_overrides() 컨텍스트 안에서만 채워진다.
-_OVERRIDE: dict[str, tuple[str, str]] = {}
+_OVERRIDE: ContextVar[dict[str, tuple[str, str]] | None] = ContextVar("payroll_headers", default=None)
+
+
+def other_person(text) -> bool:
+    """급여 표에 직원과 함께 표시되는 결재자·계좌 소유자 등은 성명 추론 후보에서도 제외한다."""
+    if not isinstance(text, str):
+        return False
+    if len(text) > 80:
+        return False
+    raw = re.sub(r"[\s·:：_()（）./\u200b\u2060\ufeff-]", "", text).lower()
+    if re.fullmatch(r"(?:성명|이름|성함)?(?:검토자?|검토책임자|결재자?|승인자?|작성자?|담당자?|확인자|"
+                    r"관리자|피부양자|부양가족|보호자|대표자?|사업주|예금주|계좌주|수취인|팀장)(?:한글)?(?:성명|이름|성함|명)?", raw):
+        return True
+    return raw in {"reviewer", "reviewername", "approver", "approvername", "managername",
+                   "accountowner", "accountholder", "accountholdername", "supervisorname"}
+
+
+_SECONDARY_ID = re.compile(
+    r"부양가족|피부양자|가족|자녀|배우자|보호자|대리인|담당자|대표자?|검토자|결재자|승인자|"
+    r"작성자|예금주|계좌주|수취인|팀장|이전|기존|변경전|종전|과거|참고용?|비상|긴급|"
+    r"old|previous|former|dependent|spouse|reviewer|manager|emergency")
+_IDENTITY_WORD = re.compile(r"번|코드|생|dob|emp|birth", re.I)
+
+
+def secondary_qualifier(text):
+    """다른 사람 또는 이전 시점의 칸은 이번 달 본인의 연락처나 식별 정보로 쓰지 않는다."""
+    return text in {"구", "옛"} or bool(_SECONDARY_ID.search(text))
+
+
+def identity_header(text):
+    """괄호를 지우기 전에 다른 사람·이전 기록을 표시하는 한정어부터 대조한다."""
+    if not isinstance(text, str) or len(text) > 96:
+        return None
+    if not _IDENTITY_WORD.search(text):
+        return None
+    raw = re.sub(r"[\s·:：_()（）\[\]./\u200b\u2060\ufeff-]", "", text).lower()
+    match = re.search(r"생년월일|dob|dateofbirth|사번|사원번호|사원코드|empno|employeeid", raw)
+    if not match:
+        return None
+    key = "생년월일" if match[0] in ("생년월일", "dob", "dateofbirth") else "사번"
+    qualifier = raw[:match.start()] + raw[match.end():]
+    if secondary_qualifier(qualifier):
+        return INFO, "참고용 " + key
+    if qualifier in ("본인", "근로자", "급여대상자", "직원", "현재", "변경후", "신"):
+        return ID, key
+    return None
 
 
 def lookup(text) -> tuple[str, str] | None:
-    if _OVERRIDE:
-        hit = _OVERRIDE.get(str(text or "").strip())
+    overrides = _OVERRIDE.get()
+    if overrides:
+        hit = overrides.get(str(text or "").strip())
         if hit:
             return hit
+    if isinstance(text, str) and "(" in text and other_person(text):
+        return INFO, "참고인"
+    if qualified := identity_header(text):
+        return qualified
     hit = _SYN.get(norm(text))
+    if hit and hit[0] == CTX and not row_context(text):
+        return INFO, "참고용 " + hit[1]
     return hit if hit else rule_lookup(text)
 
 
 def how(text) -> str | None:
     """'사전' (동의어 사전에 그대로 있음) · '낱말' (낱말 규칙으로 맞춤) · '배치표' (LLM 배치표 덮어쓰기) · None."""
-    if _OVERRIDE and _OVERRIDE.get(str(text or "").strip()):
+    overrides = _OVERRIDE.get()
+    if overrides and overrides.get(str(text or "").strip()):
         return "배치표"
     if _SYN.get(norm(text)):
         return "사전"
@@ -147,14 +213,14 @@ def how(text) -> str | None:
 _KO_PREFIX = ("근로", "당월", "월", "개인")
 _KO_SUFFIX = ("료", "금")
 _NAME_WORDS = ("성명", "이름", "성함")
-_NAME_PERSON = ("근로자", "직원", "사원", "종업원", "피고용인", "수급자")
+_NAME_PERSON = ("근로자", "직원", "사원", "종업원", "피고용인", "수급자", "근무자", "급여대상자", "종사자")
 
 
 def _ko_rule(s: str):
     # 성명: '근로자명', '직원', '사원 성명', '직원 이름'
     if len(s) <= 8 and any(w in s for w in _NAME_WORDS) and not any(x in s for x in ("부서", "회사", "사업장", "상호")):
         return (ID, "성명")
-    if s in _NAME_PERSON or (s.endswith("명") and s[:-1] in _NAME_PERSON):
+    if s in _NAME_PERSON or (s.endswith("명") and s[:-1].removesuffix("한글") in _NAME_PERSON):
         return (ID, "성명")
     # 합계류 (두 낱말)
     if re.fullmatch(r"(세전|총)(급여|지급액|임금|지급금액)|(지급|급여|임금)(액)?(계|합계|합계액|총액|총계)", s):
@@ -216,6 +282,8 @@ def rule_lookup(text) -> tuple[str, str] | None:
     raw = str(text or "")
     if not raw.strip() or len(raw) > 40:
         return None
+    if other_person(raw):
+        return INFO, "참고인"
     if re.search(r"[가-힣]", raw):
         return _ko_rule(norm(raw))
     words = _en_words(raw)

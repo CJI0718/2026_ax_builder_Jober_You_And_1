@@ -21,17 +21,11 @@ os.chdir(ROOT)
 sys.path[:0] = [HERE, os.path.join(ROOT, "src")]
 os.environ["JOBER_REAL"] = "1"
 os.environ["JOBER_DEMO_DIR"] = os.path.join("outputs", "real_app", "_no_demo")   # 시연 메일함 없음
+state = os.environ.get("JOBER_REAL_DIR") or os.path.join(ROOT, "outputs", "real_app")
+os.environ["JOBER_OUTPUT_DIR"] = state
 sys.argv = ["run.py"]
 
 import run  # noqa: E402
-from jober_payroll import review as RV  # noqa: E402
-
-state = os.environ.get("JOBER_REAL_DIR") or os.path.join(ROOT, "outputs", "real_app")
-os.makedirs(state, exist_ok=True)
-run.OUT, run.UPLOADS = state, os.path.join(state, "uploads")
-run.SEND_LOG, run.REVIEW_DIR = os.path.join(state, "send_log.jsonl"), os.path.join(state, "review")
-run.STORE = RV.Store(run.REVIEW_DIR)
-import mobile  # noqa: E402,F401
 
 from flask import redirect, request  # noqa: E402
 

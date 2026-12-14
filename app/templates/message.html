@@ -1,2 +1,13 @@
 {% extends "base.html" %}
-{% block body %}<h1>{{ title }}</h1><p>{{ body }}</p><p><a href="{{ url_for('dashboard') }}">← 대시보드</a></p>{% endblock %}
+{% block body %}
+<section class="card">
+  <h1>{{ title }}</h1>
+  <p>{{ body }}</p>
+  {% if resume_url %}<a class="btn" href="{{ resume_url }}">현재 파일 확인하기</a>{% endif %}
+  {% if request.path.startswith('/m/') %}<a class="btn" href="{{ url_for('mobile.home') }}">급여 비서로 돌아가기</a>
+  {% elif not request.path.startswith('/e/') %}
+  <a class="btn" href="{{ url_for('home_root', pick=1) }}">회사 선택</a>
+  <a class="btn" href="{{ url_for('dashboard') }}">거래처 현황</a>
+  {% endif %}
+</section>
+{% endblock %}

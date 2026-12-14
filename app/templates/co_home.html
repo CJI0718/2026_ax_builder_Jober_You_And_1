@@ -1,76 +1,108 @@
 {% extends "base.html" %}
 {% block title %}{{ wp }} · {{ period }}{% endblock %}
 {% block body %}
-<h1>{{ period[:4] }}년 {{ period[5:]|int if period != '미상' else '' }}{{ '월' if period != '미상' else '귀속월 미상' }} 급여 업무</h1>
-<p class="muted">{{ wp }} · 지급일 {{ s.dates|join(', ') or '급여대장에 없음' }}</p>
-{% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
-
-<ol class="steps" aria-label="진행 단계">
-  {% for label, state, st in steps %}<li class="step {{ st }}"><b>{{ loop.index }}. {{ label }}</b><span>{{ state }}</span></li>{% endfor %}
-</ol>
+{% set check = url_for('co_check', wp=wp, period=period) %}
+{% set send = url_for('co_send', wp=wp, period=period) %}
+{% set history = url_for('sent', wp=wp, period=period) %}
+{% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
+<div class="page-context"><span>{{ wp }}</span><span>{{ (period ~ ' 귀속') if period != '미상' else '귀속월 확인 필요' }}</span></div>
+<section class="pay-summary {{ 'needs-review' if todos or locked or s.repeated else 'complete' if not ready else '' }}">
+  <div>
+    {% if s.scope %}
+    <div class="eyebrow">같은 달에 도착한 급여대장</div>
+    <h1>직원 범위 확인 필요</h1>
+    <div>기존 {{ s.scope.prior_count }}명 · 새 파일 {{ s.scope.new.records|length }}명. 확인 전까지 발송을 멈췄어요.</div>
+    {% elif s.repeated %}
+    <div class="eyebrow">실지급 합계 · 중복 확인 후 표시</div>
+    <h1>급여 내역 대조 필요</h1>
+    <div>이름과 지급일, 항목별 금액이 겹치는 {{ s.repeated }}건은 발송을 보류했어요.</div>
+    {% else %}
+    <div class="eyebrow">실지급액 {{ '부분 합계' if 0 < s.missing < s.n - s.ex|length else '합계' }} · 명세서 대상 {{ s.n - s.ex|length }}명</div>
+    <h1>{{ s.net|won if s.missing < s.n - s.ex|length else '—' }}{% if s.missing < s.n - s.ex|length %}<small>원</small>{% endif %}</h1>
+    <div>지급일 {{ s.dates|join(', ') or '확인 필요' }}{% if s.missing %} · 금액 미확인 {{ s.missing }}명 제외{% elif s.hold %} · 확인 중인 금액 포함{% endif %}</div>
+    {% endif %}
+  </div>
+  <div class="pay-action">
+    {% if s.scope %}<h2>추가 자료인지 전체 수정본인지 확인해 주세요.</h2>
+      <a class="btn" href="{{ url_for('mobile.resolve_scope', wp=wp, period=period, source='pc') }}">두 파일의 직원 비교 →</a>
+    {% elif s.repeated %}<h2>같은 내역을 두 번 더하지 않도록 급여대장을 확인해 주세요.</h2>
+      <a class="btn" href="{{ url_for('co_files', wp=wp, period=period) }}">자료함에서 대조하기 →</a>
+    {% elif locked %}<h2>발송 전에 확정본인지 확인해 주세요</h2>
+      <a class="btn" href="#draft">자료 확인하기 →</a>
+    {% elif s.hold %}<h2>{{ s.hold|length }}명의 급여에 확인할 내용이 있어요</h2>
+      <a class="btn" href="#tasks">확인할 항목 {{ todos|length }}가지 보기 ↓</a>
+    {% elif history_issue %}<h2>보내기 전에 발송 이력을 복구해 주세요</h2><a class="btn" href="{{ history }}">발송 이력 보기 →</a>
+    {% elif ready %}<h2>{{ ready|length }}명에게 명세서를 보낼 수 있어요</h2>
+      <a class="btn" href="{{ send }}">명세서 확인하고 보내기 →</a>
+    {% elif sent_count %}<h2>이번 달 발송을 마쳤어요</h2><a class="btn" href="{{ history }}">발송 이력 보기 →</a>
+    {% else %}<h2>이번 달은 발송 대상이 없어요</h2><a class="btn" href="{{ check }}">대상 구분 확인 →</a>{% endif %}
+  </div>
+</section>
+<div class="status-links">
+  {% for label, count, url in [('받은 파일', keys|length, url_for('co_files', wp=wp, period=period)),
+                              ('확인 필요', s.hold|length, check), ('발송 가능', ready|length, send), ('발송 완료', sent_count, history)] %}
+    <a href="{{ url }}"><span>{{ label }}</span><strong>{{ count }}{{ '개' if loop.first else '건' }}</strong></a>
+  {% endfor %}
+</div>
+{% if locked %}<div id="draft"></div>{% endif %}
 
 {% for key, res in locked %}
+{% set draft = drafts[key] %}
 <section class="card warnbox">
   <div class="grow">
     <b class="hold">받은 급여대장이 세무사 확인 전 자료일 수 있어요</b>
     <div class="small">'{{ res.file }}'의 {{ res.signals[0].loc }}에 “<b>{{ res.signals[0].text }}</b>”라고 적혀 있어요. 확정본인지 확인하기 전에는 이 파일 직원들의 발송을 잠가 둘게요.</div>
-    {% for x in asked.get(key, []) %}<div class="small" style="color: var(--office)">사무소에 확정본 확인을 요청했어요 ({{ x.at[:16]|replace('T', ' ') }}, {{ x.by }}, 모의) — 회신을 받으면 아래 버튼을 눌러 주세요.</div>{% endfor %}
+    {% if draft.scope %}<p><b>{{ draft.scope }}</b></p>{% endif %}
+    {% for x in draft.asked %}<div class="small" style="color: var(--office)">사무소에 확정본 확인을 요청했어요 ({{ x.at[:16]|replace('T', ' ') }}, {{ x.by }}, 모의) — 회신을 받으면 아래 버튼을 눌러 주세요.</div>{% endfor %}
   </div>
   <form action="{{ url_for('co_final', wp=wp, period=period) }}" method="post" class="mini">
     <input type="hidden" name="key" value="{{ key }}">
+    <input type="hidden" name="revision" value="{{ draft.revision }}">
     <input name="reason" placeholder="근거 (예: 세무사 회신 메일)" size="22">
     <button class="btn" name="do" value="confirm">세무사 확정본 맞아요</button>
-    {% if not asked.get(key) %}<button class="btn ghost" name="do" value="ask">사무소에 확정본 요청</button>{% endif %}
+    {% if not draft.asked %}<button class="btn ghost" name="do" value="ask">사무소에 확정본 요청</button>{% endif %}
   </form>
 </section>
 {% endfor %}
 
-<div class="kpis5">
-  <div class="kpi"><span>{{ s.n - s.ex|length }}명</span>직원</div>
-  <div class="kpi ok"><span>{{ s.ok|length - locked_n }}명</span>바로 보낼 수 있음{% if locked_n %}<div class="small hold">확정 {{ locked_n }}명은 발송 잠김</div>{% endif %}</div>
-  <div class="kpi hold"><span>{{ s.hold|length }}명</span>확인 필요</div>
-  <div class="kpi"><span class="mid">{{ s.dates|first or '—' }}</span>지급일</div>
-  <div class="kpi"><span class="mid">{{ s.net|won }}원</span>실지급액 합계</div>
-</div>
-
-<section class="card">
-  <h2>오늘 할 일</h2>
-  {% if not todos and not locked %}<div class="muted">확인할 직원이 없어요{% if ins_checks %} (4대보험 공제는 아래에서 한 번 맞춰 보세요){% endif %}. <a href="{{ url_for('co_send', wp=wp, period=period) }}">명세서·발송으로 →</a></div>{% endif %}
-  {% for r in todos %}
-  {% set q = r.questions[0] %}{% set k = classify(q) %}
-  <div class="todo">
-    <span class="owner o-{{ '사무소' if k.code in r.escalated else k.owner }}">{{ '사무소 문의' if k.code in r.escalated else k.owner }}</span>
-    <b>{{ r.employee.name }}</b><span class="muted small">{{ r.employee.birth or '' }}{% if r.section %} · {{ r.section }}{% endif %}</span>
-    <span class="grow small">{{ k.label }} — {{ q }}{% if r.questions|length > 1 %} <span class="muted">외 {{ r.questions|length - 1 }}건</span>{% endif %}</span>
-    <a class="btn small" href="{{ url_for('review_view', rid=r.record_id) }}">확인하기</a>
+<section class="card" id="tasks">
+  <div class="head-row"><h2>{{ '확인할 항목' if todos else '검토 결과' }}</h2>
+    <a href="{{ check }}">직원별 원본 대조 →</a>
   </div>
+  {% if not todos and not locked and not s.repeated %}<p class="muted">명세서 발송을 위해 추가로 확인할 내용이 없어요.</p>{% endif %}
+  {% for t in todos %}
+    {% set people = t.records.values()|list %}
+    <div class="topic-row">
+      <span class="owner o-{{ t.owner }}">{{ '사무소 문의' if t.owner == '사무소' else '직접 확인' }}</span>
+      <div class="grow"><b>{{ t.label }}</b> · {{ people|length }}명
+        <div class="muted small">{{ people[:3]|map(attribute='employee.name')|join(' · ') }}{% if people|length > 3 %} 외 {{ people|length - 3 }}명{% endif %}</div>
+        <details><summary>확인 이유</summary><div class="small">{{ t.example }}</div></details>
+      </div>
+      <a class="btn small" href="{{ url_for('review_view', rid=people[0].record_id) if people|length == 1 else url_for('co_check', wp=wp, period=period, topic=loop.index0) }}">{{ '확인하기' if people|length == 1 else '해당 직원 보기' }}</a>
+    </div>
   {% endfor %}
+  {% if office %}<p><a class="btn ghost" href="{{ url_for('co_settings', wp=wp, period=period) }}#office">사무소에 물어볼 내용 {{ office }}건 모아보기</a></p>{% endif %}
+  {% if s.hold and ready %}<p class="muted"><a href="{{ send }}">확정된 {{ ready|length }}명 먼저 발송하기 →</a></p>{% endif %}
   {% for k, led in ledgers.items() %}
   <div class="todo info">
     <span class="owner o-담당자">정리</span>
-    <span class="grow small">같은 장부의 PDF 출력본과 엑셀 원본이 둘 다 있어요 ('{{ led.other_file }}'). 엑셀 원본으로 정리하면 PDF 보류 {{ led.pdf_hold }}건이 사라져요.</span>
+    <span class="grow small">PDF와 금액이 일치하는 파일이 있어요. ‘{{ led.other_file }}’과 같은 장부인지 확인해 주세요.</span>
     <a class="btn small ghost" href="{{ url_for('co_files', wp=wp, period=period) }}">자료함에서 정리</a>
   </div>
   {% endfor %}
-  {% for r, bad in ins_checks %}{% set a = bad[0] %}
-  <div class="todo">
-    <span class="owner o-담당자">4대보험</span>
-    <b>{{ r.employee.name }}</b><span class="muted small">{{ bad|map(attribute='name')|join(', ') }}</span>
-    <span class="grow small">{{ a.detail }}{% if bad|length > 1 %} <span class="muted">외 {{ bad|length - 1 }}건</span>{% endif %}</span>
-    <a class="btn small ghost" href="{{ url_for('co_insurance', wp=wp, period=period) }}">맞춰보기</a>
-  </div>
-  {% endfor %}
-  {% for r in memos %}
-  <div class="todo ref">
-    <span class="tag">참고</span><b>{{ r.employee.name }}</b><span class="muted small">{{ r.employee.birth or '' }}{% if r.section %} · {{ r.section }}{% endif %}</span>
-    <span class="grow small">급여대장 메모 “{{ r.memo }}” — 명세서 금액과는 무관해요.</span>
-  </div>
-  {% endfor %}
-  {% if ins %}<p class="small">4대보험 공제를 요율표로 다시 계산했어요:
-    {% for st in ['확인 필요', '참고', '근사', '일치'] %}{% if ins[st] %}<span class="au au-{{ st|replace(' ', '') }}">{{ st }} {{ ins[st] }}</span> {% endif %}{% endfor %}
-    → <a href="{{ url_for('co_insurance', wp=wp, period=period) }}">4대보험 맞춰보기</a>{% if not has_notice %} <span class="muted">· 공단 고지내역을 올리면 직원별로 맞춰 봐요</span>{% endif %}</p>{% endif %}
-  {% if office %}<p class="small">사무소에 물어볼 것 {{ office }}건 → <a href="{{ url_for('co_settings', wp=wp, period=period) }}#office">확인 요청문</a></p>{% endif %}
-  {% if s.ex %}<p class="small muted">임금명세서 대상이 아닌 지급 {{ s.ex|length }}명 (예: 사업소득 강사료)은 따로 빼 두었어요.</p>{% endif %}
-  {% if s.hold %}<p class="small muted">문제없는 {{ s.ok|length }}명보다 확인할 {{ s.hold|length }}명을 먼저 보여 줘요. 같은 이름은 생년월일·사번으로 구분해요.</p>{% endif %}
+  {% if s.ex %}<p class="small muted">사업소득 등 명세서 대상에서 제외한 내역이 {{ s.ex|length }}건 있어요.</p>{% endif %}
 </section>
+{% include '_period_compare.html' %}
+{% if ins %}
+<section class="card head-row">
+  <div><h2>4대보험 대조{% if ins_checks %} · {{ ins_checks|length }}명 확인 권장{% endif %}</h2>
+  <div class="small muted">공제 내역은 명세서 발송과 별도로 확인할 수 있어요.{% if not has_notice %} 공단 고지내역을 올리면 직원별로 비교해요.{% endif %}</div>
+  {% for st in ['확인 필요', '참고', '근사', '일치'] %}{% if ins[st] %}<span class="au au-{{ st|replace(' ', '') }}">{{ st }} {{ ins[st] }}건</span> {% endif %}{% endfor %}
+  </div>
+  <a class="btn ghost small" href="{{ url_for('co_insurance', wp=wp, period=period) }}">보험료 대조하기</a>
+</section>
+{% endif %}
+{% if memos %}<details class="card"><summary>급여대장 메모 {{ memos|length }}건</summary>
+  {% for r in memos %}<p><b>{{ r.employee.name }}</b> · {{ r.memo }}</p>{% endfor %}
+</details>{% endif %}
 {% endblock %}

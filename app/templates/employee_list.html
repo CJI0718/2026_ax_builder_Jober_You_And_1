@@ -9,10 +9,19 @@
 </head>
 <body class="mbody">
 <div class="mapp emp">
-  <header class="mhead"><b>{{ month }} 알림톡</b><span class="mco">시연용 · 실제로는 각자 휴대폰</span></header>
+  <header class="mhead"><b>{{ month }} 알림톡</b><span class="mco">시연용</span>
+    <a class="chip" href="{{ url_for('mobile.home', p=period) }}">← 비서로 돌아가기</a>
+  </header>
+  {% if rows|length > 1 %}
+  <div class="esearch">
+    <input type="search" id="recipient" autocomplete="off" aria-label="알림톡 받은 직원 찾기" placeholder="직원 이름 또는 번호 끝 4자리">
+    <output for="recipient" id="result">{{ rows|length }}건</output>
+  </div>
+  {% endif %}
   <main class="mchat">
     <p class="ekakao-note">직원 휴대폰 카카오톡에 이렇게 도착해요 (모의 — 실제로는 보내지 않아요). 직원마다 자기 것 하나만 받아요.</p>
     {% for t, a, i in rows %}
+    <section class="enotice" data-to="{{ a.name }} {{ i.phone or '' }}">
     <div class="ekakao-to">받는 사람 · {{ a.name }}{% if i.phone %} · {{ i.phone }}{% endif %}</div>
     <div class="ekakao">
       <div class="ekakao-ch"><span class="ekakao-pf">자버</span><b>자버 급여</b><span class="ekakao-tag">알림톡</span><span class="ekakao-time">{{ a.at[11:16] }}</span></div>
@@ -27,13 +36,36 @@
           </ul>
           금액이 다르거나 빠진 항목이 있으면 명세서 화면에서 바로 알려 주세요.
         </div>
-        <div class="ekakao-a"><a class="ekakao-btn" href="{{ url_for('mobile.employee', token=t) }}">명세서 확인</a>
+        {% if a.follow_up %}<p class="ekakao-b">이의제기 #{{ a.follow_up }} 처리가 끝났어요.</p>{% endif %}
+        {% if i.available %}
+        <div class="ekakao-a"><a class="ekakao-btn" href="{{ url_for('mobile.employee', token=t) }}">명세서 보기</a>
           <a class="ekakao-btn" href="{{ url_for('mobile.employee', token=t, v='dispute') }}">이상해요 · 이의제기</a></div>
+        {% else %}<div class="ekakao-a">이전 명세서예요. 현재 내용은 회사 담당자에게 문의해 주세요.</div>{% endif %}
       </div>
     </div>
+    </section>
     {% else %}<p class="muted">아직 보낸 알림톡이 없어요.</p>{% endfor %}
-    <a class="chip" href="{{ url_for('mobile.home') }}#end">← 비서로 돌아가기</a>
+    <p id="no-results" class="muted" hidden>일치하는 알림톡이 없어요. 이름이나 번호 끝 4자리를 확인해 주세요.</p>
   </main>
 </div>
+<script>
+const search = document.getElementById('recipient');
+if (search) {
+  const notices = [...document.querySelectorAll('.enotice')];
+  search.addEventListener('input', () => {
+    const key = search.value.trim().toLowerCase();
+    const found = [];
+    for (const entry of notices) {
+      entry.hidden = !entry.dataset.to.toLowerCase().includes(key);
+      if (!entry.hidden) found.push(entry.dataset.to);
+    }
+    const label = key && found.length > 1 && found.length <= 3
+      ? ' · ' + found.join(' / ') : '';
+    document.getElementById('result').textContent = found.length + '건' + label;
+    document.getElementById('no-results').hidden = found.length > 0;
+    document.querySelector('main').scrollTop = 0;
+  });
+}
+</script>
 </body>
 </html>

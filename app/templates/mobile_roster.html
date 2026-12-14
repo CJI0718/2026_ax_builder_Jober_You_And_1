@@ -9,27 +9,53 @@
 </head>
 <body class="mbody">
 <div class="mapp">
-  <header class="mhead"><a class="mback" href="{{ back }}" aria-label="돌아가기">←</a><b>직원 알림톡 번호</b><span class="mco"></span></header>
-  <main class="mhome">
+  {% set back = url_for('mobile.home') if setup else url_for('mobile.confirm', period=request.args.period) if request.args.get('period') else url_for('mobile.settings') %}
+  <header class="mhead"><a class="mback" href="{{ back }}" aria-label="돌아가기">←</a><b>직원 알림톡 번호</b></header>
+  <main class="mhome roster">
     {% if err %}<div class="mnote merr" role="alert">{{ err }}</div>{% endif %}
-    {% if note %}<div class="mnote" role="status" style="white-space:pre-line">{{ note }}</div>{% endif %}
-    <form action="{{ url_for('mobile.roster_upload') }}" method="post" enctype="multipart/form-data" class="mupload">
-      <input type="hidden" name="from" value="page">
-      <label class="chip dark">📇 직원 명단 파일로 한 번에 넣기
-        <input type="file" name="file" multiple accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwp,.hwpx" onchange="this.form.submit()" hidden></label>
-    </form>
-    <p class="small muted">이름 · 생년월일 · 휴대폰이 있는 엑셀·csv면 돼요. 같은 이름이 둘이면 생년월일(또는 사번)이 맞는 줄만 넣어요.<br>
-      아래에서 한 명씩 직접 넣거나 고칠 수도 있어요. 이름 칸을 비우면 그 줄은 지워져요.</p>
-    <form method="post" id="rf">
-      <div id="rows">
-      {% for r in rows %}
-      <div class="mrow3"><input class="minp" name="name" value="{{ r.name }}" placeholder="이름" aria-label="이름"><input class="minp" name="birth" value="{{ r.birth }}" placeholder="생년월일" aria-label="생년월일"><input class="minp" name="phone" value="{{ r.phone }}" placeholder="010-" inputmode="tel" aria-label="휴대폰"><button type="button" class="mdel" aria-label="이 줄 지우기" onclick="var d=this.parentNode;d.querySelector('[name=name]').value='';d.style.display='none'">✕</button></div>
-      {% endfor %}
+    <details class="mwhy" {% if not rows %}open{% endif %}>
+      <summary>엑셀·CSV 명부 가져오기</summary>
+      <p class="small">한 회사의 명부 시트 한 장에 이름, 본인 휴대폰, 생년월일 또는 사번을 넣어 주세요. 번호 앞의 0이 남도록 문자로 저장해 주세요.</p>
+      <form method="post" enctype="multipart/form-data">
+        <input type="hidden" name="do" value="import">
+        <input type="file" name="roster" aria-label="명부 파일 선택" accept=".xlsx,.xls,.csv" required>
+        <button class="chip">미리보기</button>
+      </form>
+    </details>
+    {% if preview %}<div class="mnote" role="status">{{ rows|length }}행을 읽었어요. 저장하면 기존 명부 {{ m.profile.roster|length }}명을 아래 내용으로 교체해요. <a href="{{ request.full_path }}">취소</a>
+      {% set blank = rows|rejectattr('phone')|list|length %}{% if blank %}<p><b>{{ blank }}명은 번호 확인이 필요해요.</b> 번호가 비어 있거나 생년월일·번호를 읽을 수 없는 줄은 전화번호 칸을 비워 두었어요.</p>{% endif %}
+    </div>{% endif %}
+    {% if suggested %}<div class="mnote" role="status">이달 대장에서 명부에 없는 직원 {{ suggested|length }}명을 위에 넣었어요. 인적 사항을 확인하고 번호를 채운 다음 저장해 주세요.</div>{% endif %}
+    {% if suggested and suggested[0].demo_number %}
+    <button type="button" class="chip" id="fill-new">신입 {{ suggested|length }}명 시연용 번호 채우기</button>
+    <script>
+      document.getElementById('fill-new').addEventListener('click', event => {
+        for (const row of document.querySelectorAll('#rows [data-demo-number]')) {
+          const phone = row.querySelector('input[name="phone"]');
+          if (!phone.value) phone.value = row.dataset.demoNumber;
+        }
+        event.currentTarget.textContent = '번호를 확인하고 아래에서 저장해 주세요';
+      });
+    </script>
+    {% endif %}
+    <p class="small muted">이름과 생년월일 또는 사번으로 급여대장과 연결해요. 이름을 지운 줄은 저장하지 않아요. 가상 번호만 입력해 주세요.</p>
+    {% macro entry(r, duplicate=false) %}
+      {% if r.suggested %}<b class="small">급여대장에서 가져옴 · 저장 전</b>{% endif %}
+      <div class="roster-row"{% if r.demo_number %} data-demo-number="{{ r.demo_number }}"{% endif %}>
+        <label>이름<input class="minp" name="name" value="{{ r.name }}" autocomplete="off" placeholder="직원 이름"></label>
+        <label>생년월일<input class="minp" name="birth" value="{{ r.birth }}" placeholder="YYYY-MM-DD"></label>
+        <label>사번<input class="minp" name="emp_no" value="{{ r.emp_no or '' }}" placeholder="사번"></label>
+        <label>휴대폰{% if '(시연용)' in r.phone %} · 시연용{% endif %}{% if duplicate %} <b class="warn">번호 중복</b>{% endif %}<input class="minp" name="phone" value="{{ r.phone|default('')|replace(' (시연용)', '') }}" placeholder="010-0000-0000" inputmode="tel" autocomplete="off" {% if duplicate %}aria-invalid="true"{% endif %}></label>
+        <button type="button" class="mdel" aria-label="{{ r.name or '새 직원' }} 줄 지우기" onclick="this.parentNode.remove()">✕</button>
       </div>
-      <template id="t"><div class="mrow3"><input class="minp" name="name" placeholder="이름" aria-label="이름"><input class="minp" name="birth" placeholder="생년월일" aria-label="생년월일"><input class="minp" name="phone" placeholder="010-" inputmode="tel" aria-label="휴대폰"><button type="button" class="mdel" aria-label="이 줄 지우기" onclick="this.parentNode.remove()">✕</button></div></template>
-      <div class="mchips">
-        <button type="button" class="chip" onclick="document.getElementById('rows').append(document.getElementById('t').content.cloneNode(true))">+ 직원 더하기</button>
-        <button class="chip dark">저장</button>
+    {% endmacro %}
+    <form method="post" id="rf">
+      <input type="hidden" name="revision" value="{{ revision }}">
+      <div id="rows">{% for r in rows %}{{ entry(r, loop.index0 in duplicates|default([])) }}{% endfor %}</div>
+      <template id="t">{{ entry({}) }}</template>
+      <div class="mchips roster-actions">
+        <button type="button" class="chip" onclick="const rows=document.getElementById('rows'); rows.append(document.getElementById('t').content.cloneNode(true)); rows.lastElementChild.querySelector('input').focus()">+ 직원 더하기</button>
+        <button class="chip dark">{{ '저장하고 계속' if setup else '저장' }}</button>
       </div>
     </form>
   </main>

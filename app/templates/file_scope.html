@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>같은 달 파일 비교 · 자버 급여</title>
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='payroll.svg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='desk.css') }}">
+</head>
+<body>
+<main class="choose-files">
+  <a href="{{ home }}">← 결정하지 않고 돌아가기</a>
+  <div class="page-context"><span>{{ case.wp }}</span><span>{{ case.period }} 귀속</span></div>
+  <h1>이번 달에 쓸 파일을 선택해 주세요</h1>
+  <p>같은 달에 다른 명단이 도착했어요. 선택할 때까지 두 파일을 보관하고 명세서 발송을 멈췄어요.</p>
+  {% if error %}<p class="flash hold" role="alert">{{ error }}</p>{% endif %}
+  <div class="scope-files">
+  {% for heading, documents in [('기존 파일', case.old), ('새 파일', [case.new])] %}
+    <section>
+      <h2>{{ heading }} · {{ case.prior_count if loop.first else case.new.records|length }}명</h2>
+      {% for f in documents %}
+        <details>
+          <summary><b>{{ f.file }}</b><br>명단 보기 · {{ f.records|length }}명</summary>
+          {% for r in f.records %}
+            <div class="scope-row"><span>{{ r.employee.name }}{% if r.employee.emp_no %} · {{ r.employee.emp_no }}{% endif %}</span>
+              <span>{{ (r.net.value|won ~ '원') if r.net and r.net.value is not none else '금액 확인' }}</span></div>
+          {% endfor %}
+        </details>
+      {% endfor %}
+    </section>
+  {% endfor %}
+  </div>
+  <section class="scope-compare">
+    <b>식별 정보로 일치한 직원 {{ case.same }}명</b>
+    {% if case.missing %}<p>기존 파일에서만 확인한 직원 {{ case.missing|length }}명 · {{ case.missing|join(', ') }}</p>{% endif %}
+    {% if case.extra %}<p>이전 명단과 연결되지 않은 직원 {{ case.extra|length }}명 · {{ case.extra|join(', ') }}</p>{% endif %}
+    {% if case.loose %}<p>이름은 같지만 식별 정보를 대조하지 못했어요 · {{ case.loose|join(', ') }}</p>{% endif %}
+    {% if case.incomplete %}<p><b class="hold">새 파일에 실지급액을 읽을 수 없는 직원이 있어요.</b></p>{% endif %}
+  </section>
+  <form method="post">
+    <input type="hidden" name="revision" value="{{ case.revision }}">
+    <div class="scope-option"><div><b>기존 명단이 맞아요</b><p>새 파일은 따로 보관해요.</p></div>
+      <button class="btn {{ 'ghost' if allow_add else '' }}" name="choice" value="keep">기존 파일 유지</button>
+    </div>
+    {% if allow_add %}
+    <div class="scope-option"><div><b>다른 직원의 추가 자료예요</b><p>두 명단의 {{ case.prior_count + case.new.records|length }}명을 함께 검토해요.</p></div>
+      <button class="btn" name="choice" value="add">추가 자료로 반영</button>
+    </div>
+    {% else %}
+      <p class="muted small">직원이 겹치거나 식별 정보가 부족하거나 정정 발송이 남으면 명단을 합치지 않아요. 일부 금액만 수정했다면 전체 직원이 들어간 수정본을 요청하세요.</p>
+    {% endif %}
+  </form>
+  {% if case.old|length == 1 %}
+  <details class="scope-replace">
+    <summary>새 파일이 이번 달 전체 수정본인 경우</summary>
+    <form method="post">
+      <input type="hidden" name="revision" value="{{ case.revision }}">
+      <label><input type="checkbox" name="confirmed" value="yes" required>
+        새 파일 {{ case.new.records|length }}명이 전체 대상임을 확인했어요. 기존 파일은 보관하고 새 파일만 사용해요.</label>
+      <button class="btn ghost" name="choice" value="replace">전체 수정본으로 교체</button>
+    </form>
+  </details>
+  {% else %}
+  <p>기존 파일이 여러 개라 한꺼번에 교체하지 않아요. 기존 파일을 유지하면 새 파일을 따로 보관하고 <a href="{{ url_for('co_files', wp=case.wp, period=case.period) }}">자료함에서 파일별로 확인</a>할 수 있어요.</p>
+  {% endif %}
+  <p class="muted small">파일을 선택해도 이전 발송 이력은 남습니다. 취소된 예약은 자동으로 복구되지 않습니다.</p>
+</main>
+</body>
+</html>

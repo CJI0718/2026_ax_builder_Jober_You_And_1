@@ -1,9 +1,8 @@
-"""파이프라인 부착점 — 규칙 엔진이 직원을 0명 읽은 파일에만 LLM 배치표를 시도한다 (docs/22).
+"""파이프라인 부착점 — 직원 0명 또는 여러 줄 배치가 의심되는 파일만 LLM으로 보완한다.
 
 탈부착 계약
 - 꺼짐(JOBER_LLM≠1): pipeline은 이 모듈을 import하지 않는다 → 기존과 완전히 같다.
-- 켜짐: 규칙 엔진이 1명이라도 읽은 파일은 건드리지 않는다 (개선만, 회귀 없음).
-  0명 파일만 배치표 → 기존 규칙 엔진으로 읽고, 결과 레코드를 덧붙인다. 판정은 이후 verify_all이 그대로 한다.
+- 켜짐: 구조가 의심되는 경우 _better를 통과해야 기존 결과를 바꾼다. 판정은 verify_all이 한다.
 - 매 시도는 loop/llm/runs/ 에 남는다 (요약 1줄 runs.jsonl + 전체 기록 json).
 """
 from __future__ import annotations
@@ -12,7 +11,11 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import time
+import uuid
+from collections import Counter
+from pathlib import Path
 
 from . import config, layout as L, views as V
 
@@ -23,34 +26,65 @@ TRUST_Q = ("LLM 배치표로 읽은 표 — 원본 헤더가 표준 항목에 �
 
 
 def fingerprint(path: str) -> str:
-    """양식 지문: 보기마다 위쪽 8행의 글자(숫자 제거). 다음 달 같은 양식이면 같은 값 → 캐시 재사용."""
+    """양식 지문. 열 이동과 P01/P02 같은 코드 변경은 구분하고 날짜 숫자는 무시한다."""
     parts = []
     for vid, g in sorted(V.views(path).items()):
         words = []
-        for r in range(1, min(g.nrows, 8) + 1):
-            for _, v in g.row_values(r):
+        for r in range(1, g.nrows + 1):
+            row = g.row_values(r)
+            # 긴 상단 안내문 뒤의 코드·여러 줄 헤더도 대조한다. 숫자만 쓴 열 코드도 순서를 보존한다.
+            if g.kind in ("xlsx", "csv", "xls") and len(row) >= 2 and all(isinstance(v, str) for _, v in row):
+                words.append(f"row:{r}:" + json.dumps(row, ensure_ascii=False))
+            if r > 8:
+                continue
+            for c, v in row:
                 if isinstance(v, str) and not re.fullmatch(r"[\d,.\-\s/:()]+", v):
-                    words.append(re.sub(r"\s+", " ", re.sub(r"\d", "", v)).strip())
-        parts.append(vid.split(":")[0] + "|" + "|".join(words))
+                    label = v if re.fullmatch(r"[a-zA-Z]+[\w.-]*\d[\w.-]*", v.strip()) else re.sub(r"\d", "", v)
+                    words.append(f"{r},{c}:" + " ".join(label.split()))
+        # ERP 양식은 같은 코드라도 아래 범례가 바뀌면 전혀 다른 항목이다.
+        if g.kind in ("xlsx", "csv", "xls"):
+            from ..patterns import legend
+            words.extend(f"{k}={v}" for k, v in sorted(legend(g).items()))
+        parts.append(g.kind + "|" + vid.split(":")[0] + "|" + "|".join(words))
     return hashlib.sha1("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
 def _cache_get(fp):
-    p = os.path.join(CACHE_DIR, fp + ".json")
-    return json.load(open(p, encoding="utf-8")) if os.path.isfile(p) else None
+    try:
+        spec = json.loads((Path(CACHE_DIR) / (fp + ".json")).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    ids = spec.get("views") if isinstance(spec, dict) else None
+    if isinstance(ids, list) and ids and all(isinstance(v, str) for v in ids) and len(set(ids)) == len(ids):
+        return spec
+    return None
+
+
+def _write_json(path, obj):
+    tmp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as f:
+            tmp = Path(f.name)
+            json.dump(obj, f, ensure_ascii=False, indent=1, allow_nan=False)
+        os.replace(tmp, path)
+    finally:
+        if tmp:
+            tmp.unlink(missing_ok=True)
 
 
 def _cache_put(fp, spec):
-    os.makedirs(CACHE_DIR, exist_ok=True)
-    json.dump(spec, open(os.path.join(CACHE_DIR, fp + ".json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    _write_json(Path(CACHE_DIR) / (fp + ".json"), spec)
 
 
 def _remap_views(spec, views):
-    """캐시된 배치표의 보기 id가 이번 파일에 없으면(쪽 수가 달라짐) 같은 종류의 보기 전부로 바꾼다."""
+    """보기 이름이 바뀐 다중 시트에는 이전 시트의 배치표를 임의로 다시 연결하지 않는다."""
     vs = [v for v in spec.get("views", []) if v in views]
     if len(vs) == len(spec.get("views", [])) and not spec.get("start_rows"):
         return spec
     kind = (spec.get("views") or ["pdftable:"])[0].split(":")[0]
+    if kind == "grid" and len(vs) != len(spec["views"]) and (len(views) > 1 or len(spec["views"]) > 1):
+        return spec       # validate에서 없는 보기로 거절 → 새로 시도
     out = {**spec, "views": vs if len(vs) == len(spec.get("views", [])) else sorted(v for v in views if v.startswith(kind + ":"))}
     if spec.get("start_rows"):       # 시작 행은 인원이 바뀌면 달라지므로 이 파일의 사번으로 다시 찾는다 (못 찾으면 새로 푼다)
         from .decide import id_starts
@@ -79,15 +113,15 @@ def _better(rule_recs, ev, llm_recs) -> bool:
     """구조 의심 파일에서 LLM 결과를 채택할 조건: 더 많이(같거나) 읽고, 배치표가 쓸 만하고(_good),
     규칙이 의심 없이 읽은 이름을 모두 포함. (의심한 줄은 부서명 등을 직원으로 읽은 것일 수 있어 인원 비교에서 뺀다)"""
     rule_recs = [r for r in rule_recs if not _doubted(r)]
-    names = {r.employee.name for r in llm_recs}
+    names = Counter(r.employee.name for r in llm_recs)
     return (ev.get("n", 0) >= len(rule_recs) and _good(ev)
-            and {r.employee.name for r in rule_recs} <= names)
+            and Counter(r.employee.name for r in rule_recs) <= names)
 
 
 MIN_COVERAGE = 0.9
 
 # 앱은 조치할 때마다 모든 파일을 다시 읽는다 → 못 푼 파일로 같은 호출을 반복하지 않게 이 프로세스 동안 기억한다
-_TRIED: dict = {}      # 파일 내용 → (배치표, 평가). 성공 기준 미달이라 디스크 캐시에는 안 남긴 결과
+_TRIED: dict = {}      # 파일·실행 조건 → (배치표, 평가, 중단 복구 여부). 디스크에 저장하지 않은 결과
 _DAY = {"date": "", "n": 0}
 
 
@@ -102,14 +136,16 @@ def _blocked(cfg) -> str | None:
     return None
 
 
-def _file_key(path):
+def _file_key(path, cfg, year):
     with open(path, "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()
+        return (os.path.abspath(path), hashlib.file_digest(f, "sha256").digest(), year, cfg.mode,
+                cfg.model, cfg.decision_model, cfg.effort, cfg.dec_tries, cfg.replay)
 
 
 def _ok(ev):
     """성공 = 형식 통과 · 1명 이상 · 전원 검산 통과 · 금액 블록의 90% 이상을 직원·합계로 읽음."""
-    return bool(ev and ev.get("ok") and ev.get("n") and ev.get("sums_ok") == ev.get("n")
+    return bool(ev and ev.get("ok") and ev.get("n") and not ev.get("unread_money_rows")
+                and not ev.get("errors") and ev.get("sums_ok") == ev.get("n")
                 and ev.get("coverage", 0) >= MIN_COVERAGE)
 
 
@@ -117,7 +153,8 @@ def _good(ev):
     """배치표로 쓸 만함 = 금액 줄의 90% 이상을 읽고, 3분의 2 이상의 직원이 검산까지 맞음.
     모든 직원이 같은 배치표를 쓰므로 대다수가 맞으면 배치는 맞은 것이고, 나머지는 원본 쪽 문제일 수 있다
     (팀원 시험 08: 일부러 틀린 합계·'190,000×14일'). 검산이 안 맞는 직원은 어차피 보류된다."""
-    return bool(_ok(ev) or (ev and ev.get("ok") and ev.get("sums_ok", 0) >= 2
+    return bool(_ok(ev) or (ev and ev.get("ok") and not ev.get("unread_money_rows")
+                            and not ev.get("errors") and ev.get("sums_ok", 0) >= 2
                             and 3 * ev["sums_ok"] >= 2 * ev["n"] and ev.get("coverage", 0) >= MIN_COVERAGE))
 
 
@@ -142,7 +179,9 @@ def _solve(path, year, transport, cfg, summary):
         for k in agg:
             agg[k] += s.get(k) or 0
     from .agent import rank
-    best = max(parts, key=lambda x: rank(x[1].final_eval))      # 같으면 먼저 푼 쪽. 뒤에 돌린 ReAct가 더 나쁠 수도 있다
+    # 마지막에 명시적으로 직원 표가 없다고 제출하면 앞선 미완성 후보도 채택하지 않는다.
+    opt_out = parts[-1][0] == "react" and run.stop == "제출" and run.final_spec is None
+    best = parts[-1] if opt_out else max(parts, key=lambda x: rank(x[1].final_eval))
     run = best[1]
     last = run.summary()
     summary.update(source="모델", **agg, stop=" → ".join(f"{n}: {r.stop}" for n, r in parts), reason=last.get("reason", ""),
@@ -161,11 +200,14 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
     if why is None:                  # 규칙 엔진이 문제없이 읽은 파일은 손대지 않는다
         return None
     views = V.views(path)
+    if not views:
+        return None
     fp = fingerprint(path)
     t0 = time.time()
     summary = {"file": os.path.basename(path), "fingerprint": fp, "model": cfg.model, "trigger": why,
                "rule_n": len(res.records), "at": time.strftime("%Y-%m-%d %H:%M:%S")}
     spec, ev, run = None, None, None
+    interrupted = False
     cached = _cache_get(fp) if cfg.cache else None
     if cached:
         spec = _remap_views(cached, views)
@@ -174,9 +216,9 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
         if not _ok(ev):
             spec, ev = None, None    # 캐시가 안 맞으면 새로 시도
     if spec is None:
-        key = _file_key(path)
+        key = _file_key(path, cfg, year)
         if cfg.cache and key in _TRIED:
-            spec, ev = _TRIED[key]
+            spec, ev, interrupted = _TRIED[key]
             summary.update(source="앞선 시도", turns=0, tool_calls=0, tokens_in=0, tokens_out=0, stop="앞서 시도한 결과")
         else:
             stop = _blocked(cfg)
@@ -184,8 +226,9 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
                 res.skipped.append(f"LLM 보조: {stop}")
                 return None
             run, spec, ev = _solve(path, year, transport, cfg, summary)
-            if cfg.cache and not _ok(ev) and "호출 실패" not in summary.get("stop", ""):   # 통신 오류는 다시 시도
-                _TRIED[key] = (spec, ev)
+            interrupted = run.recovered
+            if cfg.cache and (interrupted or (not _ok(ev) and "호출 실패" not in summary.get("stop", ""))):
+                _TRIED[key] = (spec, ev, interrupted)
     summary["seconds_total"] = round(time.time() - t0, 1)
     added = 0
     if spec and ev and ev.get("ok") and ev.get("n"):
@@ -195,24 +238,37 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
             summary["adopted"] = False
         else:
             for rec in ap.records:
-                if not cfg.trust:
+                if not cfg.trust or interrupted:
                     rec.questions.append(TRUST_Q)
+            if interrupted:
+                summary["recovered"] = True
+                res.skipped.append("LLM 보조: 최종 제출 전에 중단되어 이전 검산 후보를 표시합니다. 원본과 대조해 주세요.")
             replaced = len(res.records)
+            res.tables[:] = ap.tables
+            seen = {f"'{t.sheet}':" for t in ap.tables}
+            res.skipped[:] = [s for s in res.skipped if not (
+                "직원 표 헤더" in s and any(s.startswith(prefix) for prefix in seen))]
             res.skipped.extend(ap.skipped)
             res.records[:] = ap.records          # 0명이면 덧붙임, 구조 의심이면 규칙 결과를 바꿔 끼움
             added = len(ap.records)
             summary["adopted"] = True
             res.skipped.append(f"LLM 보조({summary['source']}, {why}): 배치표로 {added}명 읽음"
                                + (f" — 규칙 엔진의 {replaced}명(구조 의심)을 대체" if replaced else "")
-                               + f" — 보기 {', '.join(spec['views'])}")
-            if cfg.cache and summary["source"] == "모델" and _ok(ev):
-                _cache_put(fp, spec)
+                               + f" — 보기 {', '.join(v for v, _ in ap.grids)}")
+            if cfg.cache and summary["source"] == "모델" and _ok(ev) and not interrupted:
+                try:
+                    _cache_put(fp, spec)
+                except (OSError, ValueError, RecursionError):
+                    res.skipped.append("LLM 보조: 배치표 캐시를 저장하지 못했습니다. 이번 검토 결과는 유지합니다.")
     else:
         res.skipped.append(f"LLM 보조: 배치표를 찾지 못함 ({summary.get('stop', '')})")
     summary.update(added=added, n=(ev or {}).get("n", 0), sums_ok=(ev or {}).get("sums_ok", 0),
                    confirmed_in_eval=(ev or {}).get("confirmed", 0), score=(ev or {}).get("score", 0))
     res.llm = summary
-    _log(summary, spec, ev, run, log_dir or LOG_DIR)
+    try:
+        _log(summary, spec, ev, run, log_dir or LOG_DIR)
+    except (OSError, ValueError, RecursionError):
+        res.skipped.append("LLM 보조: 실행 기록을 모두 저장하지 못했습니다. 저장 폴더와 남은 용량을 확인해 주세요.")
     return summary
 
 
@@ -222,8 +278,8 @@ def _log(summary, spec, ev, run, log_dir):
     base = re.sub(r"[^\w가-힣.-]", "_", summary["file"])[:60]
     full = {"summary": summary, "spec": spec, "eval": ev,
             "tries": run.tries if run else [], "trace": run.trace if run else []}
-    name = f"{stamp}_{base}.json"
+    name = f"{stamp}_{uuid.uuid4().hex[:10]}_{base}.json"
+    _write_json(Path(log_dir) / name, {**full, "summary": {**summary, "log": name}})
     summary["log"] = name
-    json.dump(full, open(os.path.join(log_dir, name), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     with open(os.path.join(log_dir, "runs.jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps({**summary, "log": name}, ensure_ascii=False) + "\n")

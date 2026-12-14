@@ -3,29 +3,26 @@
 {% block body %}
 <p><a href="{{ url_for('dashboard') }}">← 대시보드</a></p>
 <h1>{{ res.file }}</h1>
-{% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
-{% if ledger %}
-<section class="card ledger">
-  <b>📎 같은 장부의 엑셀 원본이 올라와 있어요</b> — <a href="{{ url_for('file_view', key=ledger.other_key) }}">{{ ledger.other_file }}</a>
-  <div class="small">이 PDF의 직원 {{ ledger.n }}명 모두 엑셀과 지급·공제 금액, 실지급액이 일치해요. PDF는 출력본이라 근태 같은 근거가 빠질 수 있어요.
-    이 PDF에서는 보류 {{ ledger.pdf_hold }}건이지만, 엑셀 원본에서는 같은 직원이 확정 {{ ledger.other_confirmed }}건{% if ledger.other_hold %} · 보류 {{ ledger.other_hold }}건{% endif %}이에요.</div>
-  <form action="{{ url_for('file_use_original', key=key) }}" method="post" class="mini">
-    <button class="btn small" onclick="return confirm('PDF 출력본을 목록에서 빼고 엑셀 원본을 기준으로 쓸까요? 승인 이력에 남아요.')">PDF 빼고 엑셀 원본으로 쓰기</button>
-    <span class="small muted">같은 직원이 두 번 발송·저장되지 않게 하나만 남겨요</span>
-  </form>
-</section>
-{% endif %}
-{% if ledger_of %}<div class="flash">📎 같은 장부의 PDF 출력본도 올라와 있어요 (<a href="{{ url_for('file_view', key=ledger_of) }}">PDF 보기</a>). 금액은 모두 일치해요 — PDF 화면에서 'PDF 빼고 엑셀 원본으로 쓰기'를 누르면 하나로 정리돼요.</div>{% endif %}
+{% set method, why = reading(res) %}
+<p class="read-method"><b>{{ method }}</b> {{ why }}</p>
+{% include "_sheet_notice.html" %}
+{% if msg %}<div class="flash {{ 'hold' if request.args.warning else 'ok' }}" role="status">{{ msg }}</div>{% endif %}
+{% if res.errors %}<div class="flash hold" role="alert">{% if res.records %}일부 시트를 읽지 못했어요. 발송 전 원본과 직원 수를 대조해 주세요.{% else %}직원 표를 읽지 못했어요. 파일이 열리는지 확인한 뒤 아래에서 새 버전으로 교체해 주세요.{% endif %}</div>{% endif %}
+{% if ledger %}{% include "_paired.html" %}{% endif %}
+{% if ledger_of %}<div class="flash">금액이 일치하는 <a href="{{ url_for('file_view', key=ledger_of) }}">PDF 출력본</a>이 있어요. 같은 장부인지 확인한 뒤 PDF를 별도로 보관할 수 있어요.</div>{% endif %}
 {% if stale_n %}<div class="flash hold">이 파일의 이전 버전에 했던 담당자 조치 {{ stale_n }}건은 파일 내용이 바뀌어 적용하지 않았어요. 필요하면 검토 화면에서 다시 해 주세요 (이력은 승인 이력에 남아 있어요).</div>{% endif %}
 <p class="muted">{{ s.workplaces|join(', ') }} · {{ s.kind }} · {{ s.layouts|join(', ') }} · 레코드 {{ s.n }} (확정 {{ s['확정'] }} / 보류 {{ s['보류'] }} / 제외 {{ s['제외'] }})
  · <a href="{{ url_for('export', key=key) }}">표준 데이터 JSON 보기</a></p>
-<form action="{{ url_for('save') }}" method="post" class="inline">
+{% if s.n %}<form action="{{ url_for('save') }}" method="post" class="inline" data-save>
   <input type="hidden" name="key" value="{{ key }}">
   <button class="btn">이 파일 결과 저장</button>
-  <span class="muted small">확정 건 명세서 PDF + 급여데이터 xlsx·json → outputs/결과/</span>
-</form>
+  <span class="muted small">이 파일의 확정 명세서와 전체 급여 내역을 ZIP으로 묶어요.</span>
+</form>{% endif %}
 {% for wp in s.workplaces %}<a class="btn ghost" href="{{ url_for('settings', workplace=wp, back=request.path) }}">{{ wp }} 명세서 설정</a> {% endfor %}
 {% if inquiry.n %}<a class="btn ghost" href="{{ url_for('inquiry', key=key) }}">사무소 확인 요청문 ({{ inquiry.n }}건)</a>{% endif %}
+{% if pending_choice %}
+<a class="btn" href="{{ url_for('mobile.resolve_scope', wp=pending_choice.wp, period=pending_choice.period, source='pc') }}">명단 비교 후 파일 선택 →</a>
+{% else %}
 <details class="card filever"><summary>고친 급여대장을 받았나요? — 새 버전으로 교체 · 이 파일 빼기</summary>
   <form action="{{ url_for('file_replace', key=key) }}" method="post" enctype="multipart/form-data" class="mini">
     <label class="btn small">새 버전 파일 고르기 <input type="file" name="file" accept=".xlsx,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" hidden onchange="this.closest('form').querySelector('.fname').textContent=this.files[0]?.name||''"></label>
@@ -39,13 +36,13 @@
     <span class="small muted">{% if key.startswith('upload:') %}올린 파일을 지워요{% else %}시험 원본은 지우지 않고 목록에서만 빼요{% endif %} · 승인 이력에 남아요</span>
   </form>
 </details>
+{% endif %}
 <p class="small muted">확정 {{ s['확정'] }} = 자동 {{ how['자동'] }} · 위임 규칙 {{ how['위임 규칙'] }} · 담당자 확인 {{ how['담당자 확인'] }}</p>
 
 <details class="card"><summary>파일을 이렇게 읽었어요 (표 {{ res.tables|length }}개)</summary>
-<table class="grid compact"><thead><tr><th>시트/페이지</th><th>배치</th><th>헤더 행</th><th>귀속월</th><th>인원</th><th>비고</th></tr></thead>
-<tbody>{% for t in res.tables %}<tr><td>{{ t.sheet }}</td><td>{{ t.layout }}</td><td>{{ t.header_row }}</td><td>{{ t.period or '—' }}</td><td>{{ t.n_records }}</td><td>{{ t.note }}</td></tr>{% endfor %}</tbody></table>
-{% for x in res.skipped %}<div class="muted small">· {{ x }}</div>{% endfor %}
-{% for x in res.errors %}<div class="err">· {{ x }}</div>{% endfor %}
+<div class="tablebox"><table class="grid compact"><thead><tr><th>시트/페이지</th><th>배치</th><th>항목명 위치</th><th>귀속월</th><th>인원</th><th>비고</th></tr></thead>
+<tbody>{% for t in res.tables %}<tr><td>{{ t.sheet }}</td><td>{{ t.layout }}</td><td>{% if t.header_row %}{{ t.header_row }}{{ '열' if t.layout == '전치형' else '행' }}{% else %}—{% endif %}</td><td>{{ t.period or '—' }}</td><td>{{ t.n_records }}</td><td>{{ t.note }}</td></tr>{% endfor %}</tbody></table></div>
+{% for x in res.skipped %}<div class="muted small">· {{ 'AI 보조 실패 · 연결과 모델 설정을 확인해 주세요.' if '호출 실패' in x or 'LLM 보조 실패' in x else x }}</div>{% endfor %}
 </details>
 
 <form method="get" class="filters">
@@ -66,13 +63,14 @@ function confirmSend() {
   return confirm(n.length + '명에게 임금명세서를 보냅니다 (모의).\n실지급액 합계 ' + t.toLocaleString() + '원\n\n원본과 금액을 확인했나요?');
 }
 </script>
-<table class="grid">
-<thead><tr><th><input type="checkbox" title="확정 건 전체 선택" onclick="document.querySelectorAll('.pick').forEach(c=>{ if (c.disabled === false) c.checked = this.checked; })"></th>
+<div class="tablebox"><table class="grid">
+<thead><tr><th><input type="checkbox" title="확정 건 전체 선택" {% if history_issue %}disabled{% endif %} onclick="document.querySelectorAll('.pick').forEach(c=>{ if (c.disabled === false) c.checked = this.checked; })"></th>
 <th>상태</th><th>성명</th><th>식별</th><th>귀속월</th><th>지급일</th><th class="r">지급총액</th><th class="r">공제총액</th><th class="r">실지급액</th><th>검산</th><th title="4대보험·지방소득세 공제가 공단 계산과 맞는지 (판정에는 영향 없음)">공단 계산</th><th>확인할 것</th><th></th></tr></thead>
 <tbody>
 {% for r in recs %}
 <tr class="st-{{ r.status.value }}">
-  <td><input type="checkbox" class="pick" name="rid" value="{{ r.record_id }}" data-net="{{ r.net.value if r.net and r.net.value is not none else 0 }}" {% if r.status.value != '확정' %}disabled title="확정 건만 발송"{% endif %}></td>
+  {% set v = version(r) %}
+  <td><input type="hidden" name="version_{{ r.record_id }}" value="{{ v }}"><input type="checkbox" class="pick" name="rid" value="{{ r.record_id }}" aria-label="{{ r.employee.name }} 선택" data-net="{{ r.net.value if r.net and r.net.value is not none else 0 }}" {% if history_issue or locked or repeated(r) or v in done or r.status.value != '확정' %}disabled{% endif %}>{% if repeated(r) %}<a href="{{ url_for('co_files', wp=r.workplace, period=r.period) }}#overlap">중복 확인</a>{% elif v in done %}발송 완료{% elif locked %}잠김{% endif %}</td>
   <td><span class="badge b-{{ r.status.value }}">{{ r.status.value }}</span>{% if r.confirmed_by and r.confirmed_by != '자동' %}<div class="tag how">{{ r.confirmed_by }}</div>{% endif %}</td>
   <td><b>{{ r.employee.name }}</b>{% if r.section %}<div class="muted small">{{ r.section }}</div>{% endif %}
       {% if r.income_type.value != '근로소득' %}<div class="tag">{{ r.income_type.value }}</div>{% endif %}</td>
@@ -92,11 +90,11 @@ function confirmSend() {
 </tr>
 {% endfor %}
 </tbody>
-</table>
+</table></div>
 <div class="card actions">
   <label>채널 <select name="channel">{% for c in channels %}<option>{{ c }}</option>{% endfor %}</select></label>
-  <button class="btn">선택한 확정 건 발송 (모의)</button>
-  <span class="muted small">실제 전송 없음 · 이력만 남김 · 보류 건은 선택할 수 없음</span>
+  <button class="btn" {% if history_issue %}disabled{% endif %}>선택한 확정 건 발송 (모의)</button>
+  <span class="muted small">가상 연락처로 시연 · 실제 전송 없음 · 보류·잠김·발송 완료 건 제외</span>
 </div>
 </form>
 {% endblock %}

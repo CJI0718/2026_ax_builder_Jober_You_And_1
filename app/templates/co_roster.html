@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}직원 명부 대조 · {{ wp }}{% endblock %}
+{% block body %}
+<h1>직원 명부 대조 <span class="muted small">{{ wp }} · {{ period }}</span></h1>
+{% if err %}<div role="alert" class="flash hold">{{ err }}</div>{% endif %}
+{% if not n %}
+<section class="card roster-intro">
+  <h2>이번 달 명부를 준비해 주세요</h2>
+  <p>한 회사의 명부 시트 한 장에 <b>이름, 본인 휴대폰, 생년월일 또는 사번</b>을 넣어 주세요. 가상 번호만 사용하세요.</p>
+  <p class="small muted">양식에는 이번 달 급여 대상 {{ rows|length }}명의 이름과 식별 정보가 들어 있어요. 연두색 칸에 가상 번호를 채우세요.</p>
+  <div class="actions">
+    <a class="btn ghost" href="{{ url_for('roster_template', wp=wp, period=period) }}">엑셀 양식 받기 ↓</a>
+    {% if config.PT_MODE %}<a class="btn small" href="{{ url_for('roster_template', wp=wp, period=period, example=1) }}">시연용 번호가 든 예제 ↓</a>{% endif %}
+  </div>
+</section>
+{% endif %}
+<form method="post" action="{{ url_for('co_roster', wp=wp, period=period) }}" enctype="multipart/form-data" class="roster-import card">
+  <div class="actions">
+    <label>{{ '명부 다시 선택' if n else '명부 선택' }}
+      <input type="file" name="roster" required accept=".xls,.xlsx,.csv">
+    </label>
+    <button class="btn">대조하기</button>
+    <a href="{{ url_for('co_send', wp=wp, period=period) }}" class="small">개별 입력으로 돌아가기 →</a>
+  </div>
+  <p class="small muted">엑셀·CSV 한 개를 선택하세요. 대조 후 올린 파일은 지우고 번호 일부만 표시해요. 모바일 명부에는 저장하지 않아요.</p>
+</form>
+{% if n %}
+{% set matched = rows|selectattr('contact.phone')|list|length %}
+<div class="roster-summary" role="status">
+  <div>
+    <h2>발송 가능 {{ view.recipients|length if view else 0 }}명</h2>
+    <span class="small">명부 {{ n }}행 · 급여 대상 {{ rows|length }}명 중 연락처 일치 {{ matched }}명 · 연락처 확인 {{ rows|length - matched }}명</span>
+  </div>
+  <span class="small">{{ '대조 후 15분 동안 한 번만 사용할 수 있어요.' if view else '보낼 수 있는 직원이 없어요. 아래 사유를 확인해 주세요.' }}</span>
+</div>
+<div class="flash hold" id="roster-recheck" role="alert" hidden>새 명부를 선택했어요. 위에서 대조하기를 눌러 직원 목록을 갱신해 주세요.</div>
+{% if matched != rows|length %}<p class="small">같은 번호가 반복되거나 직원을 구분할 수 없으면 발송 대상에서 빼요. 명부에서 고친 뒤 다시 대조해 주세요.</p>{% endif %}
+<form method="post" action="{{ url_for('roster_send', wp=wp, period=period) }}" id="roster-send">
+  {% if view %}
+  <input type="hidden" name="preview" value="{{ view.token }}">
+  <div class="actions roster-tools">
+    <label><input type="checkbox" id="roster-all"> 발송 가능 전체</label>
+    <label>채널 <select name="channel">{% for channel in channels %}<option>{{ channel }}</option>{% endfor %}</select></label>
+    <b aria-live="polite" id="roster-sum">보낼 직원 선택</b>
+    <button class="btn" type="submit" disabled>선택한 직원 모의 발송</button>
+  </div>
+  {% endif %}
+  <div class="roster-entries">
+    <div class="roster-entry roster-heading muted small" aria-hidden="true">
+      <span>직원 · 생년월일 또는 사번</span><span class="num">실지급액</span><span>명부 대조 결과</span><span>명세서 상태</span>
+    </div>
+    {% for x in rows %}
+    {% set r = x.r %}
+    <div class="roster-entry">
+      {% set can = x.can and x.contact.phone %}
+      <label>
+        <input type="checkbox" name="rid" value="{{ r.record_id }}" data-net="{{ r.net.value if r.net and r.net.value is not none else 0 }}" {% if not can %}disabled{% endif %}>
+        <span><b>{{ r.employee.name }}</b>
+          <span class="muted small">{{ r.employee.birth or '' }}{% if r.employee.emp_no %} · #{{ r.employee.emp_no }}{% endif %}</span>
+        </span>
+      </label>
+      <span class="num">{{ (r.net.value|won ~ '원') if r.net and r.net.value is not none else '실지급액 확인' }}</span>
+      <span class="{{ 'hold' if not x.contact.phone }}">{{ x.contact.phone or x.contact.issue }}</span>
+      {% if x.sent %}<span class="muted">발송 완료</span>
+      {% elif can %}<a href="{{ url_for('statement', rid=r.record_id) }}">명세서 보기</a>
+      {% elif history_issue %}<a href="{{ url_for('sent') }}">이력 확인</a>
+      {% elif s.scope or repeated(r) %}<a href="{{ url_for('co_files', wp=wp, period=period) }}">자료함 확인</a>
+      {% elif x.locked %}<a href="{{ url_for('co_home', wp=wp, period=period) }}">확정본 확인</a>
+      {% elif not x.can %}<a href="{{ url_for('review_view', rid=r.record_id) }}">급여 검토</a>
+      {% else %}<span class="hold">명부 수정 필요</span>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</form>
+{% endif %}
+{% endblock %}

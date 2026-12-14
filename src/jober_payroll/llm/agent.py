@@ -41,6 +41,7 @@ TOOLS = [
      "parameters": {"type": "object", "properties": {"spec_json": {"type": "string"}, "reason": {"type": "string"}},
                     "required": ["spec_json", "reason"], "additionalProperties": False}},
 ]
+TOOL_NAMES = frozenset(t["name"] for t in TOOLS)
 
 
 def _system() -> str:
@@ -102,11 +103,13 @@ class Run:
     tokens_in: int = 0
     tokens_out: int = 0
     tokens_reasoning: int = 0
+    cached_in: int = 0
     images: int = 0
     trace: list = field(default_factory=list)
     tries: list = field(default_factory=list)       # [{spec, eval}]
     final_spec: dict | None = None
     final_eval: dict | None = None
+    recovered: bool = False          # 정식 제출 없이 이전 검산 결과를 채택했다
     stop: str = ""
     reason: str = ""
     seconds: float = 0.0
@@ -114,6 +117,23 @@ class Run:
     def best(self):
         ok = [t for t in self.tries if t["eval"].get("ok")]
         return max(ok, key=lambda t: rank(t["eval"]), default=None)
+
+    def count_usage(self, resp):
+        """사용량 수치가 잘못됐으면 상한을 확인할 수 없어 현재 시도를 중단한다."""
+        if not isinstance(resp, dict):
+            raise ValueError("응답 객체 누락")
+
+        def number(obj, key):
+            n = obj.get(key, 0) if isinstance(obj, dict) else None
+            if type(n) is not int or n < 0:
+                raise ValueError(f"사용량 형식 오류 ({key})")
+            return n
+
+        u = resp.get("usage") or {}
+        self.tokens_in += number(u, "input_tokens")
+        self.tokens_out += number(u, "output_tokens")
+        self.tokens_reasoning += number(u.get("output_tokens_details") or {}, "reasoning_tokens")
+        self.cached_in += number(u.get("input_tokens_details") or {}, "cached_tokens")
 
     def summary(self) -> dict:
         return {"file": self.file, "model": self.model, "turns": self.turns, "tool_calls": self.tool_calls,
@@ -148,21 +168,44 @@ class Tools:
         return json.dumps(out, ensure_ascii=False)
 
     def try_layout(self, spec_json):
-        try:
-            spec = json.loads(spec_json)
-        except json.JSONDecodeError as e:
-            return json.dumps({"ok": False, "spec_errors": f"JSON 파싱 실패: {e}"}, ensure_ascii=False)
+        spec, error = _parse_spec(spec_json)
+        if error:
+            return json.dumps({"ok": False, "spec_errors": error}, ensure_ascii=False)
         ev = L.evaluate(spec, self.views, self.year)
         self.run.tries.append({"spec": spec, "eval": ev})
         return json.dumps(ev, ensure_ascii=False)[:12000]
 
 
 def _parse_spec(s):
+    if not isinstance(s, str):
+        return None, "spec_json에 배치표 JSON 문자열이 필요"
     try:
         v = json.loads(s)
-    except Exception:
+    except (ValueError, RecursionError):
         return None, "JSON 파싱 실패"
     return v, None
+
+
+def _output(resp):
+    items = resp.get("output")
+    if not isinstance(items, list) or not all(isinstance(o, dict) for o in items):
+        raise ValueError("응답의 output 목록이 불완전함")
+    calls, texts = [], []
+    for o in items:
+        if o.get("type") == "function_call":
+            if not all(isinstance(o.get(k), str) and o[k].strip() for k in ("name", "call_id")):
+                raise ValueError("도구 이름 또는 호출 ID 누락")
+            calls.append(o)
+        elif o.get("type") == "message":
+            content = o.get("content")
+            if isinstance(content, list):
+                texts.extend(c["text"] for c in content if isinstance(c, dict)
+                             and c.get("type") == "output_text" and isinstance(c.get("text"), str))
+    if len({c["call_id"] for c in calls}) != len(calls):
+        raise ValueError("도구 호출 ID 중복")
+    if sum(c["name"] == "submit_layout" for c in calls) > 1:
+        raise ValueError("한 응답에서 배치표를 여러 번 제출함")
+    return calls, texts
 
 
 def run_agent(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
@@ -195,14 +238,13 @@ def run_agent(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
             run.stop = f"호출 실패: {type(e).__name__}: {str(e)[:200]}"
             break
         run.turns += 1
-        u = resp.get("usage") or {}
-        run.tokens_in += u.get("input_tokens", 0)
-        run.tokens_out += u.get("output_tokens", 0)
-        run.tokens_reasoning += (u.get("output_tokens_details") or {}).get("reasoning_tokens", 0)
+        try:
+            run.count_usage(resp)
+            calls, texts = _output(resp)
+        except ValueError as e:
+            run.stop = f"호출 실패: {e}"
+            break
         prev = resp.get("id")
-        calls = [o for o in resp.get("output", []) if o.get("type") == "function_call"]
-        texts = [c.get("text", "") for o in resp.get("output", []) if o.get("type") == "message"
-                 for c in o.get("content", []) if c.get("type") == "output_text"]
         if texts:
             run.trace.append({"turn": run.turns, "say": " ".join(texts)[:2000]})
         if not calls:
@@ -213,17 +255,22 @@ def run_agent(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
         for fc in calls:
             run.tool_calls += 1
             name = fc.get("name")
-            try:
-                args = json.loads(fc.get("arguments") or "{}")
-            except json.JSONDecodeError:
+            args, error = _parse_spec(fc.get("arguments"))
+            if error or not isinstance(args, dict):
                 args = {}
-            if run.tool_calls > cfg.max_tools and name != "submit_layout":
+                out = "도구 인자는 JSON 객체여야 한다. 형식을 고쳐서 다시 호출하라."
+            elif run.tool_calls > cfg.max_tools and name != "submit_layout":
                 out = "도구 호출 상한에 닿았다. 지금까지의 최선 배치표를 submit_layout으로 내라."
             elif name == "render_page":
-                if run.images >= cfg.max_images:
+                if type(args.get("page")) is not int or args["page"] < 1:
+                    out = "쪽 번호는 1 이상 정수로 지정하라."
+                elif run.images >= cfg.max_images:
                     out = "이미지 상한에 닿았다. show_view를 써라."
                 else:
-                    b64 = V.render_page(path, args.get("page", 1))
+                    try:
+                        b64 = V.render_page(path, args["page"])
+                    except (ValueError, OSError, RuntimeError):
+                        b64 = None
                     if b64 is None:
                         out = "이 파일은 PDF가 아니거나 없는 쪽이다."
                     else:
@@ -236,7 +283,7 @@ def run_agent(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
                         run.trace.append({"turn": run.turns, "tool": name, "args": args, "out": out})
                         continue
             elif name == "submit_layout":
-                spec, err = _parse_spec(args.get("spec_json", "null"))
+                spec, err = _parse_spec(args.get("spec_json"))
                 run.reason = str(args.get("reason", ""))[:500]
                 ev = None if err or spec is None else L.evaluate(spec, tools.views, year)
                 if err:
@@ -249,7 +296,7 @@ def run_agent(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
                     submitted = True
                     run.final_spec = spec
                     out = "받음"
-            elif hasattr(tools, name):
+            elif name in TOOL_NAMES:
                 try:
                     out = getattr(tools, name)(**args)
                 except Exception as e:
@@ -261,13 +308,24 @@ def run_agent(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
         if submitted:
             run.stop = "제출"
             break
+        if not isinstance(prev, str) or not prev.strip():
+            run.stop = "호출 실패: 응답 ID 누락"
+            break
     # 최종: 제출한 배치표를 다시 평가 (제출이 없으면 시도 중 최선)
     if run.final_spec is None and run.stop != "제출":
         b = run.best()
         if b:
             run.final_spec = b["spec"]
+            run.recovered = True
             run.stop += " → 시도 중 최선 사용"
     if run.final_spec:
         run.final_eval = L.evaluate(run.final_spec, tools.views, year)
+        # 제출 직전 열을 잃거나 시작 행을 잘못 옮긴 경우, 이미 시험한 더 온전한 후보를 보존한다.
+        # 동점이면 모델이 항목명 등을 수정한 최종안을 존중한다.
+        best = run.best()
+        if (best and rank(best["eval"]) > rank(run.final_eval)
+                and not best["eval"].get("errors") and not best["eval"].get("unread_money_rows")):
+            run.final_spec, run.final_eval = best["spec"], best["eval"]
+            run.stop += " → 검산이 더 나은 시도 사용"
     run.seconds = time.time() - t0
     return run

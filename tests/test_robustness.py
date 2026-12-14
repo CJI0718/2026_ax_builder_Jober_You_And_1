@@ -24,7 +24,6 @@ XLSX = ["말랑솔분식_급여대장_2026-11.xlsx", "바로늘편의점_급여�
         "손맛여울 급여 2026.xlsx", "책여울스터디카페_급여대장_11월_최종_수정2.xlsx",
         "급여대장_2026-11.xlsx", "핏담짐 11월급여.xlsx", "벼리솔학원_11월_급여및강사료_지급내역.xlsx"]
 CSV = "카페소라결_급여대장_2026-11.csv"
-TRANSPOSED = {"핏담짐 11월급여.xlsx"}
 
 
 def _result(path):
@@ -122,8 +121,6 @@ def originals():
 @pytest.mark.parametrize("fname", XLSX)
 @pytest.mark.parametrize("how", list(TRANSFORMS))
 def test_shape_change_keeps_result(fname, how, originals, tmp_path):
-    if how == "표 열 순서 뒤집기" and fname in TRANSPOSED:
-        pytest.skip("전치형(직원이 열)을 뒤집으면 항목 이름 열이 오른쪽 끝에 온다 — 실제 양식에서 보지 못한 모양")
     dst = str(tmp_path / fname)   # 파일명은 그대로 (파일명도 사업장명·귀속월 근거로 쓰이므로)
     TRANSFORMS[how](os.path.join(RAW, fname), dst)
     assert _result(dst) == originals[fname]

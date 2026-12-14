@@ -19,10 +19,14 @@ SUPPORTED = (".xlsx", ".xlsm", ".csv", ".pdf", ".xls", ".docx", ".hwpx", ".hwp",
              ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
 
 
-def process_file(path: str, store=None) -> FileResult:
+def process_file(path: str, store=None, *, patterns=True) -> FileResult:
     """추출 → (ver1) 담당자 조치·위임 규칙 적용 → 검산·판정. 교차 대조·확인 처리는 finish()에서."""
     from .review import apply_pre, file_sha
-    res = extract_file(path)
+    from . import attendance
+    res = extract_file(path, join_attendance=False)
+    if patterns:
+        from .patterns import recover
+        recover(path, res)
     from .llm.config import enabled as _llm_on      # 탈부착 LLM 보조 (docs/22). 꺼져 있으면 아무것도 하지 않음
     if _llm_on():
         from .llm.assist import assist
@@ -30,12 +34,20 @@ def process_file(path: str, store=None) -> FileResult:
             assist(path, res)
         except Exception as e:                       # LLM 쪽이 실패해도 규칙 엔진 결과는 그대로
             res.skipped.append(f"LLM 보조 실패: {type(e).__name__}: {e}")
+    # 패턴 복구·AI 적용으로 직원이 바뀔 수 있어 최종 원본 행들에 한 번만 연결한다.
+    attendance.join(res)
     sha = file_sha(path)
     res.sha = sha
     for r in res.records:
         r.file_sha = sha
     from .review import draft_signals, _grids
     from .offices import detect_origin
+    if res.kind in ("xlsx", "xlsm", "xls") and res.records:
+        from .sheets import check_coverage
+        from .formula_links import check_formula_links
+        grids = _grids(path)
+        check_coverage(res, grids)
+        check_formula_links(res.records, grids)
     res.signals = draft_signals(path)
     try:
         res.origin = detect_origin(_grids(path), res.file)
@@ -63,31 +75,44 @@ def process_folder(root: str, store=None) -> list[FileResult]:
     return results
 
 
-def _sig(rec: PayrollRecord):
-    return {(i.name_std or i.name_raw, i.kind.value): i.amount.value for i in rec.items if i.amount.value}
-
-
 def cross_check(results: list[FileResult]):
-    """VF-7: 같은 사업장·귀속월·성명이 다른 파일에 또 있으면 금액을 대조한다 (예: 같은 장부의 xlsx와 pdf)."""
-    idx = {}
+    """파일 간 행 대조. 성명은 후보 검색에만 쓰고, 동명이인과 두 번째 이후 파일도 구분한다."""
+    from collections import defaultdict
+    from itertools import combinations
+    from .comparison import difference, group_key, identity, items
+
+    groups = defaultdict(lambda: defaultdict(list))
     for res in results:
         for rec in res.records:
-            idx.setdefault((rec.workplace, rec.period, rec.employee.name), []).append(rec)
-    for key, recs in idx.items():
-        files = {r.file for r in recs}
-        if len(files) < 2:
-            continue
-        base = recs[0]
-        for other in recs[1:]:
-            a, b = _sig(base), _sig(other)
-            same = a == b and (base.net and other.net and base.net.value == other.net.value)
-            msg = (f"교차 대조: '{other.file if base is not other else base.file}'와 항목 {len(a)}개·실지급액 모두 일치"
-                   if same else f"교차 대조 불일치: '{other.file}'와 금액이 다름")
-            for r, o in ((base, other), (other, base)):
-                r.notes.append(msg.replace(f"'{other.file}'", f"'{o.file}'"))
-                if not same:
-                    r.questions.append(f"같은 직원이 '{o.file}'에 다른 금액으로 있음")
-                    r.status = Status.REVIEW
+            if all(group_key(rec)):
+                groups[group_key(rec)][rec.file].append(rec)
+    for files in groups.values():
+        for left, right in combinations(files.values(), 2):
+            for a in left:
+                for b in right:
+                    match = identity(a, b)
+                    if match == "different":
+                        continue
+                    if match == "unknown" and (len(left) > 1 or len(right) > 1):
+                        continue
+                    issue = difference(a, b)
+                    for r, other in ((a, b), (b, a)):
+                        other_file = f"'{other.file}'"
+                        if match == "conflict":
+                            question = f"다른 장부와 직원 식별 근거가 충돌함 ({other_file}) — 생년월일과 사번 대조 필요"
+                        elif not issue:
+                            detail = " · 동일인 여부 미확인" if match == "unknown" else ""
+                            r.notes.append(f"교차 대조: {other_file}와 성명·항목 {sum(items(r).values())}개·합계 모두 일치{detail}")
+                            continue
+                        elif match == "unknown":
+                            question = f"동일인 여부 미확인 — {other_file}에 같은 이름의 다른 내역이 있음 ({issue})"
+                        else:
+                            question = f"같은 직원이 {other_file}에 다른 금액으로 있음 ({issue})" if issue != "지급일" else (
+                                f"같은 직원이 {other_file}에 다른 지급일로 있음")
+                        if question not in r.questions:
+                            r.questions.append(question)
+                            r.notes.append(f"교차 대조 확인 필요 · {question}")
+                            r.status = Status.REVIEW
 
 
 def summarize(res: FileResult) -> dict:

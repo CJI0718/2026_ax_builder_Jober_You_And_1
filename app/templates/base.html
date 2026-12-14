@@ -4,37 +4,44 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}급여명세서 도우미{% endblock %} · 자버 급여</title>
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='payroll.svg') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='desk.css') }}">
+{% block extra_style %}{% endblock %}
+<script defer src="{{ url_for('static', filename='desk.js') }}"></script>
 </head>
 <body>
 <header class="top no-print">
   {% if co %}
   <a class="brand" href="{{ url_for('co_home', wp=co.wp, period=co.period) }}">자버 급여<span class="hrtag">인사관리 · 급여명세서</span></a>
   <div class="co">
-    <span class="tag how" title="회사(경영주·급여 담당자)가 보는 화면">경영주용</span>
+    {% if agency_queue %}<a class="tag how" href="{{ url_for('dashboard') }}">대리인용</a>
+    {% else %}<span class="tag how" title="회사(경영주·급여 담당자)가 보는 화면">경영주용</span>{% endif %}
     <b>{{ co.wp }}</b>
     <form action="{{ url_for('home_root') }}" method="get" class="inline" onsubmit="return false">
       <label class="sr-only" for="period">귀속월</label>
-      <select id="period" onchange="location.href='{{ url_for('home_root') }}c/{{ co.wp|urlencode }}/' + this.value + '/'">
-        {% for p in co.periods %}<option value="{{ p }}" {% if p == co.period %}selected{% endif %}>{{ p[:4] }}년 {{ p[5:]|int if p != '미상' else '' }}{{ '월' if p != '미상' else '귀속월 미상' }}</option>{% endfor %}
+      <select id="period" onchange="location.href=this.selectedOptions[0].dataset.url">
+        {% for p in co.periods %}<option value="{{ p }}" data-url="{{ url_for('co_home', wp=co.wp, period=p) }}" {% if p == co.period %}selected{% endif %}>{% if p == '미상' %}귀속월 미상{% else %}{{ p[:4] }}년 {{ p[5:]|int }}월{% endif %}</option>{% endfor %}
       </select>
     </form>
     <a class="small" href="{{ url_for('home_root', pick=1) }}">회사 바꾸기</a>
   </div>
   {% set here = request.endpoint %}
-  <nav class="tabs" aria-label="주 메뉴">
+  <nav class="tabs company-tabs" aria-label="주 메뉴">
     <a href="{{ url_for('co_home', wp=co.wp, period=co.period) }}" {% if here == 'co_home' %}aria-current="page"{% endif %}>홈</a>
     <a href="{{ url_for('co_files', wp=co.wp, period=co.period) }}" {% if here == 'co_files' %}aria-current="page"{% endif %}>자료함</a>
     <a href="{{ url_for('co_check', wp=co.wp, period=co.period) }}" {% if here in ('co_check', 'review_view') %}aria-current="page"{% endif %}>확인{% if co.hold %} <span class="tag hold">{{ co.hold }}</span>{% endif %}</a>
-    <a href="{{ url_for('co_insurance', wp=co.wp, period=co.period) }}" {% if here == 'co_insurance' %}aria-current="page"{% endif %}>4대보험 맞춰보기</a>
-    <a href="{{ url_for('co_send', wp=co.wp, period=co.period) }}" {% if here in ('co_send', 'statement') %}aria-current="page"{% endif %}>명세서·발송</a>
+    <a href="{{ url_for('co_insurance', wp=co.wp, period=co.period) }}" {% if here == 'co_insurance' %}aria-current="page"{% endif %}>4대보험<span class="tab-extra"> 맞춰보기</span></a>
+    <a href="{{ url_for('co_send', wp=co.wp, period=co.period) }}" {% if here in ('co_send', 'statement', 'co_roster') %}aria-current="page"{% endif %}>명세서·발송</a>
     <a href="{{ url_for('co_settings', wp=co.wp, period=co.period) }}" {% if here in ('co_settings', 'settings', 'rules', 'inquiry') %}aria-current="page"{% endif %}>회사 설정</a>
   </nav>
   {% else %}
   <a class="brand" href="{{ url_for('home_root', pick=1) }}">자버 급여<span class="hrtag">인사관리 · 급여명세서</span></a>
   <nav class="tabs" aria-label="주 메뉴">
-    <a href="{{ url_for('home_root', pick=1) }}">회사 고르기</a>
+    <a href="{{ url_for('home_root', pick=1) }}" {% if request.endpoint == 'home_root' %}aria-current="page"{% endif %}>업무 시작</a>
     <a href="{{ url_for('dashboard') }}" {% if request.endpoint == 'dashboard' %}aria-current="page"{% endif %}>대리인용 보기</a>
+    <a href="{{ url_for('mobile.home') }}">모바일 비서</a>
+    <a href="{{ url_for('sent') }}" {% if request.endpoint == 'sent' %}aria-current="page"{% endif %}>발송 이력</a>
   </nav>
   {% endif %}
   <span class="spacer"></span>
@@ -44,9 +51,20 @@
   </form>
 </header>
 <main>
+{% if s and s.scope and request.endpoint != 'co_home' %}
+<div class="flash hold" role="status">같은 달에 온 자료의 직원 범위가 달라 발송을 보류했어요.
+  <a href="{{ url_for('mobile.resolve_scope', wp=s.scope.wp, period=s.scope.period, source='pc') }}">두 파일의 직원 비교 →</a>
+</div>
+{% endif %}
+{% if history_issue and not request.path.startswith('/e/') %}
+<div class="flash hold no-print" role="alert">{{ history_issue }}
+  {% if request.endpoint != 'sent' %}<a href="{{ url_for('sent') }}">발송 이력 보기 →</a>
+  {% else %}<a href="{{ url_for('sent') }}">복구 후 다시 읽기 ↻</a>{% endif %}
+</div>
+{% endif %}
 {% block body %}{% endblock %}
 </main>
-<footer class="foot no-print">자버 톤앤매너에 맞춘 팀 시제품 (자버 공식 서비스 아님) · 가상 데이터 · 금액은 코드가 원본 셀에서 읽고, 담당자 수정은 원본값·사유와 함께 기록 · 발송은 모의
-  · <a href="{{ url_for('dashboard') }}">대리인용 보기(거래처·시험)</a> · <a href="{{ url_for('approval_log') }}">승인 이력</a> · <a href="{{ url_for('sent') }}">발송 이력</a></footer>
+<footer class="foot no-print">팀 유&amp;일 시제품 · 자버 공식 서비스 아님 · 가상 자료 전용 · 발송은 모의<br>
+  <a href="{{ url_for('dashboard') }}">대리인용 보기</a> · <a href="{{ url_for('mobile.home') }}">모바일 비서</a> · <a href="{{ url_for('approval_log') }}">승인 이력</a> · <a href="{{ url_for('sent') }}">발송 이력</a></footer>
 </body>
 </html>

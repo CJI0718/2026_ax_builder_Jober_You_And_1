@@ -14,7 +14,7 @@ ver1 추가: 검토·수정 화면(원본 나란히 보기) → 다시 검산 �
 - 업로드 파일은 outputs/uploads/ 에만 저장한다 (git 제외).
 - "처음 상태로" → 업로드·발송 이력·저장 결과를 지우고 빈 화면으로.
 - 발송은 모의(실제 전송 없음). 이력은 outputs/send_log.jsonl.
-- "결과 저장" → outputs/결과/<사업장>/<귀속월>/ 에 명세서 PDF(확정 건) · 급여데이터 xlsx · json.
+- "결과 저장" → outputs/결과/<저장본>/<사업장>/<귀속월>/ 에 명세서 PDF(확정 건) · 급여데이터 xlsx · json.
 """
 from __future__ import annotations
 
@@ -25,38 +25,74 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 from decimal import Decimal
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from flask import (Flask, Response, abort, redirect, render_template, request,  # noqa: E402
+from flask import (Flask, Response, abort, has_request_context, redirect, render_template, request,  # noqa: E402
                    url_for)
 from werkzeug.utils import secure_filename  # noqa: E402
+from werkzeug.routing import BaseConverter, ValidationError  # noqa: E402
+import worklist  # noqa: E402
+import file_scope  # noqa: E402
+import desk_roster  # noqa: E402
 
 from jober_payroll import offices as OF  # noqa: E402
+from jober_payroll import delivery  # noqa: E402
+from jober_payroll.send_history import HistoryError, SendHistory  # noqa: E402
+from jober_payroll.comparison import repeated_rows  # noqa: E402
+from jober_payroll.context import missing_workplace  # noqa: E402
 from jober_payroll import review as RV  # noqa: E402
 from jober_payroll import suggest as SG  # noqa: E402
 from jober_payroll.headers import norm as hnorm  # noqa: E402
+from jober_payroll.normalize import calendar_date, valid_birth  # noqa: E402
 from jober_payroll.std_items import BY_CODE as STD_ITEMS  # noqa: E402
-from jober_payroll.export import save_results, write_statement_pdf  # noqa: E402
+from jober_payroll.export import logo_png, save_batch, write_statement_pdf  # noqa: E402
 from jober_payroll.pipeline import (SUPPORTED, finish, process_file,  # noqa: E402
                                     record_to_dict, summarize)
 from jober_payroll.schema import ItemKind, Status  # noqa: E402
-from jober_payroll.verify import legal_checklist, memo_candidates, won  # noqa: E402
+from jober_payroll.verify import hours_text, legal_checklist, memo_candidates, won  # noqa: E402
 
 RAW = os.path.join(ROOT, "data", "raw")
-OUT = os.path.join(ROOT, "outputs")
+OUT = os.environ.get("JOBER_OUTPUT_DIR") or os.path.join(ROOT, "outputs")
 UPLOADS = os.path.join(OUT, "uploads")
 SEND_LOG = os.path.join(OUT, "send_log.jsonl")
 REVIEW_DIR = os.path.join(OUT, "review")
 CHANNELS = ["카카오 알림톡", "이메일", "문자(SMS/LMS)"]
 
+class CompanyName(BaseConverter):
+    """사업장명 하나를 URL 한 구간으로 유지한다. '/'는 서버에서 라우팅 전에 풀린다."""
+
+    def to_url(self, value):
+        if "/" in value or "\\" in value or value in (".", "..") or value.startswith("~w-"):
+            return "~w-" + value.encode("utf-8").hex()
+        return super().to_url(value)
+
+    def to_python(self, value):
+        if not value.startswith("~w-"):
+            return value
+        try:
+            decoded = bytes.fromhex(value[3:]).decode("utf-8")
+        except ValueError:
+            raise ValidationError() from None
+        if not decoded or self.to_url(decoded) != value:
+            raise ValidationError()
+        return decoded
+
+
 app = Flask(__name__)
+app.url_map.converters["company"] = CompanyName
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.jinja_env.filters["won"] = won
+app.jinja_env.filters["hours"] = hours_text
 app.jinja_env.filters["oplabel"] = lambda op: RV.OP_LABELS.get(op, op)
 app.jinja_env.globals["describe"] = RV.describe
+app.jinja_env.globals["version"] = delivery.version
+app.jinja_env.globals["reading"] = worklist.reading
+app.jinja_env.globals["demo_target"] = delivery.target
+app.jinja_env.globals["repeated"] = lambda rec: _repeated(rec)
 from jober_payroll.audit import worst as _audit_worst  # noqa: E402 — docs/20 공제 검산 배지
 app.jinja_env.globals["audit_worst"] = _audit_worst
 
@@ -69,7 +105,22 @@ def _key(source, fname):
     return f"{source}:{fname}"
 
 
-def load_all():
+@app.errorhandler(404)
+def missing_page(error):
+    return render_template("message.html", title="이 화면을 다시 열 수 없어요",
+                           body="원본을 교체하거나 자료를 초기화하면 이전 링크가 만료될 수 있어요. 현재 목록에서 다시 선택해 주세요."), 404
+
+
+@app.errorhandler(413)
+def too_large(error):
+    size = app.config.get("MAX_CONTENT_LENGTH")
+    hint = f"한 번에 {size / (1024 * 1024):g}MB 미만으로 " if size else ""
+    return render_template("message.html", title="파일 용량이 너무 커요",
+                           body=f"{hint}파일을 나눠 올리거나 엑셀 원본을 선택해 주세요."), 413
+
+
+def load_all(prepared=None):
+    STATE.pop("desk_rosters", None)
     results, paths = {}, {}
     if PRELOAD_SAMPLES:
         for f in sorted(os.listdir(RAW)):
@@ -80,10 +131,12 @@ def load_all():
             if f.lower().endswith(SUPPORTED):
                 paths[_key("upload", f)] = os.path.join(UPLOADS, f)
     for k, p in paths.items():
-        results[k] = process_file(p, STORE)
+        results[k] = prepared[k] if prepared and k in prepared else process_file(p, STORE)
     finish(list(results.values()), STORE)
+    STATE["file_scope"] = file_scope.pending(STORE, results)
     STATE["results"], STATE["paths"] = results, paths
     STATE["index"] = {r.record_id: (k, r) for k, res in results.items() for r in res.records}
+    STATE["repeated"] = repeated_rows(r for res in results.values() for r in res.records)
     STATE["processed_at"] = dt.datetime.now().strftime("%H:%M:%S")
 
 
@@ -92,11 +145,22 @@ def _ensure():
         load_all()
 
 
+def send_history():
+    """한 요청의 목록, 인원 계산, 보내기에서 동일한 이력을 본다."""
+    if not has_request_context():
+        return SendHistory(SEND_LOG)
+    if "jober.history" not in request.environ:
+        request.environ["jober.history"] = SendHistory(SEND_LOG)
+    return request.environ["jober.history"]
+
+
 def read_log():
-    if not os.path.exists(SEND_LOG):
-        return []
-    with open(SEND_LOG, encoding="utf-8") as f:
-        return [json.loads(x) for x in f if x.strip()]
+    return send_history().rows
+
+
+@app.errorhandler(HistoryError)
+def history_error(exc):
+    return render_template("message.html", title="발송 이력 확인이 필요해요", body=str(exc), history_issue=""), 409
 
 
 def _q(v):
@@ -115,6 +179,25 @@ def reviewer():
     return (request.cookies.get("reviewer") or "담당자").strip()[:20] or "담당자"
 
 
+_QUEUE_VIEWS = {"next_review", "review_view", "review_act", "review_undo", "statement"}
+
+
+def _queue_mode():
+    if not has_request_context() or request.endpoint not in _QUEUE_VIEWS:
+        return None
+    key = request.args.get("queue")
+    if not key and request.endpoint == "next_review":
+        key = request.args.get("scope")  # 이전 전체 검토 링크
+    return key if key in ("all", "office") else None
+
+
+@app.url_defaults
+def _keep_review_queue(endpoint, values):
+    """화면의 URL로만 범위를 이어 간다. 같은 브라우저의 다른 회사 탭에는 적용하지 않는다."""
+    if endpoint in _QUEUE_VIEWS and "queue" not in values and (mode := _queue_mode()):
+        values["queue"] = mode
+
+
 @app.context_processor
 def _inject():
     co = None
@@ -123,17 +206,28 @@ def _inject():
     if "rid" in va and va["rid"] in STATE["index"]:      # 검토·명세서 화면: 그 직원의 회사·귀속월
         _r = STATE["index"][va["rid"]][1]
         wp, period = _r.workplace, _pkey(_r)
+    if request.endpoint == "settings" and "workplace" in va:
+        wp = va["workplace"]
+        periods = _companies().get(wp, {}).get("periods", [])
+        if period not in periods:
+            period = periods[-1] if periods else None
+    if request.endpoint in ("dashboard", "home_root", "file_view", "sent", "approval_log"):
+        wp = None
     if wp and STATE["results"]:
         recs = _co_records(wp, period)
         if recs:
             co = {"wp": wp, "period": period, "periods": _companies().get(wp, {}).get("periods", []),
                   "hold": sum(1 for _, r in recs if r.status == Status.REVIEW)}
-    return {"reviewer": reviewer(), "nrules": len(STORE.rules), "co": co}
+    history = request.environ.get("jober.history")
+    return {"reviewer": reviewer(), "nrules": len(STORE.rules), "co": co, "agency_queue": _queue_mode(),
+            "history_issue": history.problem if history else ""}
 
 
 def _where():
     """올린 파일이 어디서 처리되는지 화면에 사실대로 적는다 (docs/24: 인터넷 서버에서도 '내 PC에서만'이라고 나오던 것)."""
     from jober_payroll.llm.config import enabled
+    if app.config.get("PT_MODE"):
+        return "PT 모드 · 내 PC에서 처리 · 가상 자료 전용 · 외부 전송 없음"
     place = "인터넷 시험 서버에서 처리 — 가상 데이터만 올려 주세요" if os.environ.get("JOBER_PASSWORD") else "내 PC에서 처리"
     ai = "규칙이 못 읽는 표는 OpenAI로 보내요" if enabled() else "외부 전송 없음"
     return f"{place}, {ai}"
@@ -157,7 +251,9 @@ def _unread():
         if res.records or k.startswith("sample:"):
             continue
         log = " ".join(res.skipped + res.errors)
-        if "호출 실패" in log:
+        if issue := worklist.upload_issue(res):
+            why = issue
+        elif "호출 실패" in log:
             code = re.search(r"HTTP (\d{3})", log)
             why = {"401": "AI 키가 맞지 않아요 (OPENAI_API_KEY 확인)", "403": "AI 키에 이 모델을 쓸 권한이 없어요",
                    "404": "AI 키의 프로젝트에서 이 모델을 쓸 수 없어요",
@@ -166,11 +262,17 @@ def _unread():
                 why = "AI 키가 설정되지 않았어요 (OPENAI_API_KEY 확인)"
             elif "OPENAI_API_KEY 형식 오류" in log:
                 why = "AI 키 모양이 이상해요. 키만 다시 복사해 넣어 주세요 (OPENAI_API_KEY)"
-            elif not why:       # 모르는 오류도 무엇인지는 보여 준다 (config._safe_error가 키를 뺀 설명만 남긴다)
-                m = re.search(r"호출 실패: RuntimeError: ([^→()]{1,80})", log)
-                why = "AI 호출에 실패했어요" + (f" — {m.group(1).strip()}" if m else "")
+            elif not why:
+                why = "AI 호출에 실패했어요. 연결 상태와 모델 설정을 확인해 주세요."
+                detail = re.search(r"HTTP \d{3}(?: [a-z][a-z0-9_]{1,45}(?![\w-]))?", log)
+                if detail:
+                    why += f" ({detail.group()})"
         elif "AI 사용 상한" in log:
             why = "오늘 AI로 읽을 수 있는 파일 수를 다 썼어요"
+        elif any("값이 서로 너무 멀리" in err for err in res.errors):
+            why = "원본의 값이 너무 멀리 떨어져 있어요. 제목과 단위, 표를 새 시트에 모아 다시 올려 주세요."
+        elif any("파일 열기 실패" in err for err in res.errors):
+            why = "파일을 열지 못했어요. 실제 형식과 확장자, 암호 설정이나 파일 손상 여부를 확인해 주세요."
         elif _ocr_blocked(STATE["paths"][k]):
             why = "스캔본·사진은 이 서버에서 읽을 수 없어요 (글자 인식은 Windows에서만 돼요)"
         else:
@@ -218,6 +320,24 @@ def _locked_files(keys):
     return [k for k in keys if RV.draft_open(STATE["results"][k], STORE)]
 
 
+def _draft_info(key, wp, period):
+    """확정본 확인은 파일 전체, 화면의 확인 단추와 사무소 요청은 해당 거래처·월·파일 버전에 묶는다."""
+    res = STATE["results"][key]
+    scope = sorted({(r.workplace, _pkey(r)) for r in res.records})
+    revision = hashlib.sha256(json.dumps([key, res.sha, wp, period, scope]).encode()).hexdigest()
+    asked = [x for x in STORE.inquiries_for(res.file)
+             if x.get("kind") == "확정본 요청" and x.get("revision") == revision]
+    summary = ""
+    if len(scope) > 1:
+        summary = (f"이 파일은 사업장 {len({w for w, p in scope})}곳, 귀속월 {len({p for w, p in scope})}개를 담고 있어요. "
+                   "확정본 확인은 파일 전체에 적용돼요.")
+    return {"revision": revision, "asked": asked, "scope": summary}
+
+
+def _repeated(rec):
+    return rec.record_id in STATE.get("repeated", ())
+
+
 def _co_render(tpl, wp, period, **kw):
     """회사 화면 공통: 쿠키에 현재 회사·귀속월을 기억한다 (시제품 — 로그인 대신)."""
     from flask import make_response
@@ -238,16 +358,55 @@ def _co_or_404(wp, period):
 
 
 def _summary(recs):
+    scope = STATE.get("file_scope", {}).get((recs[0][1].workplace, recs[0][1].period)) if recs else None
     hold = [r for _, r in recs if r.status == Status.REVIEW]
     ok = [r for _, r in recs if r.status == Status.CONFIRMED]
     ex = [r for _, r in recs if r.status == Status.EXCLUDED]
     net = sum((r.net.value for r in ok + hold if r.net and r.net.value is not None), Decimal(0))
     dates = sorted({r.pay_date for _, r in recs if r.pay_date and r.status != Status.EXCLUDED})
-    return {"n": len(recs), "hold": hold, "ok": ok, "ex": ex, "net": net, "dates": dates}
+    missing = sum(1 for r in ok + hold if not r.net or r.net.value is None)
+    return {"n": len(recs), "hold": hold, "ok": ok, "ex": ex, "net": net, "dates": dates, "missing": missing,
+            "repeated": sum(_repeated(r) for _, r in recs), "scope": scope}
+
+
+def _period_comparison(wp, period, recs):
+    """읽기가 끝난 두 달만 대조한다. 미확정·중복 자료나 파일 선택 대기 중에는 합계를 비교하지 않는다."""
+    import period_compare
+
+    before = period_compare.previous(period)
+    if not before or missing_workplace(wp):
+        return None
+
+    def ready(pairs):
+        s = _summary(pairs)
+        if (not s["ok"] or s["hold"] or s["missing"] or s["repeated"] or s["scope"]
+                or _locked_files({key for key, _ in pairs})):
+            return []
+        return s["ok"]
+
+    current = ready(recs)
+    if not current:
+        return None
+    prior = ready(_co_records(wp, before))
+    if not prior:
+        return None
+    earlier = period_compare.previous(before)
+    older = ready(_co_records(wp, earlier)) if earlier else []
+    result = period_compare.compare(wp, period, current, prior, older)
+    if result:
+        by_id = {r.record_id: r for r in current + prior + older}
+        result["versions"] = {rid: _review_revision(by_id[rid]) for change in result["changes"]
+                              for rid in (change["current"], change["prior"], change["older"])}
+    return result
 
 
 def _co_sent(wp, period):
     return [x for x in read_log() if x.get("workplace") == wp and (x.get("period") or "미상") == period]
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return app.send_static_file("payroll.svg")
 
 
 @app.route("/")
@@ -259,13 +418,13 @@ def home_root():
     if last in cos and not request.args.get("pick"):
         p = _cookie("co_period")
         return redirect(url_for("co_home", wp=last, period=p if p in cos[last]["periods"] else cos[last]["periods"][-1]))
-    rows = sorted(cos.items(), key=lambda kv: (kv[0].startswith("("), kv[0]))
+    rows = sorted(cos.items(), key=lambda kv: (missing_workplace(kv[0]), kv[0]))
     # 전에 보던 회사가 있는데 파일이 하나도 없다 = 파일을 뺐거나 서버가 다시 켜지며 지워짐 (처음 상태로 버튼은 쿠키도 지운다)
-    return render_template("picker.html", rows=rows, msg=request.args.get("msg"), unread=_unread(),
-                           lost=last if last and not STATE["results"] else None)
+    return render_template("picker.html", rows=rows, msg=request.args.get("msg"), unread=_unread(), has_demo=bool(_mobile.demo_files()),
+                           missing_workplace=missing_workplace, lost=last if last and not STATE["results"] else None)
 
 
-@app.route("/c/<wp>/<period>/")
+@app.route("/c/<company:wp>/<period>/")
 def co_home(wp, period):
     recs = _co_or_404(wp, period)
     if not isinstance(recs, list):
@@ -273,29 +432,20 @@ def co_home(wp, period):
     s = _summary(recs)
     keys = _co_files(wp, period)
     locked = [(k, STATE["results"][k]) for k in _locked_files(keys)]
-    asked = {k: [x for x in STORE.inquiries_for(STATE["results"][k].file) if x.get("kind") == "확정본 요청"] for k in keys}
+    drafts = {k: _draft_info(k, wp, period) for k, _ in locked}
 
-    def todo_key(r):
-        owners = {RV.OWNER_OFFICE if RV.classify(q).code in r.escalated else RV.classify(q).owner for q in r.questions}
-        return (RV.OWNER_STAFF not in owners, r.employee.name)
-    todos = sorted(s["hold"], key=todo_key)
+    todos = worklist.topics(s["hold"])
     # 금액 근거로 쓰지 않은 메모만 '참고'로 (메모로 항목을 추가한 직원은 제외)
     memos = [r for r in s["ok"] if r.memo and not any(i.synthetic and (i.amount.source.cell or "").startswith("메모 근거")
                                                         for i in r.items)]
-    locked_n = sum(1 for k, r in recs if r.status == Status.CONFIRMED and k in {x for x, _ in locked})
     sent = _co_sent(wp, period)
-    sent_ok = {x["record_id"] for x in sent if not x["result"].startswith("차단")}
+    done = delivery.completed(sent)
+    sent_ok = {delivery.version(r) for r in s["ok"] if delivery.version(r) in done}
+    ready = [] if send_history().problem else [r for k, r in recs if r.status == Status.CONFIRMED
+             and not _repeated(r) and k not in {key for key, _ in locked} and delivery.version(r) not in done]
     ledgers = {k: v for k, v in RV.same_ledger(STATE["results"]).items() if k in keys}
-    office = sum(RV.office_inquiry(STATE["results"][k])["n"] for k in keys)
-    check_done = not s["hold"] and not locked
-    steps = [
-        ("자료 받기", f"파일 {len(keys)}개", "done"),
-        ("확인", "완료" if check_done else f"남은 확인 {len(s['hold']) + len(locked)}건", "done" if check_done else "now"),
-        ("명세서", f"{len(s['ok'])}/{s['n'] - len(s['ex'])}명 준비", "done" if check_done else "todo"),
-        ("발송", f"{len(sent_ok)}명 모의 발송" if sent_ok else "대기", "done" if sent_ok and len(sent_ok) >= len(s["ok"]) else ("now" if check_done else "todo")),
-        ("보관", "결과 저장 가능" if s["ok"] else "대기", "todo"),
-    ]
-    # docs/20: 4대보험 맞춰보기 요약 — 확인 필요만 할 일로 올리고, 나머지는 숫자로
+    office = sum(g["count"] for g in todos if g["owner"] == RV.OWNER_OFFICE)
+    # 보험료 확인은 발송 잠금과 별도로 요약한다.
     from collections import Counter as _C
     _ln, _nn, _nr, _saved, _rows = _notice_lines(wp, period, recs)
     ins_layers = ("공제검산", "유형신호", "법정하한", "고지대조")
@@ -306,20 +456,37 @@ def co_home(wp, period):
         if bad:
             ins_checks.append((r, bad))
     has_notice = bool(_saved)
-    return _co_render("co_home.html", wp, period, s=s, keys=keys, locked=locked, asked=asked, todos=todos, memos=memos,
-                      ins=ins, ins_checks=ins_checks, has_notice=has_notice,
-                      steps=steps, ledgers=ledgers, office=office, classify=RV.classify, staff=RV.OWNER_STAFF, locked_n=locked_n,
+    return _co_render("co_home.html", wp, period, s=s, keys=keys, locked=locked, drafts=drafts, todos=todos, memos=memos,
+                      ins=ins, ins_checks=ins_checks, has_notice=has_notice, ready=ready, sent_count=len(sent_ok),
+                      ledgers=ledgers, office=office, comparison=_period_comparison(wp, period, recs),
                       msg=request.args.get("msg"))
 
 
-@app.post("/c/<wp>/<period>/final")
+@app.post("/c/<company:wp>/<period>/final")
 def co_final(wp, period):
     """검토 요청본 문구가 있는 파일: '세무사 확정본 맞음' 확인 또는 '사무소에 확정본 요청'."""
     _ensure()
     key = request.form.get("key")
     res = STATE["results"].get(key) or abort(404)
+    if request.form.getlist("key") != [key] or key not in _co_files(wp, period):
+        abort(404)
+    info = _draft_info(key, wp, period)
+    choice = request.form.getlist("do")
+    if (choice not in (["confirm"], ["ask"]) or not RV.draft_open(res, STORE)
+            or request.form.getlist("revision") != [info["revision"]]
+            or (choice == ["ask"] and info["asked"])):
+        return render_template("message.html", title="확정본 상태를 다시 확인해 주세요",
+                               body="파일 또는 요청 상태가 달라져 이전 화면의 선택은 처리하지 않았어요.",
+                               resume_url=url_for("co_home", wp=wp, period=period, _anchor="draft")), 409
+    try:
+        same = RV.file_sha(STATE["paths"][key]) == res.sha
+    except (KeyError, OSError):
+        same = False
+    if not same:
+        return render_template("message.html", title="원본 파일이 변경됐어요",
+                               body="확정본 확인과 요청을 중단했어요. 거래처 현황에서 ‘전체 다시 처리’를 눌러 주세요."), 409
     by, reason = reviewer(), (request.form.get("reason") or "").strip()
-    if request.form.get("do") == "confirm":
+    if choice == ["confirm"]:
         STORE.add_action("confirm_final", {"file": res.file, "sha": res.sha}, {"signals": [x["text"] for x in res.signals]},
                          by, reason or "세무사 확정본임을 확인", {"file": res.file, "workplace": wp, "period": period})
         msg = f"'{res.file}'을(를) 세무사 확정본으로 확인했어요. 발송 잠금을 풀었고 승인 이력에 남겼어요."
@@ -329,38 +496,54 @@ def co_final(wp, period):
                 f"받은 급여대장 '{res.file}'에 “{sig['text']}”({sig['loc']})라고 적혀 있어, 세무사님 확인이 끝난 확정본인지 여쭙습니다.\n"
                 "확정본이면 회신만, 수정이 있으면 고친 파일을 보내 주세요. 회신 후 직원들에게 임금명세서를 보내겠습니다. 감사합니다.")
         to, _ = OF.recipient(STORE, wp, res.origin)
-        STORE.record_inquiry(res.file, wp, "이메일", 1, by, text, kind="확정본 요청", to=to["name"] if to else "")
+        STORE.record_inquiry(res.file, wp, "이메일", 1, by, text, kind="확정본 요청", to=to["name"] if to else "",
+                             revision=info["revision"])
         msg = "사무소에 확정본 확인 요청문을 만들었어요 (모의 — 실제로 보내지 않음). 회신을 받으면 확정본 확인을 눌러 주세요."
     return redirect(url_for("co_home", wp=wp, period=period, msg=msg))
 
 
-@app.route("/c/<wp>/<period>/files")
+@app.route("/c/<company:wp>/<period>/files")
 def co_files(wp, period):
     recs = _co_or_404(wp, period)
     if not isinstance(recs, list):
         return recs
     keys = _co_files(wp, period)
     ledgers = RV.same_ledger(STATE["results"])
+    done = delivery.completed(_co_sent(wp, period))
+    locked = set(_locked_files(keys))
+    ready = set() if send_history().problem else {delivery.version(r) for key, r in recs if r.status == Status.CONFIRMED
+             and not _repeated(r) and key not in locked and delivery.version(r) not in done}
     rows = []
     for k in keys:
         res = STATE["results"][k]
         mine = [r for r in res.records if r.workplace == wp and _pkey(r) == period]
         rows.append({"key": k, "res": res, "n": len(mine), "others": len({r.workplace for r in res.records} - {wp}),
-                     "layouts": sorted({t.layout for t in res.tables}), "draft": RV.draft_open(res, STORE),
+                     "repeated": sum(_repeated(r) for r in mine),
+                     "layouts": sorted({r.layout for r in mine}), "draft": RV.draft_open(res, STORE),
+                     "hold": sum(r.status == Status.REVIEW for r in mine),
+                     "verified": sum(len(r.checks) >= 3 and all(c.ok for c in r.checks) for r in mine),
+                     "delegated": sum(bool(r.delegated) for r in mine),
+                     "reference": next((r for r in mine if r.status == Status.REVIEW), mine[0]),
                      "final": RV.final_confirmation(res, STORE), "ledger": ledgers.get(k),
                      "stale": sum(len(r.stale) for r in mine), "sample": k.startswith("sample:"),
                      "origin": res.origin, "office": OF.match(STORE, wp, res.origin)})
-    return _co_render("co_files.html", wp, period, rows=rows, msg=request.args.get("msg"))
+    return _co_render("co_files.html", wp, period, rows=rows, s=_summary(recs), ready=len(ready),
+                      locked=bool(locked), msg=request.args.get("msg"))
 
 
-@app.route("/c/<wp>/<period>/check")
+@app.route("/c/<company:wp>/<period>/check")
 def co_check(wp, period):
     recs = _co_or_404(wp, period)
     if not isinstance(recs, list):
         return recs
     order = {Status.REVIEW: 0, Status.CONFIRMED: 1, Status.EXCLUDED: 2}
     rows = sorted((r for _, r in recs), key=lambda r: (order.get(r.status, 3), r.section or "", r.employee.name))
-    return _co_render("co_check.html", wp, period, rows=rows, s=_summary(recs), classify=RV.classify)
+    groups = worklist.topics(rows)
+    group = next((g for i, g in enumerate(groups) if str(i) == request.args.get("topic")), None)
+    if group:
+        rows = [r for r in rows if r.record_id in group["records"]]
+    return _co_render("co_check.html", wp, period, rows=rows, s=_summary(recs), classify=RV.classify,
+                      groups=groups, group=group, review_title=worklist.review_title)
 
 
 def _notice_lines(wp, period, recs):
@@ -378,7 +561,7 @@ def _notice_lines(wp, period, recs):
     return lines, notes, len(nr), saved, rows
 
 
-@app.route("/c/<wp>/<period>/insurance", methods=["GET", "POST"])
+@app.route("/c/<company:wp>/<period>/insurance", methods=["GET", "POST"])
 def co_insurance(wp, period):
     """docs/20: 4대보험 맞춰보기 — 공제 검산(요율표 재계산) + 공단 고지내역 대조 + 이번 달 일정."""
     from jober_payroll import notice as NT
@@ -442,28 +625,92 @@ def co_insurance(wp, period):
                       nrows=nrows, saved=os.path.basename(saved) if saved else None, cal=cal, nxt=nxt, msg=msg)
 
 
-@app.route("/c/<wp>/<period>/send")
-def co_send(wp, period):
-    recs = _co_or_404(wp, period)
-    if not isinstance(recs, list):
-        return recs
+def _delivery_rows(wp, period, recs):
     locked_keys = set(_locked_files(_co_files(wp, period)))
+    pending = (wp, period) in STATE.get("file_scope", {})
     sent = _co_sent(wp, period)
-    last = {}
-    for x in sent:
-        last[x["record_id"]] = x
+    done = delivery.completed(sent)
     rows = []
     for k, r in recs:
         if r.status == Status.EXCLUDED:
             continue
-        rows.append({"r": r, "locked": k in locked_keys, "sent": last.get(r.record_id),
-                     "can": r.status == Status.CONFIRMED and k not in locked_keys})
+        previous = done.get(delivery.version(r))
+        rows.append({"r": r, "locked": k in locked_keys, "sent": previous,
+                     "can": not pending and not send_history().problem and r.status == Status.CONFIRMED
+                            and k not in locked_keys and not previous and not _repeated(r)})
     rows.sort(key=lambda x: (not x["can"], x["r"].section or "", x["r"].employee.name))
+    return rows, locked_keys, sent
+
+
+@app.route("/c/<company:wp>/<period>/send")
+def co_send(wp, period):
+    recs = _co_or_404(wp, period)
+    if not isinstance(recs, list):
+        return recs
+    rows, locked_keys, sent = _delivery_rows(wp, period, recs)
     return _co_render("co_send.html", wp, period, rows=rows, s=_summary(recs), locked=bool(locked_keys),
                       channels=CHANNELS, sent=list(reversed(sent)), msg=request.args.get("msg"))
 
 
-@app.route("/c/<wp>/<period>/settings")
+@app.get("/c/<company:wp>/<period>/roster.xlsx")
+def roster_template(wp, period):
+    recs = _co_or_404(wp, period)
+    if not isinstance(recs, list):
+        return recs
+    rows, _, _ = _delivery_rows(wp, period, recs)
+    example = app.config.get("PT_MODE") and request.args.get("example") == "1"
+    name = "demo-roster.xlsx" if example else "roster.xlsx"
+    return Response(desk_roster.template(wp, period, rows, example),
+                    mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@app.route("/c/<company:wp>/<period>/roster", methods=["GET", "POST"])
+def co_roster(wp, period):
+    recs = _co_or_404(wp, period)
+    if not isinstance(recs, list):
+        return recs
+    rows, _, _ = _delivery_rows(wp, period, recs)
+    key = (wp, period)
+    roster, err, view, code = [], "", None, 200
+    if request.method == "POST":
+        # 1회 대조를 시작하기만 해도 이전 명부의 연락처로 모의 발송할 수 없게 한다.
+        STATE.get("desk_rosters", {}).pop(key, None)
+        if len(request.files.getlist("roster")) != 1:
+            err = "한 회사의 직원 명부 한 개를 올려 주세요."
+        else:
+            roster, err = desk_roster.import_rows(request.files["roster"], wp, period)
+        if not err:
+            view = desk_roster.preview(STATE, key, rows, roster)
+    elif request.args.get("stale"):
+        err = "명부 대조가 만료됐거나 급여 내역이 달라져 보내지 않았어요. 현재 명부를 다시 올려 주세요."
+        code = 409
+    resp = _co_render("co_roster.html", wp, period, rows=rows, s=_summary(recs), err=err,
+                      n=len(roster), view=view, channels=[c for c in CHANNELS if c != "이메일"])
+    resp.headers["Cache-Control"] = "no-store"
+    return resp, code
+
+
+@app.post("/c/<company:wp>/<period>/roster/send")
+def roster_send(wp, period):
+    recs = _co_or_404(wp, period)
+    if not isinstance(recs, list):
+        return recs
+    rows, _, _ = _delivery_rows(wp, period, recs)
+    f = request.form
+    ids = f.getlist("rid")
+    channel = f.get("channel")
+    if (channel not in CHANNELS or channel == "이메일" or len(f.getlist("channel")) != 1
+            or len(ids) != len(set(ids)) or len(f.getlist("preview")) != 1
+            or any(k.startswith("contact_") for k in f)):
+        abort(400)
+    recipients = desk_roster.consume(STATE, (wp, period), rows, f["preview"], ids)
+    if not recipients:
+        return redirect(url_for("co_roster", wp=wp, period=period, stale=1))
+    return _deliver(ids, channel, recipients, (wp, period))
+
+
+@app.route("/c/<company:wp>/<period>/settings")
 def co_settings(wp, period):
     recs = _co_or_404(wp, period)
     if not isinstance(recs, list):
@@ -486,7 +733,7 @@ def co_settings(wp, period):
                       roles=OF.ROLES, kinds=OF.KINDS, default_roles=OF.DEFAULT_ROLES)
 
 
-@app.post("/c/<wp>/<period>/offices")
+@app.post("/c/<company:wp>/<period>/offices")
 def co_offices(wp, period):
     """회사별 세무·노무 사무소 등록·역할 변경·삭제."""
     _ensure()
@@ -541,8 +788,17 @@ def dashboard():
         rows.append(s)
     tot = {x: sum(r[x] for r in rows) for x in ("n", "확정", "보류", "제외")}
     allrecs = [r for res in STATE["results"].values() for r in res.records]
+    log = read_log()
+    clients, counts = worklist.clients(STATE["results"], set(_locked_files(STATE["results"])), log,
+                                       STATE.get("repeated", ()), history_issue=bool(send_history().problem))
+    for client in clients:
+        client["scope"] = STATE.get("file_scope", {}).get((client["wp"], client["period"]))
+    pending = STATE.get("file_scope", {})
+    counts["queue"] = len(worklist.review_queue(allrecs, pending))
+    counts["office_queue"] = len(worklist.review_queue(allrecs, pending, office=True))
     return render_template("dashboard.html", rows=rows, tot=tot, processed_at=STATE["processed_at"],
-                           nsent=len(read_log()), how=_breakdown(allrecs), owners=_owners(allrecs))
+                           clients=clients, counts=counts, unread=_unread(),
+                           nsent=len(delivery.completed(log)), how=_breakdown(allrecs), owners=_owners(allrecs))
 
 
 @app.post("/reload")
@@ -554,6 +810,7 @@ def reload():
 @app.post("/reset")
 def reset():
     """시연용: 올린 파일·발송 이력·저장 결과를 지우고 빈 상태로."""
+    send_history().check()
     shutil.rmtree(UPLOADS, ignore_errors=True)
     shutil.rmtree(os.path.join(OUT, "결과"), ignore_errors=True)
     shutil.rmtree(REVIEW_DIR, ignore_errors=True)
@@ -568,43 +825,99 @@ def reset():
     return resp
 
 
+@app.post("/demo")
+def demo():
+    """데모카페 시연 파일 한 개를 같은 처리 경로로 읽는다. 기존 동명 파일은 보존한다."""
+    month = request.form.get("month")
+    if month not in ("07", "08"):
+        abort(400)
+    if _mobile.real():
+        abort(404)
+    # PC에서 여는 단일 연습 파일과 급여 비서의 시연 메일함은 서로 다른 월을 쓸 수 있다.
+    from pathlib import Path
+    path = next((str(p) for p in (Path(ROOT) / "data/demo").glob(f"*_2026-{month}_*.csv")), None)
+    if not path:
+        return redirect(url_for("home_root", pick=1, msg="시연 파일이 없어요. 급여대장을 직접 올려 주세요."))
+    name = os.path.basename(path)
+    target = os.path.join(UPLOADS, name)
+    os.makedirs(UPLOADS, exist_ok=True)
+    if not os.path.exists(target):
+        shutil.copyfile(path, target)
+    elif RV.file_sha(path) != RV.file_sha(target):
+        return redirect(url_for("home_root", pick=1, msg="같은 이름의 다른 파일이 있어요. 자료함에서 먼저 확인해 주세요."))
+    load_all()
+    records = STATE["results"][_key("upload", name)].records
+    if not records:
+        return redirect(url_for("home_root", pick=1))
+    r = records[0]
+    return redirect(url_for("co_home", wp=r.workplace, period=_pkey(r)))
+
+
 @app.post("/upload")
 def upload():
-    """여러 파일을 한 번에 받을 수 있다. 하나면 그 파일 화면, 여러 개면 대시보드로."""
+    """회사별 자료함으로 연결하고, 일부만 읽은 경우 다시 확인할 파일을 알려 준다."""
     files = [f for f in request.files.getlist("file") if f and f.filename]
     if not files:
         return redirect(url_for("dashboard"))
-    def safe(fn):
-        base = os.path.basename(fn.replace("\\", "/"))
-        return secure_filename(base) if not any(ord(ch) > 127 for ch in base) else base
-
-    pairs = [(f, safe(f.filename)) for f in files]
-    names = [n for _, n in pairs if n.lower().endswith(SUPPORTED)]
-    bad = [n for _, n in pairs if not n.lower().endswith(SUPPORTED)]
-    if not names:
-        return render_template("message.html", title="지원하지 않는 형식",
-                               body=f"xlsx·csv·pdf만 올릴 수 있어요: {', '.join(bad)}"), 400
+    names, bad, conflict = [], [], []
     os.makedirs(UPLOADS, exist_ok=True)
-    for f, n in pairs:
-        if n in names:
-            f.save(os.path.join(UPLOADS, n))
+    # 같은 이름의 다른 파일은 묵시적으로 교체하지 않는다. 같은 내용의 재업로드는 한 건이다.
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        for f in files:
+            name = _safe_name(f.filename)
+            if not name.lower().endswith(SUPPORTED):
+                bad.append(name or "파일명 확인 필요")
+                continue
+            target = os.path.join(UPLOADS, name)
+            staged = os.path.join(tmp, name)
+            f.save(staged)
+            if os.path.isfile(target):
+                # Windows에서는 이름의 대소문자만 달라도 같은 파일이다.
+                name = next((old for old in os.listdir(UPLOADS)
+                             if os.path.normcase(old) == os.path.normcase(name)), name)
+                if RV.file_sha(target) != RV.file_sha(staged):
+                    conflict.append(name)
+                    continue
+            else:
+                os.replace(staged, target)
+            if name not in names:
+                names.append(name)
+    if not names and not conflict:
+        return render_template("message.html", title="지원하지 않는 형식",
+                               body="엑셀, CSV, PDF, 한글, 워드, 이미지 파일을 선택해 주세요. "
+                                    "엑셀에서 만든 임시 파일은 건너뛰어요."), 400
     load_all()
-    wps = {(r.workplace, _pkey(r)) for n in names for r in STATE["results"].get(_key("upload", n)).records} \
-        if all(STATE["results"].get(_key("upload", n)) for n in names) else set()
+    read = [STATE["results"][_key("upload", n)] for n in names if _key("upload", n) in STATE["results"]]
+    wps = {(r.workplace, _pkey(r)) for res in read for r in res.records}
+    success = sum(bool(res.records) for res in read)
+    issues = []
+    if conflict:
+        issues.append(f"같은 이름의 다른 파일 {len(conflict)}개는 기존 파일을 유지했어요. 자료함에서 새 버전으로 교체하세요. "
+                      + ", ".join(conflict[:3]))
+    if bad:
+        issues.append(f"지원하지 않는 파일 {len(bad)}개는 건너뛰었어요.")
+    if len(names) > success:
+        issues.append(f"{len(names) - success}개 파일에서 직원을 찾지 못했어요.")
+    partial = [res.file for res in read if res.records and res.errors]
+    if partial:
+        issues.append("일부 시트를 읽지 못했어요. 발송 전에 파일별 인원과 원본을 대조해 주세요. " + ", ".join(partial[:3]))
     if request.form.get("next") == "admin":
-        if len(names) == 1 and not bad:
-            return redirect(url_for("file_view", key=_key("upload", names[0])))
-        return redirect(url_for("dashboard", uploaded=len(names), skipped=len(bad)))
+        return redirect(url_for("dashboard", uploaded=len(names), warning=" ".join(issues) or None))
+    if issues:
+        msg = (f"{success}개 파일을 읽었어요. " if success else "") + " ".join(issues)
+        return redirect(url_for("home_root", pick=1, msg=msg, warning=1))
     if len({w for w, _ in wps}) == 1:
         wp = next(iter(wps))[0]
         period = max(p for w, p in wps)
-        return redirect(url_for("co_files", wp=wp, period=period,
-                                msg=f"{len(names)}개 파일을 읽었어요" + (f" · 형식이 달라 {len(bad)}개 건너뜀" if bad else "")))
-    # 직원을 못 읽은 파일은 _unread()가 이유와 함께 따로 보여 주므로, 성공 문구는 읽은 게 있을 때만
-    msg = f"{len(names)}개 파일을 읽었어요. 회사를 골라 주세요." if wps else ""
-    if bad:
-        msg += f" · 형식이 달라 {len(bad)}개 건너뜀"
-    return redirect(url_for("home_root", pick=1, msg=msg.strip(" ·") or None))
+        return redirect(url_for("co_files", wp=wp, period=period, msg=f"{success}개 파일을 읽었어요"))
+    return redirect(url_for("home_root", pick=1, msg=f"{success}개 파일을 읽었어요. 회사를 골라 주세요."))
+
+
+def _scope_for_file(key):
+    if key.startswith("upload:"):
+        name = key.split(":", 1)[1]
+        return next((case for case in STATE.get("file_scope", {}).values()
+                     if name in case["entry"]["hashes"]), None)
 
 
 @app.route("/file/<path:key>")
@@ -618,14 +931,26 @@ def file_view(key):
     return render_template("file.html", key=key, res=res, recs=recs, periods=periods, period=period,
                            status=status, s=summarize(res), channels=CHANNELS, how=_breakdown(res.records),
                            inquiry=RV.office_inquiry(res), classify=RV.classify, msg=request.args.get("msg"),
-                           stale_n=sum(len(r.stale) for r in res.records),
+                           stale_n=sum(len(r.stale) for r in res.records), done=delivery.completed(read_log()),
+                           locked=bool(_locked_files([key])), pending_choice=_scope_for_file(key),
                            ledger=RV.same_ledger(STATE["results"]).get(key),
                            ledger_of=next((k for k, v in RV.same_ledger(STATE["results"]).items() if v["other_key"] == key), None))
 
 
 def _safe_name(fn):
-    base = os.path.basename(fn.replace("\\", "/"))
-    return secure_filename(base) if not any(ord(ch) > 127 for ch in base) else base
+    base = os.path.basename(fn.replace("\\", "/")).strip()
+    base = re.sub(r'[\x00-\x1f<>:"|?*]', "_", base).rstrip(". ")
+    stem, ext = os.path.splitext(base)
+    if not stem.strip(" .") or stem.startswith("~$"):
+        return ""
+    if re.fullmatch(r"(?i:con|prn|aux|nul|com\d|lpt\d)", stem.split(".")[0]):
+        stem = "_" + stem
+    if len(stem.encode("utf-8")) > 160 or len(stem) > 95:
+        import hashlib
+        stem = (stem.encode("utf-8")[:144].decode("utf-8", "ignore")[:80] + "_"
+                + hashlib.sha256(stem.encode("utf-8")).hexdigest()[:10])
+    base = stem + ext
+    return secure_filename(base) if base.isascii() else base
 
 
 def _counts(res):
@@ -647,6 +972,8 @@ def _drop(key):
 @app.post("/file/<path:key>/remove")
 def file_remove(key):
     _ensure()
+    if choice := _scope_for_file(key):
+        return redirect(url_for("mobile.resolve_scope", wp=choice["wp"], period=choice["period"], source="pc"))
     res = STATE["results"].get(key) or abort(404)
     STORE.log({"event": "파일 빼기", "by": reviewer(), "file": res.file, "sha": res.records[0].file_sha if res.records else "",
                "counts": _counts(res), "reason": (request.form.get("reason") or "").strip()})
@@ -659,22 +986,58 @@ def file_remove(key):
 def file_replace(key):
     """고친 급여대장을 받았을 때: 새 파일을 올리고 이전 버전을 뺀다. 이전 버전에 했던 조치는 새 파일에 적용하지 않는다."""
     _ensure()
+    if choice := _scope_for_file(key):
+        return redirect(url_for("mobile.resolve_scope", wp=choice["wp"], period=choice["period"], source="pc"))
     old = STATE["results"].get(key) or abort(404)
     up = request.files.get("file")
     if not up or not up.filename:
         return redirect(url_for("file_view", key=key))
     name = _safe_name(up.filename)
     if not name.lower().endswith(SUPPORTED):
-        return render_template("message.html", title="지원하지 않는 형식", body="xlsx·csv·pdf만 올릴 수 있어요."), 400
+        return render_template("message.html", title="지원하지 않는 형식",
+                               body="엑셀, CSV, PDF, 한글, 워드, 이미지 파일을 선택해 주세요."), 400
     before = _counts(old)
-    old_sha = old.records[0].file_sha if old.records else ""
+    old_sha = old.sha
     new_key = _key("upload", name)
-    if new_key != key:
-        _drop(key)
     os.makedirs(UPLOADS, exist_ok=True)
-    up.save(os.path.join(UPLOADS, name))
-    load_all()
-    new = STATE["results"].get(new_key)
+    target = os.path.join(UPLOADS, name)
+
+    def keep(message):
+        return redirect(url_for("file_view", key=key, msg=message + " 기존 파일은 그대로 두었어요.", warning=1))
+
+    if new_key != key and os.path.exists(target):
+        return keep("교체할 파일 이름이 이미 자료함에 있어요. 파일명을 바꿔 주세요.")
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        staged = os.path.join(tmp, name)
+        up.save(staged)
+        try:
+            new = process_file(staged, STORE)
+        except Exception:
+            return keep("수정본을 읽지 못했어요. 파일과 형식을 확인해 주세요.")
+        if not new.records or new.errors:
+            return keep("수정본에서 직원 표 전체를 읽지 못했어요. 원본 파일을 확인해 주세요.")
+        old_pairs = {(r.workplace, r.period) for r in old.records if r.period and r.workplace_source}
+        new_pairs = {(r.workplace, r.period) for r in new.records if r.period and r.workplace_source}
+        if old_pairs and old_pairs != new_pairs:
+            return keep("사업장 또는 귀속월이 달라요. 다른 달 자료는 새 파일로 올려 주세요.")
+        # 새 파일을 읽고 확인하기 전까지 이전 파일을 삭제하지 않는다.
+        original = STATE["paths"][key]
+        backup = os.path.join(tmp, "original.bak")
+        if key.startswith("upload:"):
+            os.replace(original, backup)
+        else:
+            STORE.hide_file(key)
+        try:
+            os.replace(staged, target)
+            load_all(prepared={new_key: new})
+        except Exception:
+            if os.path.exists(target):
+                os.replace(target, staged)
+            if os.path.exists(backup):
+                os.replace(backup, original)
+            else:
+                STORE.unhide_file(key)
+            return keep("수정본을 반영하지 못했어요. 다시 시도해 주세요.")
     after = _counts(new) if new else {}
     STORE.log({"event": "파일 교체", "by": reviewer(), "file": name, "old_file": old.file, "old_sha": old_sha,
                "sha": new.records[0].file_sha if new and new.records else "", "before": before, "after": after,
@@ -689,24 +1052,50 @@ def file_replace(key):
 
 @app.post("/file/<path:key>/use-original")
 def file_use_original(key):
-    """같은 장부의 PDF 출력본을 빼고 이미 올라와 있는 엑셀 원본을 기준으로 쓴다."""
+    """후보가 하나이며 담당자가 지금 버전을 확인했을 때만 PDF를 별도 보관한다."""
     _ensure()
+    if choice := _scope_for_file(key):
+        return redirect(url_for("mobile.resolve_scope", wp=choice["wp"], period=choice["period"], source="pc"))
     pdf = STATE["results"].get(key) or abort(404)
-    led = RV.same_ledger(STATE["results"]).get(key) or abort(400)
+    led = RV.same_ledger(STATE["results"]).get(key)
+    if not led or request.form.get("revision") != led["revision"]:
+        return render_template("message.html", title="자료가 변경됐어요",
+                               body="파일이나 확인 상태가 바뀌어 정리를 중단했어요. 현재 자료함에서 두 파일을 다시 대조해 주세요."), 409
+    if led["unverified"] and request.form.get("identity") != "checked":
+        return render_template("message.html", title="직원 식별 정보 확인이 필요해요",
+                               body="원본에서 생년월일 또는 사번을 확인한 뒤 같은 장부일 때만 정리해 주세요."), 400
     other = STATE["results"][led["other_key"]]
+    for k, source in ((key, pdf), (led["other_key"], other)):
+        path = STATE["paths"][k]
+        if not os.path.isfile(path) or RV.file_sha(path) != source.sha:
+            return render_template("message.html", title="원본이 변경됐어요",
+                                   body="거래처 현황의 ‘전체 다시 처리’로 현재 자료를 불러와 주세요."), 409
     before = _counts(pdf)
+    if key.startswith("upload:"):
+        archive = os.path.join(REVIEW_DIR, "paired")
+        os.makedirs(archive, exist_ok=True)
+        archived = os.path.join(tempfile.mkdtemp(dir=archive), os.path.basename(pdf.file))
+        os.replace(STATE["paths"][key], archived)
+    else:
+        STORE.hide_file(key)
+    try:
+        load_all()
+    except Exception:
+        if key.startswith("upload:"):
+            os.replace(archived, os.path.join(UPLOADS, os.path.basename(pdf.file)))
+        else:
+            STORE.unhide_file(key)
+        raise
     STORE.log({"event": "파일 교체", "by": reviewer(), "file": other.file, "old_file": pdf.file,
                "old_sha": pdf.records[0].file_sha if pdf.records else "", "sha": other.records[0].file_sha if other.records else "",
                "before": before, "after": _counts(other),
-               "reason": f"같은 장부 — PDF 출력본 대신 엑셀 원본 사용 (직원 {led['n']}명 금액 모두 일치)"})
-    _drop(key)
-    load_all()
+               "reason": f"장부 정리 · 직원 {led['n']}명 금액 일치, 식별 정보 직접 대조 {led['unverified']}명 · PDF 별도 보관"})
     after = _counts(STATE["results"][led["other_key"]])
-    msg = (f"PDF 출력본('{pdf.file}')을 빼고 엑셀 원본을 기준으로 씁니다. "
-           f"PDF(확정 {before['확정']} · 보류 {before['보류']}) → 엑셀 원본(확정 {after['확정']} · 보류 {after['보류']})")
-    nxt = request.form.get("next")
-    if nxt:
-        return redirect(nxt + ("&" if "?" in nxt else "?") + "msg=" + __import__("urllib.parse").parse.quote(msg))
+    msg = (f"PDF('{pdf.file}')는 별도로 보관하고 '{other.file}'을 기준으로 씁니다. "
+           f"확정 {after['확정']}건 · 보류 {after['보류']}건")
+    wp, period = request.form.get("wp"), request.form.get("period")
+    if wp and period and _co_records(wp, period):
+        return redirect(url_for("co_files", wp=wp, period=period, msg=msg))
     return redirect(url_for("file_view", key=led["other_key"], msg=msg))
 
 
@@ -716,12 +1105,12 @@ def statement(rid):
     key, rec = STATE["index"].get(rid) or abort(404)
     review = request.args.get("view") == "review"
     calc_rows = [i for i in rec.pay_items() if i.calc_basis]
-    sent = [x for x in read_log() if x["record_id"] == rid]
+    sent = [x for x in read_log() if x.get("version") == delivery.version(rec)]
     return render_template("statement.html", rec=rec, key=key, review=review, calc_rows=calc_rows,
                            legal=legal_checklist(rec), pays=[i for i in rec.pay_items() if i.amount.value],
                            deds=[i for i in rec.deduction_items() if i.amount.value],
                            channels=CHANNELS, sent=sent, Status=Status, cfg=STORE.settings(rec.workplace),
-                           logo=_logo_url(rec.workplace))
+                           logo=_logo_url(rec.workplace), done=bool(delivery.completed(sent)), locked=bool(_locked_files([key])))
 
 
 @app.route("/statement/<rid>.pdf")
@@ -735,8 +1124,9 @@ def statement_pdf(rid):
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "s.pdf")
         if not write_statement_pdf(rec, p, *_settings_for(rec.workplace)):
-            abort(500)
-        data = open(p, "rb").read()
+            return redirect(url_for("statement", rid=rid, print_help=1))
+        with open(p, "rb") as f:
+            data = f.read()
     from urllib.parse import quote
     name = f"임금명세서_{rec.workplace}_{rec.period}_{rec.employee.name}.pdf"
     return Response(data, mimetype="application/pdf",
@@ -746,59 +1136,142 @@ def statement_pdf(rid):
 @app.post("/send")
 def send():
     _ensure()
-    ids = request.form.getlist("rid")
+    ids = list(dict.fromkeys(request.form.getlist("rid")))
     channel = request.form.get("channel", CHANNELS[0])
+    if not ids or channel not in CHANNELS:
+        return render_template("message.html", title="발송 대상과 채널을 확인해 주세요",
+                               body="명세서와 발송 채널을 고른 다음 다시 시도해 주세요."), 400
+    return _deliver(ids, channel)
+
+
+def _deliver(ids, channel, roster=None, company=None):
     now = dt.datetime.now().isoformat(timespec="seconds")
     locked = set(_locked_files(list(STATE["results"])))
-    os.makedirs(OUT, exist_ok=True)
-    with open(SEND_LOG, "a", encoding="utf-8") as f:
+    done = delivery.completed(read_log())
+    addresses = {rid: request.form.get("contact_" + rid, "") for rid in ids}
+    duplicates = delivery.duplicate_targets(addresses, channel)
+    sent_n = 0
+    reasons = []
+    with send_history().batch() as entries:
         for rid in ids:
             hit = STATE["index"].get(rid)
             if not hit:
+                reasons.append("원본 변경 또는 삭제")
                 continue
             key, rec = hit
-            ok = rec.status == Status.CONFIRMED and key not in locked
-            f.write(json.dumps({
+            v = delivery.version(rec)
+            contact = roster[rid] if roster is not None else delivery.target(rec, channel, addresses[rid])
+            reason = ""
+            if roster is None and request.form.get("version_" + rid) != v:
+                reason = "화면을 연 뒤 명세서 변경"
+            elif (rec.workplace, rec.period) in STATE.get("file_scope", {}):
+                reason = "같은 달 파일의 직원 범위 확인 필요"
+            elif _repeated(rec):
+                reason = "같은 급여 내역 중복 확인 필요"
+            elif key in locked:
+                reason = "세무사 확정본 확인 전"
+            elif rec.status != Status.CONFIRMED:
+                reason = f"{rec.status.value} 건은 발송 불가"
+            elif v in done:
+                reason = "이미 발송한 명세서"
+            elif rid in duplicates:
+                reason = "같은 받는 곳이 여러 명에게 입력됨"
+            elif not contact or len(request.form.getlist("contact_" + rid)) > 1:
+                reason = "받는 곳 형식 확인"
+            if reason:
+                reasons.append(reason)
+            else:
+                sent_n += 1
+                done[v] = True
+            entries.append({
                 "at": now, "record_id": rid, "file": rec.file, "workplace": rec.workplace,
                 "period": rec.period, "name": rec.employee.name, "birth": rec.employee.birth,
-                "channel": channel, "net": str(rec.net.value) if rec.net and rec.net.value is not None else None,
-                "result": "모의 발송 완료 (실제 전송 없음)" if ok else (
-                    "차단: 검토 요청본 — 세무사 확정본 확인 전" if key in locked else f"차단: {rec.status.value} 건은 발송 불가"),
-                "contact": "연락처 명부 미연결 — 공식 배포 ZIP 확보 후 매칭 예정",
+                "channel": channel, "net": format(rec.net.value, "f") if rec.net and rec.net.value is not None else None,
+                "result": f"차단: {reason}" if reason else "모의 발송 완료 (실제 전송 없음)",
+                "version": v, "sha": rec.file_sha, "contact": contact or "형식 확인",
                 "by": reviewer(), "confirmed_by": rec.confirmed_by,
-            }, ensure_ascii=False) + "\n")
-    if request.form.get("next"):
-        n = sum(1 for rid in ids if STATE["index"].get(rid))
-        return redirect(request.form["next"] + f"?msg={n}명 모의 발송을 기록했어요 (실제 전송 없음)")
-    return redirect(url_for("sent"))
+            })
+    msg = f"모의 발송 {sent_n}건 완료"
+    if reasons:
+        msg += f" · {len(reasons)}건 차단 (" + ", ".join(dict.fromkeys(reasons)) + ")"
+    wp, period = company or (request.form.get("wp"), request.form.get("period"))
+    if wp and period:
+        return redirect(url_for("co_send", wp=wp, period=period,
+                                msg=msg, blocked=len(reasons)))
+    return redirect(url_for("sent", msg=msg, blocked=len(reasons)))
 
 
 @app.post("/save")
 def save():
-    """선택한 파일(key) 또는 전체를 outputs/결과/<사업장>/<귀속월>/ 에 보관."""
+    """파일·회사·월을 먼저 제한한 뒤 이 저장본에서 만든 결과만 내려받게 한다."""
     _ensure()
     key = request.form.get("key")
-    if not STATE["results"]:
-        return redirect(url_for("dashboard"))
+    if key and key not in STATE["results"]:
+        abort(404)
     targets = [STATE["results"][key]] if key else list(STATE["results"].values())
     wp, period = request.form.get("wp"), request.form.get("period")
-    if wp:   # 회사 화면에서 저장: 이 회사·이 귀속월 직원만
+    if "wp" in request.form or "period" in request.form:
+        if not wp or not period:
+            abort(404)
         from dataclasses import replace
         targets = [replace(res, records=[r for r in res.records if r.workplace == wp and _pkey(r) == period])
                    for res in targets]
-        targets = [t for t in targets if t.records]
-    s = save_results(targets, OUT, _settings_for)
-    s["root"] = os.path.abspath(s["root"])
-    for f in s["folders"]:
-        f["rel"] = os.path.relpath(f["path"], ROOT)
-        f["files"] = sorted(os.listdir(f["path"]))
-        f["pdfs"] = sorted(os.listdir(os.path.join(f["path"], "명세서")))
-    return render_template("saved.html", s=s, key=key)
+        if not any(t.records for t in targets):
+            abort(404)
+    if not any(t.records for t in targets):
+        return render_template("message.html", title="저장할 급여 내역이 없어요",
+                               body="파일별 인식 결과에서 직원 명단과 귀속월을 확인해 주세요."), 422
+    try:
+        batch = save_batch(targets, OUT, _settings_for)
+    except (OSError, ValueError, RuntimeError):
+        app.logger.exception("급여 결과 보관 실패")
+        return render_template("message.html", title="결과를 저장하지 못했어요",
+                               body="기존 저장본은 유지돼요. 저장 공간과 폴더 권한을 확인하고 다시 시도해 주세요."), 503
+    return redirect(url_for("saved", batch=batch), code=303)
+
+
+def _saved_batch(batch):
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{24}", batch):
+        abort(404)
+    folder = os.path.join(os.path.abspath(OUT), "결과", batch)
+    try:
+        with open(os.path.join(folder, "저장내역.json"), encoding="utf-8") as f:
+            s = json.load(f)
+        if (not isinstance(s, dict) or not isinstance(s.get("folders"), list) or
+                os.path.getsize(os.path.join(folder, "결과.zip")) != s.get("size")):
+            abort(404)
+    except (OSError, ValueError):
+        abort(404)
+    return folder, s
+
+
+@app.get("/saved/<batch>")
+def saved(batch):
+    folder, s = _saved_batch(batch)
+    return Response(render_template("saved.html", s=s, batch=batch, path=folder),
+                    headers={"Cache-Control": "private, no-store"})
+
+
+@app.get("/saved/<batch>/download")
+def saved_zip(batch):
+    from flask import send_from_directory
+    folder, _ = _saved_batch(batch)
+    response = send_from_directory(folder, "결과.zip", as_attachment=True,
+                                   download_name=f"자버_급여_{batch[:15]}.zip", mimetype="application/zip")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @app.route("/sent")
 def sent():
-    return render_template("sent.html", log=list(reversed(read_log())))
+    _ensure()
+    current = {delivery.version(r): rid for rid, (_, r) in STATE["index"].items()}
+    log = list(reversed(read_log()))
+    if request.args.get("wp"):
+        log = [x for x in log if x["workplace"] == request.args["wp"] and
+               (not request.args.get("period") or x.get("period") == request.args["period"])]
+    blocked = sum(x["result"].startswith("차단") for x in log)
+    return render_template("sent.html", log=log, current=current, msg=request.args.get("msg"), blocked=blocked)
 
 
 @app.route("/export/<path:key>.json")
@@ -839,21 +1312,47 @@ def _memo_cands(rec):
     return [{"word": w, "value": v, "std": (lookup(w) or (None, w))[1]} for w, v in memo_candidates(rec.memo, diff)]
 
 
+def _review_revision(rec):
+    snapshot = [rec.file_sha, delivery.version(rec), rec.status.value, rec.questions, rec.delegated,
+                [a["id"] for a in rec.actions], rec.escalated]
+    return hashlib.sha256(json.dumps(snapshot, ensure_ascii=False).encode()).hexdigest()
+
+
+def _stale_review(rid):
+    return redirect(url_for("review_view", rid=rid, k="err",
+                            msg="다른 화면에서 내용이 바뀌어 반영하지 않았어요. 최신 금액과 확인할 내용을 다시 봐 주세요."))
+
+
 @app.route("/review/<rid>")
 def review_view(rid):
     _ensure()
+    if "comparison" in request.args:
+        hit = STATE["index"].get(rid)
+        if not hit or request.args["comparison"] != _review_revision(hit[1]):
+            return render_template("message.html", title="대조했던 급여가 바뀌었어요",
+                                   body="현재 회사와 귀속월을 선택한 뒤 지난달과 다시 비교해 주세요.",
+                                   resume_url=url_for("home_root", pick=1)), 409
     key, rec = STATE["index"].get(rid) or abort(404)
     res = STATE["results"][key]
     _notice_lines(rec.workplace, _pkey(rec), _co_records(rec.workplace, _pkey(rec)))   # docs/20: 저장된 고지내역 대조를 붙여 둠
     win = RV.original_window(STATE["paths"][key], rec, res.tables)
     qs = [(q, RV.classify(q)) for q in rec.questions]
-    amounts = [(f"{i.kind.value}:{i.name_raw}", i.kind.value, i.name_raw, i.name_std, i.amount) for i in rec.items] + \
+    mode = _queue_mode()
+    if mode == "office":
+        qs.sort(key=lambda x: not worklist.needs_office(rec, x[0]))
+    remaining = _review_rows(mode, rec)
+    number = next((n for n, r in enumerate(remaining, 1) if r.record_id == rid), None)
+    items = [gap.item for gap in rec.amount_gaps if gap.item] + rec.items
+    amounts = [(f"{i.kind.value}:{i.name_raw}", i.kind.value, i.name_raw, i.name_std, i.amount) for i in items] + \
         [(t, "합계", lab, lab, a) for t, lab, a in (("gross", "지급총액", rec.gross),
                                                  ("deduction_total", "공제총액", rec.deduction_total),
                                                  ("net", "실지급액", rec.net))]
     return render_template("review.html", rec=rec, key=key, res=res, win=win, qs=qs, amounts=amounts,
+                           remaining=len(remaining), position=number, more=len(remaining) > int(bool(number)),
+                           balance=worklist.check_amounts(rec),
                            legal=legal_checklist(rec), Status=Status, cands=_memo_cands(rec),
-                           std_cands=SG.candidates_for(rec),
+                           std_cands=SG.candidates_for(rec), revision=_review_revision(rec),
+                           can_remember=not rec.identity_conflicts and bool(valid_birth(rec.employee.birth, rec.period) or rec.employee.emp_no),
                            calc_items=[i for i in rec.pay_items() if i.amount.value],
                            msg=request.args.get("msg"), msgkind=request.args.get("k", ""),
                            linked=RV.linked_candidates(rec), ledger=RV.same_ledger(STATE["results"]).get(key),
@@ -873,6 +1372,8 @@ def review_act(rid):
     _ensure()
     _, rec = STATE["index"].get(rid) or abort(404)
     f = request.form
+    if "revision" in f and f["revision"] != _review_revision(rec):
+        return _stale_review(rid)
     op, reason, by = f.get("op", ""), (f.get("reason") or "").strip(), reviewer()
     before = rec.status
     scope_file = f.get("scope") == "file"
@@ -886,6 +1387,7 @@ def review_act(rid):
         if op == "set_amount":
             if not reason:
                 raise ValueError("금액을 고칠 때는 사유(예: 원본 확인, 사무소 회신)를 꼭 적어 주세요.")
+            RV.check_target(rec, f.get("target"))
             v = RV.parse_won(f.get("value"))
             STORE.add_action(op, one, {"target": f["target"], "value": str(v)}, by, reason, ctx)
         elif op == "set_workplace":
@@ -895,20 +1397,22 @@ def review_act(rid):
             STORE.add_action(op, target, {"value": v}, by, reason, ctx)
         elif op == "set_pay_date":
             v = (f.get("value") or "").strip()
-            if not re.fullmatch(r"20\d\d-\d\d-\d\d", v):
-                raise ValueError("지급일을 YYYY-MM-DD로 입력해 주세요.")
+            if not calendar_date(v):
+                raise ValueError("지급일을 달력에 있는 날짜로 입력해 주세요. 예시 2026-08-25")
             if scope_file:
                 target = {"file": rec.file, "only_missing": True, "sha": sha}
             STORE.add_action(op, target, {"value": v}, by, reason, ctx)
         elif op == "set_period":
             v = (f.get("value") or "").strip()
-            if not re.fullmatch(r"20\d\d-\d\d", v):
-                raise ValueError("귀속월을 YYYY-MM으로 입력해 주세요.")
+            if not calendar_date(v + "-01"):
+                raise ValueError("귀속월을 1월부터 12월 사이로 입력해 주세요. 예시 2026-08")
             STORE.add_action(op, target, {"value": v}, by, reason, ctx)
         elif op == "set_birth":
+            if "생년월일" in rec.identity_conflicts:
+                raise ValueError("원본의 생년월일이 서로 달라요. 작성처에서 수정한 파일로 교체해 주세요.")
             v = (f.get("value") or "").strip()
-            if not re.fullmatch(r"(19|20)\d\d-\d\d-\d\d", v):
-                raise ValueError("생년월일을 YYYY-MM-DD로 입력해 주세요.")
+            if not valid_birth(v, rec.period):
+                raise ValueError("생년월일을 확인해 주세요. 달력에 있는 날짜이고 귀속월보다 늦지 않아야 해요.")
             STORE.add_action(op, one, {"value": v}, by, reason, ctx)
         elif op == "set_weekly":
             h = RV.parse_hours(f.get("value"))
@@ -920,7 +1424,10 @@ def review_act(rid):
                 raise ValueError("시급을 확인해 주세요.")
             if f.get("rule") == "on":
                 e = rec.employee
-                params = {"workplace": rec.workplace, "name": e.name, "birth": e.birth or "", "hours": str(h)}
+                birth = e.birth if valid_birth(e.birth, rec.period) else ""
+                if not (birth or e.emp_no):
+                    raise ValueError("생년월일 또는 사번이 있어야 다음 달에도 적용할 수 있어요. 이번 달만 입력해 주세요.")
+                params = {"workplace": rec.workplace, "name": e.name, "birth": birth, "emp_no": e.emp_no or "", "hours": str(h)}
                 if rate is not None:
                     params["rate"] = str(rate)
                 r = STORE.add_rule("weekly_hours", params, by, reason or "근로계약서 주 소정근로시간", ctx)
@@ -939,15 +1446,17 @@ def review_act(rid):
             k = f.get("key")
             if k not in ("연장시간", "야간시간", "휴일시간", "근로시간", "근무일수"):
                 abort(400)
-            h = RV.parse_hours(f.get("value"))
+            h = RV.parse_hours(f.get("value"), days=k == "근무일수")
             STORE.add_action("set_att", one, {"key": k, "value": str(h)}, by, reason, ctx)
         elif op == "set_calc_basis":
+            RV.check_target(rec, f.get("item"), pay_only=True)
             text = (f.get("text") or "").strip()
             if len(text) < 4:
                 raise ValueError("계산방법을 적어 주세요 (예: 월 기본급 ÷ 30일 × 근무일수).")
             STORE.add_action(op, one, {"item": f["item"], "text": text}, by, reason, ctx)
         elif op == "set_item_std":
             std, key = f.get("std"), f.get("item", "")
+            RV.check_target(rec, key, pay_only=True)
             if std not in STD_ITEMS or STD_ITEMS[std].kind != "지급":
                 raise ValueError("표준 항목을 하나 골라 주세요.")
             entry = next((e for e in SG.candidates_for(rec).values() if e["item_key"] == key), None)
@@ -979,9 +1488,17 @@ def review_act(rid):
             picks = f.getlist("pick")
             if not picks:
                 raise ValueError("반영할 후보를 하나 이상 골라 주세요.")
+            # 입력을 모두 대조하고 나서 한 번에 반영한다. 과거 화면의 합계로 덮어쓰지 않는다.
+            current = {str(i): c for i, c in enumerate(RV.linked_candidates(rec))}
+            if len(set(picks)) != len(picks):
+                return _stale_review(rid)
+            for i in picks:
+                if (i not in current or f.get(f"t{i}") != current[i]["target"]
+                        or RV.parse_won(f.get(f"v{i}")) != current[i]["new"]):
+                    return _stale_review(rid)
             group = hashlib.sha1(f"{rid}{dt.datetime.now()}".encode()).hexdigest()[:6]
             for i in picks:
-                t, v = f.get(f"t{i}"), RV.parse_won(f.get(f"v{i}"))
+                t, v = current[i]["target"], current[i]["new"]
                 STORE.add_action("set_amount", one, {"target": t, "value": str(v), "group": group}, by,
                                  reason or "고친 금액에 맞춘 연동 재계산", ctx)
             extra = f" · 연동 후보 {len(picks)}건 반영"
@@ -991,7 +1508,16 @@ def review_act(rid):
                 raise ValueError("이 사유는 확인 처리로 닫을 수 없어요. 값을 넣거나 금액을 고쳐야 풀립니다.")
             if not reason:
                 raise ValueError("확인 처리에는 근거(예: 사무소 회신 내용)를 꼭 적어 주세요.")
-            STORE.add_action("ack", target, {"code": code}, by, reason, ctx)
+            questions = [q for q in rec.questions if RV.classify(q).code == code]
+            question = f.get("question") or (questions[0] if len(questions) == 1 else None)
+            if question not in questions:
+                return _stale_review(rid)
+            if scope_file and code == "other":
+                raise ValueError("기타 사유는 같은 직원의 질문도 하나씩 대조한 뒤 확인해 주세요.")
+            if scope_file and code == "formula_link":
+                raise ValueError("다른 직원을 참조한 수식은 직원별로 각 칸의 근거를 확인해 주세요.")
+            args = {"code": code} if scope_file else {"code": code, "question": question}
+            STORE.add_action("ack", target, args, by, reason, ctx)
         else:
             abort(400)
     except ValueError as e:
@@ -1006,6 +1532,9 @@ def review_act(rid):
 def review_undo(rid, aid):
     _ensure()
     _, rec = STATE["index"].get(rid) or abort(404)
+    if (("revision" in request.form and request.form["revision"] != _review_revision(rec))
+            or not any(a["id"] == aid for a in rec.actions)):
+        return _stale_review(rid)
     before = rec.status
     STORE.undo_action(aid, reviewer())
     load_all()
@@ -1014,20 +1543,36 @@ def review_undo(rid, aid):
                             k="ok" if rec2.status == Status.CONFIRMED else "hold"))
 
 
+def _review_rows(mode, current):
+    records = (r for _, r in STATE["index"].values())
+    if mode:
+        return worklist.review_queue(records, STATE.get("file_scope", {}), office=mode == "office")
+    wp, period = ((current.workplace, _pkey(current)) if current else (_cookie("co_wp"), _cookie("co_period")))
+    local = [r for r in records if r.status == Status.REVIEW
+             and (not wp or (r.workplace, _pkey(r)) == (wp, period))]
+    return sorted(local, key=lambda r: (any(worklist.needs_office(r, q) for q in r.questions), r.file, r.record_id))
+
+
 @app.route("/next-review")
 def next_review():
-    """보류 건을 차례로 연다: 담당자가 바로 풀 수 있는 것 먼저, 사무소 회신이 필요한 것은 뒤로."""
+    """대리인은 거래처 간 이동, 회사 단위 검토는 현재 사업장과 귀속월 내에서 이동."""
     _ensure()
+    mode = _queue_mode()
     after = request.args.get("after")
-    wp, period = _cookie("co_wp"), _cookie("co_period")
-    recs = [r for res in STATE["results"].values() for r in res.records if r.status == Status.REVIEW
-            and (not wp or (r.workplace == wp and _pkey(r) == period))]
-    recs.sort(key=lambda r: (any(RV.classify(q).owner == RV.OWNER_OFFICE for q in r.questions), r.file, r.record_id))
-    ids = [r.record_id for r in recs]
-    if not ids:
+    current = STATE["index"].get(after, (None, None))[1]
+    rows = _review_rows(mode, current)
+    if not rows:
         return redirect(url_for("dashboard"))
-    nxt = ids[(ids.index(after) + 1) % len(ids)] if after in ids else ids[0]
-    return redirect(url_for("review_view", rid=nxt))
+    if mode and current:
+        cursor = worklist.queue_key(current)
+        if request.args.get("direction") == "prev":
+            nxt = next((r for r in reversed(rows) if worklist.queue_key(r) < cursor), rows[-1])
+        else:
+            nxt = next((r for r in rows if worklist.queue_key(r) > cursor), rows[0])
+    else:
+        pos = next((i for i, r in enumerate(rows) if r.record_id == after), -1)
+        nxt = rows[(pos + 1) % len(rows)]
+    return redirect(url_for("review_view", rid=nxt.record_id))
 
 
 @app.route("/rules")
@@ -1083,7 +1628,7 @@ def inquiry_send(key):
     return redirect(url_for("inquiry", key=key))
 
 
-@app.route("/settings/<path:workplace>", methods=["GET", "POST"])
+@app.route("/settings/<company:workplace>", methods=["GET", "POST"])
 def settings(workplace):
     _ensure()
     if request.method == "POST":
@@ -1096,13 +1641,19 @@ def settings(workplace):
         for b in ("show_dept", "show_pay_date_top", "show_attendance_always"):
             vals[b] = f.get(b) == "on"
         up = request.files.get("logo")
-        if up and up.filename:
+        if up and up.filename and f.get("remove_logo") != "on":
             ext = os.path.splitext(up.filename)[1].lower()
             if ext not in (".png", ".jpg", ".jpeg"):
                 return render_template("message.html", title="로고 형식", body="로고는 png·jpg만 올릴 수 있어요."), 400
+            try:
+                png = logo_png(up.stream)
+            except ValueError:
+                return render_template("message.html", title="로고 확인",
+                                       body="이미지를 읽지 못했어요. 1,600만 화소 이하의 PNG나 JPG를 선택해 주세요. 기존 설정은 유지했어요."), 400
             os.makedirs(STORE.logo_dir, exist_ok=True)
-            name = hashlib.sha1(workplace.encode()).hexdigest()[:10] + ext
-            up.save(os.path.join(STORE.logo_dir, name))
+            name = hashlib.sha256(workplace.encode() + png).hexdigest()[:24] + ".png"
+            with open(os.path.join(STORE.logo_dir, name), "wb") as f_logo:
+                f_logo.write(png)
             vals["logo"] = name
         if f.get("remove_logo") == "on":
             vals["logo"] = ""

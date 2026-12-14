@@ -79,6 +79,9 @@ def load_xls(path):
     book = xlrd.open_workbook(path)
     grids = []
     for sh in book.sheets():
+        if getattr(sh, "visibility", 0):
+            grids.append(Grid(fname, sh.name, kind="xlsx", hidden_sheet=True))
+            continue
         g = Grid(fname, sh.name, kind="xlsx", nrows=sh.nrows, ncols=sh.ncols)
         for r in range(sh.nrows):
             for c in range(sh.ncols):
