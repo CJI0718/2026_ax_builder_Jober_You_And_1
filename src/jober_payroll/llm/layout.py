@@ -466,6 +466,7 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
     codes = {v: _unverified_codes(views[v], spec) if not rule else [] for v in spec["views"]}
     for vid in spec["views"]:
         fields = _fields_with_context(views[vid], spec)
+        shared_amounts = not rule and any(f["role"] in MONEY and f.get("part") is not None for f in fields)
         _unique_labels(fields)
         with header_overrides(_overrides(fields)):
             flat = flatten(views[vid], {**spec, "fields": fields}, vid)
@@ -488,6 +489,8 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
                     rec.questions.append(f"금액이 있는데 직원으로 읽지 않은 줄이 있음 ({', '.join(map(str, seen[:5]))}행) — 빠진 직원인지 확인")
                 if proof:
                     rec.notes.append(proof)
+                if shared_amounts:
+                    rec.questions.append("한 칸에 여러 값이 있음 — 금액 합이 맞아도 각 금액의 항목과 순서가 원본과 같은지 확인")
                 if codes[vid]:
                     rec.questions.append("원본 코드에 항목명 범례가 없음 (" + ", ".join(codes[vid][:8])
                                          + ") — 합계가 일치해도 코드별 지급·공제 항목명을 작성처와 대조 필요")

@@ -445,6 +445,25 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
         assert page.locator(".orig td.current").inner_text()
         snap("pt-date-proof")
         page.set_viewport_size({"width": 1366, "height": 900})
+        team = ROOT / "data" / "test_ledgers_20261214" / "엔진입력_8종"
+        if team.is_dir():
+            page.goto(base + "/admin")
+            with page.expect_navigation(timeout=30000):
+                page.locator('input[type="file"]').first.set_input_files(next(team.glob("02_*.xlsx")))
+            page.goto(base + "/admin")
+            page.locator(".client-row").filter(has_text="(주)서초디자인랩").get_by_role(
+                "link", name="파일 1개", exact=True).click()
+            page.get_by_role("link", name="읽은 칸과 금액 보기").first.click()
+            assert not any(text in page.locator(".orig").inner_text() for text in ("880415-1", "110-382-****12"))
+            for k, v in [("국민연금", "195,750"), ("건강보험", "154,210")]:
+                page.locator(f'.vals a[data-item="{k} · {v}원"]').click()
+                assert page.locator(".orig td.current").inner_text() == "195,750 / 154,210"
+                assert f"{k} · {v}원" in page.locator("#cell-note").inner_text()
+                snap("pt-paired-" + ("pension" if k == "국민연금" else "insurance"))
+                page.get_by_role("button", name="읽은 값으로 돌아가기").click()
+                assert page.locator(".vals a:focus").get_attribute("data-item") == f"{k} · {v}원"
+                page.set_viewport_size({"width": 360, "height": 800})
+            page.set_viewport_size({"width": 1366, "height": 900})
         page.goto(base + "/admin")
         name = "봄/가을 #1 & 공방"
         pair = [{"name": f"본점{m}.csv", "mimeType": "text/csv",

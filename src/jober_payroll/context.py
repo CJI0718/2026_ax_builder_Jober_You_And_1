@@ -22,15 +22,16 @@ def _ym(y, m):
 
 _PERIOD_BEFORE = re.compile(r"귀속\s*(?:연월|년월|월)?\s*[:：]?\s*(20\d{2})(?:\s*[-./년]\s*|(?=\d{2}(?!\d)))(\d{1,2})(?!\d)")
 _PERIOD_AFTER = re.compile(r"(?<!\d)(20\d{2})\s*[-./년]\s*(\d{1,2})(?!\d)\s*월?\s*(?:분\s*)?귀속(?!\s*(?:년월|연월|월)?\s*(?:[:：]|20\d{2}))")
-_WORKPLACE = re.compile(r"(?:회사명|사업장명|상호)\s*[:：]\s*([^\]\|:：]+?)"
-                        r"(?=\s*(?:\]|\||$)|\s+(?:귀속|급여\s*귀속|임금|지급|작성|사업장명|회사명|상호|\[))")
+_WORKPLACE = re.compile(r"(?:회사명|사업장명|(?<![가-힣])사업장|상호)\s*[:：]\s*([^\]\|:：]+?)"
+                        r"(?=\s*(?:\]|\||$)|\s+(?:귀속|급여\s*귀속|임금|지급|작성|사업장명?|회사명|상호|\[))")
+_REGISTRATION = re.compile(r"\s*\(\s*\d{3}-\d{2}-\d{5}\s*\)$")
 _FULL_DATE = r"20\d{2}(?:\d{4}|\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2})(?!\d)\s*일?"
 _PAY_BEFORE = re.compile(r"(?:임금\s*지급일자?|지급일자?|급여일)\s*[:：]?\s*(" + _FULL_DATE + r")")
 _PAY_AFTER = re.compile(r"(?<!\d)(" + _FULL_DATE + r")\s*지급(?![일액])")
 _NON_PERIOD = re.compile(
     r"(?:지급일자?|급여일|작성일자?|출력일자?)\s*[:：]?\s*(?:" + _FULL_DATE + r"|20\d{2}\s*년\s*\d{1,2}\s*월)"
     r"|(?<!\d)(?:" + _FULL_DATE + r"|20\d{2}\s*년\s*\d{1,2}\s*월)\s*(?:지급(?![일액대])|작성|출력)")
-_FIELD = re.compile(r"(?:사업장명|회사명|상호|(?:급여\s*)?귀속(?:연월|년월|월)?|(?:임금)?지급일자?|급여일|(?:금액\s*)?단위)\s*[:：]?")
+_FIELD = re.compile(r"(?:사업장명?|회사명|상호|(?:급여\s*)?귀속(?:연월|년월|월)?|(?:임금)?지급일자?|급여일|(?:금액\s*)?단위)\s*[:：]?")
 
 
 def title_fields(values):
@@ -250,6 +251,11 @@ def find_unit(texts):
     return 1, None
 
 
+def missing_workplace(name):
+    """회사 이름 앞의 법인 표기 (주), (유) 등과 빈칸을 나타내는 괄호 문구를 구별한다."""
+    return not name or bool(re.fullmatch(r"\([^()]*\)", name.strip()))
+
+
 def find_workplace(texts, fname):
     explicit = {}
     for label, t in texts:
@@ -259,7 +265,8 @@ def find_workplace(texts, fname):
     if len(explicit) > 1:
         return "(사업장명 확인 필요)", _conflict("사업장명", explicit)
     if explicit:
-        return next(iter(explicit.items()))
+        name, location = next(iter(explicit.items()))
+        return _REGISTRATION.sub("", name).strip() or "(사업장명 확인 필요)", location
     for label, t in texts:
         m = re.match(r"^\s*([^\d\s(\[]{2,}(?:\s[^\d\s(\[]{1,6}점)?)\s+(?:20\d{2}|\d{1,2}월|급여)", t)
         if m and not re.search(r"급여|임금|명세", m.group(1)):

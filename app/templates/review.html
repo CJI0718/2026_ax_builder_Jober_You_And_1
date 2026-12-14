@@ -89,7 +89,8 @@
           <button class="btn small">고치기</button>
         </form></details>
         {% if a.edit %}<div class="src">원본 {{ a.edit.orig|won }} → {{ a.edit.by }} · {{ a.edit.reason }}</div>{% endif %}</td>
-      <td class="small src">{% if win and a.source in win.positions %}<a class="cell-link" href="#{{ win.positions[a.source] }}" aria-label="{{ raw }} 원본 {{ a.source.label() }}">{{ a.source.label() }}</a>{% else %}{{ a.source.label() }}{% endif %}{% if a.note and not a.edit %} · {{ a.note }}{% endif %}</td>
+      <td class="small src">{% if win and a.source in win.positions %}<a class="cell-link" href="#{{ win.positions[a.source] }}" aria-label="{{ raw }} 원본 {{ a.source.label() }}"
+        {% if a.source in win.shared %}data-item="{{ raw }} · {{ (a.edit.orig if a.edit else a.value)|won }}원"{% endif %}>{{ a.source.label() }}</a>{% else %}{{ a.source.label() }}{% endif %}{% if a.note and not a.edit %} · {{ a.note }}{% endif %}</td>
     </tr>{% endif %}{% endfor %}
     </tbody>
   </table></div>

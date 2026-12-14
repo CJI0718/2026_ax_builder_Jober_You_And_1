@@ -11,6 +11,7 @@ import bench_suite as bench
 @pytest.mark.parametrize("family,extra,expected,broken", [
     ("book", {}, "normal", {"read": 2}),
     ("csv", {}, "normal", {"wrong_confirmed": 1}),
+    ("paired", {"scenario": "세 값"}, "normal", {"confirmed": 1}),
     ("column", {"matched_view": 3, "errors": 0}, "normal", {"matched_view": 2}),
     ("agent", {"fault": "연결끊김"}, "normal", {"error": "ConnectionError"}),
     ("agent", {"target": 0, "read": 0, "exact": 0, "fault": "후보없음"}, "abstain", {"read": 1}),

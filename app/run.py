@@ -41,6 +41,7 @@ from jober_payroll import offices as OF  # noqa: E402
 from jober_payroll import delivery  # noqa: E402
 from jober_payroll.send_history import HistoryError, SendHistory  # noqa: E402
 from jober_payroll.comparison import repeated_rows  # noqa: E402
+from jober_payroll.context import missing_workplace  # noqa: E402
 from jober_payroll import review as RV  # noqa: E402
 from jober_payroll import suggest as SG  # noqa: E402
 from jober_payroll.headers import norm as hnorm  # noqa: E402
@@ -360,10 +361,10 @@ def home_root():
     if last in cos and not request.args.get("pick"):
         p = _cookie("co_period")
         return redirect(url_for("co_home", wp=last, period=p if p in cos[last]["periods"] else cos[last]["periods"][-1]))
-    rows = sorted(cos.items(), key=lambda kv: (kv[0].startswith("("), kv[0]))
+    rows = sorted(cos.items(), key=lambda kv: (missing_workplace(kv[0]), kv[0]))
     # 전에 보던 회사가 있는데 파일이 하나도 없다 = 파일을 뺐거나 서버가 다시 켜지며 지워짐 (처음 상태로 버튼은 쿠키도 지운다)
     return render_template("picker.html", rows=rows, msg=request.args.get("msg"), unread=_unread(), has_demo=bool(_mobile.demo_files()),
-                           lost=last if last and not STATE["results"] else None)
+                           missing_workplace=missing_workplace, lost=last if last and not STATE["results"] else None)
 
 
 @app.route("/c/<company:wp>/<period>/")

@@ -13,7 +13,10 @@ if (cellNote) {
       cell.classList.add('current');
       link.closest('tr, .att-item').classList.add('current');
       cell.closest('.origwrap').after(cellNote);
-      cellNote.querySelector('span').textContent = cell.title + ' · ' + link.textContent + ' · ' + (cell.textContent || '빈칸');
+      const origin = link.textContent + ' · ' + (cell.textContent || '빈칸');
+      cellNote.querySelector('span').textContent = link.dataset.item
+        ? link.dataset.item + '  |  원본 한 칸에 여러 항목이 있어요. ' + origin
+        : cell.title + ' · ' + origin;
       cellNote.hidden = false;
       cell.scrollIntoView({block: 'center', inline: 'center'});
       back.focus({preventScroll: true});

@@ -169,6 +169,126 @@ def _stacked(g, vid):
                                f"직원별 {height}행 블록이 같은 배치로 반복됨", h)
 
 
+_BLOCK_META = {"주민앞자리", "지급은행", "계좌번호", "부양가족", "정산내역", "확인"}
+_BLOCK_TERMS = {"입사일자": (H.ID, "입사일"), "직무수당": (H.PAY, "직책수당"),
+                "차량보조": (H.PAY, "자가운전보조금")}
+
+
+def _block_fields(g, h, height):
+    """헤더의 각 줄을 같은 순서의 직원 행과 연결한다. 계좌와 주민번호는 옮기지 않는다."""
+    from .llm.layout import tokens
+    fields, meta = [], set()
+    for dr in range(height):
+        row = g.row_values(h + dr)
+        if not row:
+            return
+        for c, v in row:
+            if not isinstance(v, str) or c in g.hidden_cols:
+                return
+            if H.norm(v) in _BLOCK_META:
+                meta.add((dr, c))
+                continue
+            parts = tokens(v)
+            if len(parts) > 4:
+                return
+            side = None
+            for i, label in enumerate(parts):
+                hit = _BLOCK_TERMS.get(H.norm(label))
+                if hit is None and H.how(label) == "사전":
+                    hit = H.lookup(label)
+                if not hit or hit[0] not in _ROLES:
+                    return
+                f = _field(label, dr, c, hit)
+                if len(parts) > 1:
+                    if hit[0] not in (H.PAY, H.DED) or (side and side != hit[0]):
+                        return
+                    side = hit[0]
+                    f["part"] = i
+                fields.append(f)
+    if any("part" in f for f in fields) and _complete(fields):
+        return fields, meta
+
+
+def _paired(g, vid):
+    """같은 칸 안의 순서는 합계로 확인할 수 없으므로 인쇄된 헤더와 값의 개수를 모두 대조한다."""
+    from .extract import _is_name
+    from .llm.layout import tokens
+    if g.uncached or g.hidden_rows or g.ncols > 256:
+        return
+    for h in range(1, min(30, g.nrows) + 1):
+        if not any(H.lookup(v) == (H.ID, "성명") for _, v in g.row_values(h)):
+            continue
+        for height in range(2, 6):
+            result = _block_fields(g, h, height)
+            if not result:
+                continue
+            fields, meta = result
+            name = next(f for f in fields if f["std"] == "성명")
+            keys = [f for f in fields if f["std"] in ("사번", "생년월일")]
+            shared = Counter((f["dr"], f["c"]) for f in fields if "part" in f)
+            used = {(f["dr"], f["c"]) for f in fields} | meta
+            first = h + height
+            starts, seen = [], set()
+            for top in range(first, g.nrows + 1, height):
+                if not _is_name(g.get(top, name["c"])):
+                    break
+                key = tuple(g.get(top + f["dr"], f["c"]) for f in keys)
+                if not all(key) or key in seen:
+                    break
+                seen.add(key)
+                if any((dr, c) not in used for dr in range(height) for c, _ in g.row_values(top + dr)):
+                    break
+                for (dr, c), n in shared.items():
+                    pieces = tokens(g.get(top + dr, c))
+                    if len(pieces) != n or any(parse_amount(t, dash_is_zero=True).value is None for t in pieces):
+                        break
+                else:
+                    starts.append(top)
+                    continue
+                break
+            if len(starts) < 2:
+                continue
+            end = starts[-1] + height
+            if end <= g.nrows:
+                # 합계 블록 하나만 허용한다. 세 합계 외의 숫자나 다른 직원이 있으면 중단한다.
+                if (end + height <= g.nrows or not any(re.fullmatch(r"(?:총|합)\s*계\s*(?:\(\s*총?\s*\d+\s*명\s*\))?",
+                        str(v).strip()) for _, v in g.row_values(end))):
+                    continue
+                coords = {(end + f["dr"], f["c"]) for f in fields if f["role"] in _TOTALS}
+                if any((r, c) not in coords and not re.fullmatch(r".*(?:합\s*계|총\s*계).*", str(v))
+                       for r in range(end, g.nrows + 1) for c, v in g.row_values(r)):
+                    continue
+                if any(parse_amount(g.get(r, c)).value is None for r, c in coords):
+                    continue
+            spec = {"views": [vid], "first_data_row": first, "block_height": height, "fields": fields}
+            return Pattern("한 칸 여러 금액", spec, starts, f"원본 {g.sheet} {h}~{first - 1}행의 항목 순서대로 "
+                           f"직원별 {height}행에서 {len(shared)}개 칸의 금액을 나누어 읽음", h)
+
+
+def _printed_parts(g, spec, vid):
+    """모델이 같은 셀의 순서를 뒤집었을 때만 인쇄 순서를 복원한다. 직원 범위는 바꾸지 않는다."""
+    pat = _paired(g, vid)
+    if not pat or pat.spec["block_height"] != spec["block_height"]:
+        return spec, None
+    starts = spec.get("start_rows")
+    if isinstance(starts, dict):
+        starts = starts[vid]
+    if (starts and starts != pat.starts) or (not starts and spec["first_data_row"] != pat.starts[0]):
+        return spec, None
+
+    def key(f):
+        return f["dr"], f["c"], f["role"], f.get("std")
+
+    order = {key(f): f for f in pat.spec["fields"] if "part" in f}
+    shared = [f for f in spec["fields"] if f.get("part") is not None]
+    if len(shared) != len(order) or set(map(key, shared)) != set(order):
+        return spec, None
+    if all(order[key(f)]["part"] == f["part"] and order[key(f)]["label"] == f["label"] for f in shared):
+        return spec, None
+    fields = [order[key(f)] if f.get("part") is not None else f for f in spec["fields"]]
+    return {**spec, "fields": fields}, pat.note + " · 원본 헤더에 따라 같은 칸의 항목 순서를 바로잡음"
+
+
 def identify(g, vid):
     if g.kind not in ("xlsx", "csv", "xls") or g.ncols > 256 or g.nrows < 4:
         return
@@ -214,8 +334,10 @@ def refine(spec, views):
         return spec, None
     fields = spec["fields"]
     proposal = next(f for f in fields if f.get("std") == "성명" and f["role"] == H.ID)
-    if proposal["dr"] or any(f.get("part") is not None for f in fields):
+    if proposal["dr"]:
         return spec, None
+    if any(f.get("part") is not None for f in fields):
+        return _printed_parts(g, spec, vid)
     pat = identify(g, vid)
     if not pat or pat.starts[0] != spec.get("first_data_row"):
         return _printed_headers(g, spec)
@@ -257,14 +379,18 @@ def recover(path, res):
 
 
 def _recover_one(g, res):
-    if res.records and not all(any(q.startswith(("직원 한 명이 2줄보다 긴 블록", "둘째 줄의 금액 항목"))
-                                   for q in r.questions) for r in res.records):
-        return False
     from .llm import layout
     from .extract import TableInfo
     from .verify import run_checks
     vid = "grid:" + g.sheet
-    pat = identify(g, vid) or _stacked(g, vid)
+    if all(any(q.startswith(("직원 한 명이 2줄보다 긴 블록", "둘째 줄의 금액 항목"))
+               for q in r.questions) for r in res.records):
+        pat = identify(g, vid) or _paired(g, vid) or _stacked(g, vid)
+    elif all(any(a is None or a.value is None for a in (r.gross, r.deduction_total, r.net))
+             for r in res.records):
+        pat = _paired(g, vid)
+    else:
+        return False
     if not pat:
         return False
     try:
@@ -287,7 +413,7 @@ def _recover_one(g, res):
             return False
         r.checks.clear()
         r.notes.append(pat.note)
-        if pat.label == "다단 급여대장":
+        if pat.label in ("다단 급여대장", "한 칸 여러 금액"):
             r.questions.append(f"여러 줄 급여대장 배치 확인 — {pat.note}. 지급·공제와 합계가 같은 직원의 값인지 확인")
         if not (r.employee.birth or r.employee.emp_no):
             r.questions.append("새 양식에서 생년월일·사번을 읽지 못함 — 동명이인 여부와 식별 정보 확인")

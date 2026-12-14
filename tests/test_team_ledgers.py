@@ -81,6 +81,30 @@ def test_layouts_with_irregular_blocks_and_shared_cells(k, n):
                 or i.amount.value == 0
 
 
+def test_02_offline_recovery_with_shared_cells(monkeypatch):
+    from jober_payroll import pipeline, review
+    monkeypatch.setenv("JOBER_LLM", "0")
+    res = pipeline.process_file(path("02"))
+    pipeline.finish([res])
+    assert len(res.records) == 4
+    want = truth()["02"]
+    for r in res.records:
+        assert r.layout == "한 칸 여러 금액"
+        assert r.workplace == "(주)서초디자인랩" and not r.employee.birth
+        assert (r.employee.name, (r.gross.value, r.deduction_total.value, r.net.value)) == want[r.employee.emp_no]
+        assert r.status == Status.REVIEW and not any(q.startswith("사업장명") for q in r.questions)
+        assert len(r.checks) >= 3 and all(c.ok for c in r.checks)
+        window = review.original_window(path("02"), r, res.tables)
+        assert len(window["shared"]) == 3
+        assert [rr["r"] for rr in window["rows"] if not rr["is_rec"]] == [4, 5, 6]
+        assert all(i.amount.source in window["positions"] for i in r.items)
+        assert sum(c["v"] == "가림" for rr in window["rows"] for c in rr["cells"]) >= 3
+    r = res.records[2]
+    amount = next(i.amount for i in r.items if i.name_std == "건강보험")
+    assert amount.value == 108120 and amount.source.cell == "D15"
+    assert "정산 -12,000 포함" in amount.source.raw_text
+
+
 def test_08_income_types_and_hidden_row():
     ap = L.apply(spec("08"), V.views(path("08")))
     kinds = {r.employee.emp_no: r.income_type for r in ap.records}

@@ -26,6 +26,7 @@ from decimal import Decimal
 
 from .headers import lookup, norm
 from .normalize import valid_birth
+from .context import missing_workplace
 from .schema import Amount, IncomeType, ItemKind, LineItem, PayrollRecord, SourceRef, Status
 from .verify import hours_text, legal_checklist, memo_candidates, won
 
@@ -392,7 +393,7 @@ def _apply_op(rec: PayrollRecord, a: dict) -> bool:
     op, args, by = a["op"], a["args"], a["by"]
     tag = f"담당자 {by} · {a['at'][:16].replace('T', ' ')}" + (f" · {a['reason']}" if a["reason"] else "")
     if op == "set_workplace":
-        if rec.workplace_source and not rec.workplace.startswith("("):
+        if rec.workplace_source and not missing_workplace(rec.workplace):
             return False
         rec.workplace, rec.workplace_source = args["value"], f"담당자 지정 ({tag})"
     elif op == "set_pay_date":
@@ -774,10 +775,13 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
     """레코드 값이 나온 원본 칸 주변을 표로 잘라 준다. 읽은 칸은 표시, 같은 행인데 읽지 않은 숫자 칸도 표시."""
     if not os.path.exists(path) or rec.row_source is None:
         return None
-    want = {}
+    want, shared = {}, {}
     for i in rec.items:
         if not i.synthetic or i.amount.source.sheet or i.amount.source.page:
-            want.setdefault(i.amount.source, f"{i.kind.value} · {i.name_std or i.name_raw}")
+            label = f"{i.kind.value} · {i.name_std or i.name_raw}"
+            labels = shared.setdefault(i.amount.source, [])
+            labels.append(label)
+            want[i.amount.source] = " / ".join(labels)
     for label, a in (("지급총액", rec.gross), ("공제총액", rec.deduction_total), ("실지급액", rec.net)):
         if a is not None:
             want.setdefault(a.source, label)
@@ -826,6 +830,7 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
     rows = {r for r, _ in hits}
     cols = {c for _, c in hits}
     transposed = rec.layout == "전치형" or len(rows) > len(cols) * 2
+    masked = set()
     if transposed:
         rset = list(range(min(rows), max(rows) + 1))
         if rec.layout == "전치형":
@@ -844,8 +849,12 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
         if hrow:
             # 2단 헤더는 윗줄(그룹)·아랫줄(항목) 위치가 표마다 달라 앞뒤 한 줄씩 보되, 비어 있지 않은 줄만
             header_end = hrow + 1
-            if rec.layout == "다단 급여대장":
+            if rec.layout in ("다단 급여대장", "한 칸 여러 금액"):
                 header_end = hrow + max(rows) - rmin
+            if rec.layout == "한 칸 여러 금액":
+                # 한 열에 금액과 다른 직원 정보가 번갈아 있다. 원본 파일은 그대로 두고 미리보기에서만 가린다.
+                masked = {(r, c) for r in rows for c, v in grid.row_values(hrow + r - rmin)
+                          if norm(v) in ("주민앞자리", "부양가족", "계좌번호", "지급은행")}
             extra = {h for h in range(hrow - 1, header_end + 1) if 0 < h < rmin and grid.row_values(h)}
         rset = sorted(rows | extra)
         cset = list(range(min(cols), max(cols) + 1))
@@ -858,6 +867,8 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
             v = grid.get(r, c)
             lab = hits.get((r, c))
             state = "hit" if lab else ""
+            if (r, c) in masked and v is not None and not lab:
+                v, lab = "가림", "금액 대조에 필요하지 않은 개인 정보"
             if not lab and r in rec_rows and not transposed and isinstance(v, (int, float, Decimal)) and v:
                 state, lab = "unread", "이 숫자 칸은 데이터에 넣지 않았어요"
                 unread += 1
@@ -866,7 +877,7 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
     positions = {ref: f"cell-{r}-{c}" for ref, (r, c) in refs.items()}
     aux = _attendance_row(grids, rec, positions)
     return {"sheet": grid.sheet, "kind": grid.kind, "cols": [_col_name(grid, c) for c in cset], "rows": out_rows,
-            "positions": positions, "aux": aux,
+            "positions": positions, "aux": aux, "shared": {ref for ref, labels in shared.items() if len(labels) > 1},
             "transposed": transposed, "unread": unread}
 
 

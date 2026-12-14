@@ -12,6 +12,7 @@ from math import floor
 
 from .headers import FIXED_ALLOWANCES
 from .normalize import calendar_date, valid_birth
+from .context import missing_workplace
 from .schema import Check, IncomeType, ItemKind, PayrollRecord, Status
 
 _EVID = "코드 재현 일치 — 산식 결과가 원본 금액({src})과 같음"
@@ -339,7 +340,7 @@ def judge(rec: PayrollRecord, same_name_count: int = 1):
     elif not rec.pay_date:
         rec.questions.append(rec.pay_date_source if (rec.pay_date_source or "").startswith("임금지급일 근거")
                              else "임금지급일 근거가 원본에 없음 (법정 기재사항 2)")
-    if rec.workplace_source == "" or rec.workplace.startswith("("):
+    if not rec.workplace_source or missing_workplace(rec.workplace):
         rec.questions.append(rec.workplace_source if (rec.workplace_source or "").startswith("사업장명 근거")
                              else "사업장명 근거가 원본에 없음 — 담당자가 지정 필요")
     for i in rec.deduction_items():
