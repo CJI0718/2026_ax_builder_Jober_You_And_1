@@ -15,9 +15,11 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "outputs" / "final"
 BACKUP = "PT_오프라인_시연.html"
+SEASON = "PT_2027_오프라인_시연.html"
 NAME = "자버_급여_PT"
 GUIDE = "docs/28_PT_리허설.md"
-FIXED = {"PT.cmd", "requirements.txt", GUIDE, "data/demo/README.md", "src/jober_payroll/ocr_win.ps1",
+FIXED = {"PT.cmd", "PT-2027.cmd", "requirements.txt", GUIDE, "docs/27_최종시연_대본.md",
+         "data/demo/README.md", "src/jober_payroll/ocr_win.ps1", "scripts/check_season.py",
          "scripts/pt.py", "scripts/pt_lab.py", "scripts/pt_backup.py",
          "scripts/pt_backup.html", "scripts/check_demo.py", "scripts/check_samples.py"}
 TEAM = "data/test_ledgers_20261214/엔진입력_8종/"
@@ -30,13 +32,15 @@ def include(name):
         return False
     if name in FIXED:
         return True
+    if name in ("app/serve_demo.py", "app/serve_real.py"):
+        return False
     if name.startswith("app/static/"):
         return name.endswith((".js", ".css", ".svg", ".woff2", "-LICENSE.txt"))
     if name.startswith(("app/templates/", "src/jober_payroll/templates/")):
         return name.endswith(".html")
     if name.startswith(("src/jober_payroll/", "app/")):
         return name.endswith(".py")
-    if name.startswith("data/demo/"):
+    if name.startswith(("data/demo/", "data/demo2027/")):
         return name.endswith(".csv")
     if name.startswith(("data/raw/", TEAM)):
         return name.endswith((".csv", ".xlsx", ".pdf"))
@@ -76,22 +80,28 @@ def start_here(commit):
     return fr"""자버 급여 · 팀 유&일
 압축을 먼저 모두 풀어 주세요. 이 자료에는 가상 회사와 가상 직원만 들어 있습니다.
 
-1   설치 없이 3분 시연 보기
-    {BACKUP} 파일을 Chrome이나 Edge에서 여세요.
-    실제 시연을 캡처한 21개 화면입니다. 방향키로 앞뒤 화면을 넘길 수 있습니다.
+1   설치 없이 Chrome 또는 Edge에서 시연 보기
+    {SEASON}   팀 최종 대본 · 1~6월 · 40단계
+    {BACKUP}        역할별 3분 요약 · 21단계
+    실제 시연을 캡처한 화면입니다. 방향키로 앞뒤 화면을 넘길 수 있습니다.
     새 파일을 판독하려면 아래의 앱 실행 방법을 이용하세요.
 
 2   로컬 앱 직접 실행
-    Windows에서 Python 3.11 이상과 패키지가 설치되어 있으면 PT.cmd를 두 번 클릭하세요.
+    Windows에서 Python 3.11 이상과 패키지가 설치되어 있으면 PT-2027.cmd를 두 번 클릭하세요.
     처음 설치할 때는 압축을 푼 폴더의 터미널에서 다음 순서로 실행하세요.
     python -m venv .venv
     .venv\Scripts\python.exe -m pip install -r requirements.txt
-    .\PT.cmd --check
-    .\PT.cmd
-    macOS나 Linux에서는 필요한 패키지를 설치한 Python 환경에서 python scripts/pt.py를 실행하세요.
+    .\PT-2027.cmd --check
+    .\PT-2027.cmd
+    macOS나 Linux에서는 필요한 패키지를 설치한 Python 환경에서 python scripts/pt.py --final 을 실행하세요.
     처음 설치할 때는 인터넷이 필요합니다. 서버 창을 닫으면 시연이 끝납니다.
 
-3   발표 순서
+3   2027년 최종 대본   PT-2027.cmd
+    데모카페로 바로 체험하기 → 발송 대상 확인 → 지금 보내기 → 다음 시연 메일 받기
+    3월 5천 원 차이, 4월 신입 번호 확인, 5월 윤동우 식대 정정, 6월 테스트 행을 확인합니다.
+    월별 순서와 확인할 금액은 docs/27_최종시연_대본.md에 있습니다.
+
+4   역할별 3분 시연   PT.cmd
     소상공인   모바일 급여 비서 → 데모카페로 바로 체험하기 → 5명 발송 대상 확인
     급여 담당  8월 수당 확인 → 원본과 대조 → 연장근로수당으로 저장
     대리인     거래처 한눈에 보기 → 가상 거래처 불러오기 → 사무소 확인
@@ -117,7 +127,7 @@ def build(channel="chrome", full=False):
     print("Git", commit, flush=True)
     files = git("ls-tree", "-r", "--name-only", "-z", commit).decode().split("\0")
     names = sorted(n for n in files if include(n))
-    for prefix, count in [("data/raw/", 15), ("data/demo/", 7), (TEAM, 8)]:
+    for prefix, count in [("data/raw/", 15), ("data/demo/", 7), ("data/demo2027/", 9), (TEAM, 8)]:
         if sum(n.startswith(prefix) and not n.endswith(".md") for n in names) != count:
             raise RuntimeError(f"{prefix} 가상 원본 수가 달라졌어요. 파일 목록을 다시 검토하세요.")
     if not FIXED.issubset(names):
@@ -133,35 +143,42 @@ def build(channel="chrome", full=False):
         names.extend(copy_layouts(root, files, commit))
         guide = root / GUIDE
         text = guide.read_text(encoding="utf8").replace("outputs/final/" + BACKUP, BACKUP)
+        text = text.replace("outputs/final/" + SEASON, SEASON)
         text = text.replace("](27_최종시안_검증.md)", f"]({REPO}/blob/{commit}/docs/27_최종시안_검증.md)")
         text = text.replace("README의 설치 방법", "00_시작하기.txt의 설치 방법")
         guide.write_text(text, encoding="utf8")
         (root / "00_시작하기.txt").write_text(start_here(commit), encoding="utf-8-sig")
         names.append("00_시작하기.txt")
         run(root, "scripts/pt.py", "--check")
+        run(root, "scripts/pt.py", "--final", "--check")
         run(root, "scripts/check_demo.py", "--backup", "--channel", channel)
-        html = root / "outputs/final" / BACKUP
+        run(root, "scripts/check_season.py", "--backup", "--channel", channel)
+        backups = [root / "outputs/final" / f for f in (BACKUP, SEASON)]
         package = base / f"{NAME}.zip"
         with ZipFile(package, "w", ZIP_DEFLATED) as z:
             for path in sorted(names):
                 z.write(root / path, NAME + "/" + path)
-            z.write(html, NAME + "/" + BACKUP)
+            for html in backups:
+                z.write(html, NAME + "/" + html.name)
         dest = base / "발표 리허설"
         with ZipFile(package) as z:
-            if z.testzip() or len(z.namelist()) != len(set(names)) + 1:
+            if z.testzip() or len(z.namelist()) != len(set(names)) + len(backups):
                 raise RuntimeError("압축 파일이 손상되었습니다.")
             z.extractall(dest)
         extracted = dest / NAME
         run(extracted, "scripts/pt.py", "--check")
+        run(extracted, "scripts/pt.py", "--final", "--check")
         if full:
             run(extracted, "scripts/check_samples.py")
             run(extracted, "scripts/check_demo.py", "--pt", "--channel", channel)
-        if (extracted / BACKUP).read_bytes() != html.read_bytes():
+            run(extracted, "scripts/check_season.py", "--width", "1366", "--channel", channel)
+        if any((extracted / html.name).read_bytes() != html.read_bytes() for html in backups):
             raise RuntimeError("오프라인 시연 파일을 확인해 주세요.")
         digest = hashlib.sha256(package.read_bytes()).hexdigest()
         package.replace(OUT / package.name)
-        html.replace(OUT / BACKUP)
-        print(f"PASS  {len(names) + 1} files · {OUT / package.name} · SHA256 {digest}")
+        for html in backups:
+            html.replace(OUT / html.name)
+        print(f"PASS  {len(names) + len(backups)} files · {OUT / package.name} · SHA256 {digest}")
 
 
 if __name__ == "__main__":

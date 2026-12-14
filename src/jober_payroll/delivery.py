@@ -80,30 +80,29 @@ class Contact(NamedTuple):
     issue: str
 
 
-def roster_contacts(records, roster):
-    """한 달 전체를 대조한다. 명부 한 행이나 번호를 여러 명에게 연결하지 않는다."""
+def _roster_links(people, roster):
+    """모든 직원을 대조해 한 명에게만 연결할 수 있는 명부 행과 표시용 번호를 구한다."""
     by_name = defaultdict(list)
     for i, row in enumerate(roster):
         by_name[row.get("name")].append((i, normalize_birth(row.get("birth")), row.get("emp_no")))
     duplicates = duplicate_targets({i: row.get("phone") for i, row in enumerate(roster)}, "카카오 알림톡")
     owners = Counter()
     candidates = {}
-    for rec in records:
-        e = rec.employee
-        birth = normalize_birth(e.birth)
+    for rid, name, date, number in people:
+        birth = normalize_birth(date)
         hits = []
-        for i, other, emp_no in by_name[e.name]:
+        for i, other, emp_no in by_name[name]:
             if birth and other and birth != other:
                 continue
-            if e.emp_no and emp_no:
-                if e.emp_no != emp_no:
+            if number and emp_no:
+                if number != emp_no:
                     continue
             elif not birth or birth != other:
                 continue
             hits.append(i)
-        candidates[rec.record_id] = hits
+        candidates[rid] = hits
         owners.update(hits)
-    contacts = {}
+    contacts, linked = {}, {}
     for rid, hits in candidates.items():
         if not hits:
             contact = Contact(None, "명부와 불일치")
@@ -116,7 +115,20 @@ def roster_contacts(records, roster):
             phone = target(None, "카카오 알림톡", number) if number else None
             contact = Contact(phone, "" if phone else "번호 확인 필요")
         contacts[rid] = contact
-    return contacts
+        if contact.phone:
+            linked[rid] = hits[0]
+    return contacts, linked
+
+
+def roster_contacts(records, roster):
+    """한 달 전체를 대조한다. 명부 한 행이나 번호를 여러 명에게 연결하지 않는다."""
+    people = [(r.record_id, r.employee.name, r.employee.birth, r.employee.emp_no) for r in records]
+    return _roster_links(people, roster)[0]
+
+
+def matched_rows(people, roster):
+    linked = _roster_links(((i, *person) for i, person in enumerate(people)), roster)[1]
+    return {i: roster[j] for i, j in linked.items()}
 
 
 def roster_phone(rec, roster):

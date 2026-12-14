@@ -73,9 +73,7 @@ footer{display:grid;grid-template-columns:auto minmax(0,1fr);padding:11px 14px m
 <header>
 <strong class="brand">자버 급여 <span>오프라인 시연</span></strong>
 <nav aria-label="시연 구간">
-<button data-start="start">소상공인</button>
-<button data-start="story-pc">급여 담당자</button>
-<button data-start="story-goto-agency">세무대리인</button>
+<!--CHAPTERS-->
 </nav>
 <div class="options"><button id="zoom" aria-pressed="false">확대</button><button id="full">전체 화면</button></div>
 </header>
@@ -134,7 +132,7 @@ function show(n){
  el('progress').style.width=(100*(idx+1)/steps.length)+'%';
  el('next').textContent=s.action;
  el('prev').disabled=idx===0;
- el('heading').textContent=titles[s.name]||'';
+ el('heading').textContent=s.heading||titles[s.name]||'';
  nav.forEach((b,i)=>b.setAttribute('aria-current',String(idx>=chapters[i]&&idx<(chapters[i+1]||steps.length))));
  hit.hidden=!s.hit;
  if(s.hit){

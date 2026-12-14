@@ -24,10 +24,22 @@
     </details>
     {% if preview %}<div class="mnote" role="status">{{ rows|length }}행을 읽었어요. 저장하면 기존 명부를 아래 내용으로 교체해요. <a href="{{ request.full_path }}">취소</a></div>{% endif %}
     {% if suggested %}<div class="mnote" role="status">이달 대장에서 명부에 없는 직원 {{ suggested|length }}명을 위에 넣었어요. 인적 사항을 확인하고 번호를 채운 다음 저장해 주세요.</div>{% endif %}
+    {% if suggested and suggested[0].demo_number %}
+    <button type="button" class="chip" id="fill-new">신입 {{ suggested|length }}명 시연용 번호 채우기</button>
+    <script>
+      document.getElementById('fill-new').addEventListener('click', event => {
+        for (const row of document.querySelectorAll('#rows [data-demo-number]')) {
+          const phone = row.querySelector('input[name="phone"]');
+          if (!phone.value) phone.value = row.dataset.demoNumber;
+        }
+        event.currentTarget.textContent = '번호를 확인하고 아래에서 저장해 주세요';
+      });
+    </script>
+    {% endif %}
     <p class="small muted">이름과 생년월일 또는 사번으로 급여대장과 연결해요. 이름을 지운 줄은 저장하지 않아요. 가상 번호만 입력해 주세요.</p>
     {% macro entry(r, duplicate=false) %}
       {% if r.suggested %}<b class="small">급여대장에서 가져옴 · 저장 전</b>{% endif %}
-      <div class="roster-row">
+      <div class="roster-row"{% if r.demo_number %} data-demo-number="{{ r.demo_number }}"{% endif %}>
         <label>이름<input class="minp" name="name" value="{{ r.name }}" autocomplete="off" placeholder="직원 이름"></label>
         <label>생년월일<input class="minp" name="birth" value="{{ r.birth }}" placeholder="YYYY-MM-DD"></label>
         <label>사번<input class="minp" name="emp_no" value="{{ r.emp_no or '' }}" placeholder="사번"></label>

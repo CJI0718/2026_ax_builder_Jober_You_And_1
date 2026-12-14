@@ -6,7 +6,9 @@
 
 ## 최종 시안 둘러보기
 
-Windows에서는 **[PT.cmd](PT.cmd)** 를 두 번 클릭하세요. 다른 환경에서는 `python scripts/pt.py`로 실행합니다. 처음 설치할 때는 Python 3.11 이상에서 `python -m pip install -r requirements.txt`가 필요합니다.
+**[팀 최종 대본](docs/27_최종시연_대본.md)** 은 Windows에서 [PT-2027.cmd](PT-2027.cmd)를 열고 **데모카페로 바로 체험하기** 를 누르세요. 다른 환경에서는 `python scripts/pt.py --final`로 실행합니다. 2027년 1~6월 가상 메일 9개로 검산 오류, 신입과 동명이인 구분, 직원 이의제기와 정정 발송을 시연합니다.
+
+**역할별 3분 시연** 은 [PT.cmd](PT.cmd) 또는 `python scripts/pt.py`로 아래 시작 화면을 엽니다. 두 실행기 모두 처음 설치할 때 Python 3.11 이상에서 `python -m pip install -r requirements.txt`가 필요합니다.
 
 | 직접 해 볼 일 | 시작 화면에서 선택 |
 |---|---|
@@ -20,7 +22,7 @@ PT 모드는 매번 새 폴더에서 실행합니다. 실제 발송과 외부 AI
 
 [3분 발표 순서와 복구 방법](docs/28_PT_리허설.md) · [인식 성능과 검증 범위](docs/27_최종시안_검증.md) · [시연 파일](data/demo/)
 
-발표 환경에서 서버를 실행하기 어려울 때는 [오프라인 시연 준비](docs/28_PT_리허설.md)를 참고하세요. `python scripts/check_demo.py --backup`으로 21단계의 실제 시연 화면을 한 파일에 담을 수 있습니다. 생성에는 Playwright와 Chrome이 필요합니다. 재생은 브라우저만으로 가능합니다.
+발표 환경에서 서버를 실행하기 어려울 때는 [오프라인 시연 준비](docs/28_PT_리허설.md)를 참고하세요. `python scripts/check_season.py --backup`으로 최종 대본 40단계, `python scripts/check_demo.py --backup`으로 역할별 21단계의 실제 화면을 각각 한 파일에 담습니다. 생성에는 Playwright와 Chrome이 필요합니다. 재생은 브라우저만으로 가능합니다.
 
 다른 PC로 옮길 때는 `python scripts/pack_pt.py --full`로 현재 Git 커밋의 앱, 가상 자료, 발표 순서, 오프라인 시연을 담은 `outputs/final/자버_급여_PT.zip`을 만듭니다. 생성 단계에서 Playwright와 Chrome이 필요합니다. 압축을 모두 풀고 **00_시작하기.txt** 를 여세요. Python과 설치 패키지는 ZIP에 포함되지 않습니다.
 

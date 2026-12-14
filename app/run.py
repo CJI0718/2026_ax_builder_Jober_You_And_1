@@ -800,7 +800,11 @@ def demo():
     month = request.form.get("month")
     if month not in ("07", "08"):
         abort(400)
-    path = next((p for p in _mobile.demo_files() if f"2026-{month}_" in os.path.basename(p)), None)
+    if _mobile.real():
+        abort(404)
+    # PC에서 여는 단일 연습 파일과 급여 비서의 시연 메일함은 서로 다른 월을 쓸 수 있다.
+    from pathlib import Path
+    path = next((str(p) for p in (Path(ROOT) / "data/demo").glob(f"*_2026-{month}_*.csv")), None)
     if not path:
         return redirect(url_for("home_root", pick=1, msg="시연 파일이 없어요. 급여대장을 직접 올려 주세요."))
     name = os.path.basename(path)

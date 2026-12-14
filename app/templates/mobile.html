@@ -56,7 +56,8 @@
         {% endif %}
         <a class="mmenu-item" href="{{ url_for('home_root', pick=1) }}">PC 화면<span>원본과 나란히 확인 · 회사 설정</span></a>
         <div class="mmenu-demo">
-          <b>시연 조작</b>
+          <b>{{ '실사용 모드' if real_mode else '시연 조작' }}</b>
+          {% if not real_mode %}
           {% if stage == 'ready' and demo_next %}
           <form action="{{ url_for('mobile.act') }}" method="post"><input type="hidden" name="action" value="next_mail"><input type="hidden" name="args" value="{}">
             <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
@@ -70,12 +71,13 @@
           <form action="{{ url_for('mobile.act') }}" method="post"><input type="hidden" name="action" value="reserve_due"><input type="hidden" name="args" value="{}">
             <button class="chip">예약 시간이 됐다고 치기</button></form>
           {% endif %}
+          {% endif %}
           <details class="mreset"><summary class="chip">처음부터</summary>
             <form action="{{ url_for('mobile.reset') }}" method="post">
               <p class="small">모바일 대화·설정과 모바일에서 받은 파일을 지워요. PC에 이 회사 자료가 남아 있으면 규칙과 발송 이력은 유지해요.</p>
               <button class="chip dark">네, 지우고 처음부터</button></form>
           </details>
-          <p class="small muted">시연 메일함은 가상 자료를 사용해요. 알림톡은 모의 발송이에요.</p>
+          <p class="small muted">{{ '실제 메일·실제 파일 · 알림톡은 보낼 화면까지만 (실제 전송 없음)' if real_mode else '데모카페(가상) · 메일 연결·알림톡은 모의' }}</p>
         </div>
       </div>
     </details>
@@ -95,7 +97,9 @@
         </svg>
       </div>
       <h1>이번 달 급여,<br>확인할 일만 모았어요</h1>
-      <p>사무소에서 받은 급여대장을 올리면<br>직원별 명세서를 준비해 드려요.</p>
+      {% if config.PT_SOURCE == 'data/demo2027' %}
+      <p>데모카페 · 2027년 1월부터 6월까지<br>가상 메일 수신부터 정정 발송까지 확인해요.</p>
+      {% else %}<p>사무소에서 받은 급여대장을 올리면<br>직원별 명세서를 준비해 드려요.</p>{% endif %}
     </section>
     <div class="welcome-steps">
       <div><b>1</b>달라진 금액과 보류 사유 확인</div>
@@ -103,23 +107,25 @@
       <div><b>3</b>받는 사람 확인 후 모의 발송</div>
     </div>
     <div class="welcome-actions">
-      {% if demo_left %}
+      {% if demo_left and not real_mode %}
       <form action="{{ url_for('mobile.try_demo') }}" method="post">
         <button class="chip mbig dark">데모카페로 바로 체험하기 <span aria-hidden="true">→</span></button>
       </form>
       {% endif %}
       {{ act({'label':'네, 시작할게요 · 직접 설정', 'action':'start', 'args':{}, 'dark':false}, m.messages[0].id) }}
-      <p class="small muted">체험은 가상 직원과 시연용 번호를 사용해요.<br>직접 설정하려면 ‘네, 시작할게요’를 눌러 주세요.</p>
+      {% if real_mode %}<p class="small muted">파일 업로드 또는 메일 연결을 선택하세요. 알림톡은 모의 발송해요.</p>
+      {% else %}<p class="small muted">체험은 가상 직원과 시연용 번호를 사용해요.<br>직접 설정하려면 ‘네, 시작할게요’를 눌러 주세요.</p>{% endif %}
     </div>
   </main>
   {% elif view == 'home' %}
   <main class="mhome">
+    <div class="mcols"><div class="mcol-main">
     {% if hero and hero.focus %}<a class="mlink mfocus-back" href="{{ url_for('mobile.home') }}">← 이번 달로</a>{% endif %}
     {% if hero %}
     <section class="mhero tone-{{ hero.tone }}" id="hero" data-tour="hero">
       <a class="mhero-top" href="{{ url_for('mobile.month', period=hero.period) }}">
         <span class="mhero-k">{% if hero.period != '미상' %}{{ hero.year }}년 {% endif %}{{ hero.label }} 급여 · {{ hero.n }}{{ '건' if hero.repeated or hero.scope else '명' }} <span>직원별 보기 ›</span></span>
-        <span class="mhero-caption">{{ '추가 자료 또는 수정본' if hero.scope else '실지급액 부분 합계' if 0 < hero.missing < hero.n else '실지급 합계' }}</span>
+        <span class="mhero-caption">{{ '추가 자료 또는 수정본' if hero.scope else '실지급액 부분 합계' if 0 < hero.missing < hero.n else '검토 중인 실지급 합계' if hero.review else '실지급 합계' }}</span>
         <span class="mhero-v">{{ hero.amount }}</span>
         {% if hero.missing %}<span class="mhero-s">{% if hero.missing == hero.n %}{{ hero.n }}명 모두 실지급액을 확인할 수 없어요.{% else %}금액이 누락된 {{ hero.missing }}명은 합계에서 빠져 있어요.{% endif %}</span>{% endif %}
         <span class="mhero-s">{{ hero.state }}</span>
@@ -128,6 +134,7 @@
       <div class="mchips">
         {% for c in hero.buttons %}{{ act(c) }}{% endfor %}
         {% if hero.link %}<a class="chip{% if hero.link.big %} dark mbig{% endif %}" href="{{ hero.link.href }}">{{ hero.link.label }}</a>{% endif %}
+        {% if hero.diff %}<a class="chip" href="{{ hero.diff }}">수정본 비교 보기</a>{% endif %}
       </div>{% endif %}
       {% if monthly and (monthly.ref.notes or monthly.ref.count) %}
       <details class="mref">
@@ -227,7 +234,9 @@
           {% for c in t.m.chips[1:] %}{{ act(c, t.m.id) }}{% endfor %}
         </div>
         {% else %}
-        <div class="mchips">{% for c in t.m.chips %}{{ act(c, t.m.id) }}{% endfor %}</div>
+        <div class="mchips">{% if t.draft_period %}
+          <a class="chip dark" href="{{ url_for('mobile.office_month', period=t.draft_period) }}">사무소에 물어보기</a>
+        {% else %}{% for c in t.m.chips %}{{ act(c, t.m.id) }}{% endfor %}{% endif %}</div>
         {% if t.m.link %}<a class="mlink" href="{{ t.m.link.href }}">{{ t.m.link.label }} →</a>{% endif %}
         {% endif %}
         {% if t.m.why %}<div class="mwhyq"><b>⚖️ 왜 묻나요?</b> {{ t.m.why }}</div>{% endif %}
@@ -280,7 +289,8 @@
     </section>
     {% endfor %}
     {% endif %}
-
+    </div>
+    <aside class="mcol-side">
     {% if past %}
     <div class="msec">다른 달 급여</div>
     <div class="mpast">
@@ -294,12 +304,20 @@
       <a href="{{ url_for('mobile.roster_page') }}">직원 명부</a>
       <a href="{{ url_for('mobile.settings') }}">설정</a>
     </nav>
-    {% if demo_next and m.profile.mail == '시연 메일함' %}
+    {% if demo_next and (m.profile.mail == '시연 메일함' or config.PT_SOURCE == 'data/demo2027') %}
     <form action="{{ url_for('mobile.act') }}" method="post" class="mdemo-next">
       <input type="hidden" name="action" value="next_mail"><input type="hidden" name="args" value="{}">
       <button class="chip">다음 시연 메일 받기 · {{ demo_next }} <span aria-hidden="true">→</span></button>
     </form>
     {% endif %}
+    {% if recent %}
+    <section class="mrecent">
+      <div class="msec">비서가 최근에 한 말</div>
+      {% for x in recent %}<div class="mrecent-i"><span class="muted small">{{ x.at[5:16]|replace('T', ' ')|replace('-', '/') }}</span>{{ x.text }}</div>{% endfor %}
+      <a class="mlink" href="{{ url_for('mobile.home', v='chat') }}#end">대화 기록 전체 →</a>
+    </section>
+    {% endif %}
+    </aside></div>
   </main>
   {% else %}
   <main class="mchat" id="chat">
@@ -308,6 +326,12 @@
       <div class="mbubble">{{ x.text }}</div>
       {% set choose_company = x.kind == 'upload' and x.link and stage == 'upload' and loop.last and m.company_prompt %}
       {% if x.link %}<a class="{{ 'chip dark' if choose_company else 'mlink' }}" href="{{ x.link.href }}">{{ x.link.label }} →</a>{% endif %}
+      {% if x.kind == 'roster' and stage == 'roster' and loop.last %}
+      <form action="{{ url_for('mobile.roster_upload') }}" method="post" enctype="multipart/form-data" class="mupload">
+        <label class="chip dark">📎 직원 명단 파일 고르기
+          <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv" onchange="this.form.submit()" hidden></label>
+      </form>
+      {% endif %}
       {% if x.kind == 'upload' and stage == 'upload' and loop.last %}
       <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mupload">
         <label class="chip {{ '' if choose_company else 'dark' }}">{{ '다른 파일 올리기' if choose_company else '📎 급여대장 파일 고르기' }}
@@ -346,9 +370,9 @@
     {% endif %}
   </form>{% endif %}
 </div>
-{% set can_drop = stage == 'ready' or stage in ['start', 'way', 'upload', 'inbox', 'mail'] %}
+{% set can_drop = stage == 'ready' or stage in ['start', 'way', 'upload', 'inbox', 'mail', 'roster'] %}
 {% if can_drop %}
-<div class="mdrop" id="mdrop" hidden><div class="mdrop-box"><b>📂 여기에 놓으면 급여대장을 읽어요</b><span>엑셀 · csv · pdf · 한글 · 워드 · 사진 · 여러 개 한 번에</span></div></div>
+<div class="mdrop" id="mdrop" hidden><div class="mdrop-box">{% if stage == 'roster' %}<b>📇 여기에 놓으면 직원 명단을 읽어요</b><span>이름 · 생년월일 · 휴대폰이 있는 엑셀 · csv</span>{% else %}<b>📂 여기에 놓으면 급여대장을 읽어요</b><span>엑셀 · csv · pdf · 한글 · 워드 · 사진 · 여러 개 한 번에</span>{% endif %}</div></div>
 <div class="mdrop-hint" id="mdrophint">💡 노트북에서는 급여대장 파일을 이 창 아무 곳에나 <b>끌어다 놓으면</b> 바로 읽어요</div>
 <div class="mdrop-busy" id="mdropbusy" hidden><div class="mdrop-box"><b>읽는 중…</b><span id="mdropname"></span></div></div>
 <script>
