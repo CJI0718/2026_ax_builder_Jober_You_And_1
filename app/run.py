@@ -294,6 +294,20 @@ def _locked_files(keys):
     return [k for k in keys if RV.draft_open(STATE["results"][k], STORE)]
 
 
+def _draft_info(key, wp, period):
+    """확정본 확인은 파일 전체, 화면의 확인 단추와 사무소 요청은 해당 거래처·월·파일 버전에 묶는다."""
+    res = STATE["results"][key]
+    scope = sorted({(r.workplace, _pkey(r)) for r in res.records})
+    revision = hashlib.sha256(json.dumps([key, res.sha, wp, period, scope]).encode()).hexdigest()
+    asked = [x for x in STORE.inquiries_for(res.file)
+             if x.get("kind") == "확정본 요청" and x.get("revision") == revision]
+    summary = ""
+    if len(scope) > 1:
+        summary = (f"이 파일은 사업장 {len({w for w, p in scope})}곳, 귀속월 {len({p for w, p in scope})}개를 담고 있어요. "
+                   "확정본 확인은 파일 전체에 적용돼요.")
+    return {"revision": revision, "asked": asked, "scope": summary}
+
+
 def _repeated(rec):
     return rec.record_id in STATE.get("repeated", ())
 
@@ -360,7 +374,7 @@ def co_home(wp, period):
     s = _summary(recs)
     keys = _co_files(wp, period)
     locked = [(k, STATE["results"][k]) for k in _locked_files(keys)]
-    asked = {k: [x for x in STORE.inquiries_for(STATE["results"][k].file) if x.get("kind") == "확정본 요청"] for k in keys}
+    drafts = {k: _draft_info(k, wp, period) for k, _ in locked}
 
     todos = worklist.topics(s["hold"])
     # 금액 근거로 쓰지 않은 메모만 '참고'로 (메모로 항목을 추가한 직원은 제외)
@@ -384,7 +398,7 @@ def co_home(wp, period):
         if bad:
             ins_checks.append((r, bad))
     has_notice = bool(_saved)
-    return _co_render("co_home.html", wp, period, s=s, keys=keys, locked=locked, asked=asked, todos=todos, memos=memos,
+    return _co_render("co_home.html", wp, period, s=s, keys=keys, locked=locked, drafts=drafts, todos=todos, memos=memos,
                       ins=ins, ins_checks=ins_checks, has_notice=has_notice, ready=ready, sent_count=len(sent_ok),
                       ledgers=ledgers, office=office,
                       msg=request.args.get("msg"))
@@ -396,8 +410,25 @@ def co_final(wp, period):
     _ensure()
     key = request.form.get("key")
     res = STATE["results"].get(key) or abort(404)
+    if request.form.getlist("key") != [key] or key not in _co_files(wp, period):
+        abort(404)
+    info = _draft_info(key, wp, period)
+    choice = request.form.getlist("do")
+    if (choice not in (["confirm"], ["ask"]) or not RV.draft_open(res, STORE)
+            or request.form.getlist("revision") != [info["revision"]]
+            or (choice == ["ask"] and info["asked"])):
+        return render_template("message.html", title="확정본 상태를 다시 확인해 주세요",
+                               body="파일 또는 요청 상태가 달라져 이전 화면의 선택은 처리하지 않았어요.",
+                               resume_url=url_for("co_home", wp=wp, period=period, _anchor="draft")), 409
+    try:
+        same = RV.file_sha(STATE["paths"][key]) == res.sha
+    except (KeyError, OSError):
+        same = False
+    if not same:
+        return render_template("message.html", title="원본 파일이 변경됐어요",
+                               body="확정본 확인과 요청을 중단했어요. 거래처 현황에서 ‘전체 다시 처리’를 눌러 주세요."), 409
     by, reason = reviewer(), (request.form.get("reason") or "").strip()
-    if request.form.get("do") == "confirm":
+    if choice == ["confirm"]:
         STORE.add_action("confirm_final", {"file": res.file, "sha": res.sha}, {"signals": [x["text"] for x in res.signals]},
                          by, reason or "세무사 확정본임을 확인", {"file": res.file, "workplace": wp, "period": period})
         msg = f"'{res.file}'을(를) 세무사 확정본으로 확인했어요. 발송 잠금을 풀었고 승인 이력에 남겼어요."
@@ -407,7 +438,8 @@ def co_final(wp, period):
                 f"받은 급여대장 '{res.file}'에 “{sig['text']}”({sig['loc']})라고 적혀 있어, 세무사님 확인이 끝난 확정본인지 여쭙습니다.\n"
                 "확정본이면 회신만, 수정이 있으면 고친 파일을 보내 주세요. 회신 후 직원들에게 임금명세서를 보내겠습니다. 감사합니다.")
         to, _ = OF.recipient(STORE, wp, res.origin)
-        STORE.record_inquiry(res.file, wp, "이메일", 1, by, text, kind="확정본 요청", to=to["name"] if to else "")
+        STORE.record_inquiry(res.file, wp, "이메일", 1, by, text, kind="확정본 요청", to=to["name"] if to else "",
+                             revision=info["revision"])
         msg = "사무소에 확정본 확인 요청문을 만들었어요 (모의 — 실제로 보내지 않음). 회신을 받으면 확정본 확인을 눌러 주세요."
     return redirect(url_for("co_home", wp=wp, period=period, msg=msg))
 

@@ -41,17 +41,20 @@
 {% if locked %}<div id="draft"></div>{% endif %}
 
 {% for key, res in locked %}
+{% set draft = drafts[key] %}
 <section class="card warnbox">
   <div class="grow">
     <b class="hold">받은 급여대장이 세무사 확인 전 자료일 수 있어요</b>
     <div class="small">'{{ res.file }}'의 {{ res.signals[0].loc }}에 “<b>{{ res.signals[0].text }}</b>”라고 적혀 있어요. 확정본인지 확인하기 전에는 이 파일 직원들의 발송을 잠가 둘게요.</div>
-    {% for x in asked.get(key, []) %}<div class="small" style="color: var(--office)">사무소에 확정본 확인을 요청했어요 ({{ x.at[:16]|replace('T', ' ') }}, {{ x.by }}, 모의) — 회신을 받으면 아래 버튼을 눌러 주세요.</div>{% endfor %}
+    {% if draft.scope %}<p><b>{{ draft.scope }}</b></p>{% endif %}
+    {% for x in draft.asked %}<div class="small" style="color: var(--office)">사무소에 확정본 확인을 요청했어요 ({{ x.at[:16]|replace('T', ' ') }}, {{ x.by }}, 모의) — 회신을 받으면 아래 버튼을 눌러 주세요.</div>{% endfor %}
   </div>
   <form action="{{ url_for('co_final', wp=wp, period=period) }}" method="post" class="mini">
     <input type="hidden" name="key" value="{{ key }}">
+    <input type="hidden" name="revision" value="{{ draft.revision }}">
     <input name="reason" placeholder="근거 (예: 세무사 회신 메일)" size="22">
     <button class="btn" name="do" value="confirm">세무사 확정본 맞아요</button>
-    {% if not asked.get(key) %}<button class="btn ghost" name="do" value="ask">사무소에 확정본 요청</button>{% endif %}
+    {% if not draft.asked %}<button class="btn ghost" name="do" value="ask">사무소에 확정본 요청</button>{% endif %}
   </form>
 </section>
 {% endfor %}

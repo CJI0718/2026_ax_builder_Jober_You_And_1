@@ -693,9 +693,14 @@ def review_period(mst, wp, period, fresh_mail=True):
     alerts = open_alerts(mst, period)
     if locked:
         res = R.STATE["results"][locked[0]]
-        mst.say(f"{ml} 급여대장에 ‘{res.signals[0]['text'][:40]}’라고 적혀 있어요. 세무사 확인 전 자료일 수 있어서 보내지 않고 기다릴게요.",
-                [chip("세무사 확정본 맞아요", "final_ok", key=locked[0], wp=wp, period=period, dark=True),
-                 chip("사무소에 확정본 요청", "final_ask", key=locked[0], wp=wp, period=period)], kind="lock")
+        info = R._draft_info(locked[0], wp, period)
+        args = dict(key=locked[0], wp=wp, period=period, revision=info["revision"])
+        buttons = [chip("세무사 확정본 맞아요", "final_ok", dark=True, **args)]
+        if not info["asked"]:
+            buttons.append(chip("사무소에 확정본 요청", "final_ask", **args))
+        waiting_for_office = "사무소에 확인을 요청했어요 (모의). 회신을 확인해 주세요." if info["asked"] else "세무사 확인 전 자료일 수 있어 발송을 멈췄어요."
+        mst.say(f"{ml} ‘{res.file}’에 ‘{res.signals[0]['text'][:40]}’라고 적혀 있어요. {waiting_for_office} "
+                + info["scope"], buttons, kind="lock")
         return
     if not hold and alerts:
         mst.data["scheduled"].pop(period, None)
@@ -1119,6 +1124,11 @@ def _merged_live(mst, al):
 
 
 def _live_q(mst, x):
+    if x.get("kind") == "lock":
+        args = x["chips"][0].get("args", {})
+        key, wp, period = args.get("key"), args.get("wp"), args.get("period")
+        return (wp == mst.profile.get("company") and key in R._locked_files(R._co_files(wp, period))
+                and args.get("revision") == R._draft_info(key, wp, period)["revision"])
     href = (x.get("link") or {}).get("href", "")
     if x.get("kind") != "question" or not href.startswith("/m/row/"):
         return True
@@ -2665,14 +2675,19 @@ def handle(mst, a, g):
                                kind="보류 사유", to=to["name"] if to else "")
         R.load_all()
         mst.say(f"{to['name'] if to else '사무소'}에 확인 요청을 보냈어요 (모의). 답이 오면 이어서 할게요. 그동안 이 직원은 보내지 않아요.")
-    elif a == "final_ok":
-        _internal(url_for("co_final", wp=g["wp"], period=g["period"]), {"key": g["key"], "do": "confirm", "reason": "모바일 비서에서 확인"})
-        R.load_all()
-        review_period(mst, g["wp"], g["period"], fresh_mail=False)
-    elif a == "final_ask":
-        _internal(url_for("co_final", wp=g["wp"], period=g["period"]), {"key": g["key"], "do": "ask"})
-        mst.say("사무소에 확정본인지 물어봤어요 (모의). 답이 오면 ‘확정본 맞아요’를 눌러 주세요.",
-                [chip("세무사 확정본 맞아요", "final_ok", key=g["key"], wp=g["wp"], period=g["period"], dark=True)])
+    elif a in ("final_ok", "final_ask"):
+        wp, period = P.get("company"), g.get("period")
+        if not wp or wp != g.get("wp") or not AS.valid_period(period):
+            mst.say("회사나 귀속월이 달라 처리하지 않았어요. 현재 급여대장을 다시 확인해 주세요.")
+            return
+        response = _internal(url_for("co_final", wp=wp, period=period),
+                             {"key": g.get("key", ""), "revision": g.get("revision", ""),
+                              "do": "confirm" if a == "final_ok" else "ask", "reason": "모바일 비서에서 확인"})
+        if response.status_code != 302:
+            mst.say("이전 화면의 선택은 처리하지 않았어요. 현재 파일과 확정본 상태를 다시 확인해 주세요.",
+                    link={"href": url_for("co_home", wp=wp, period=period, _anchor="draft"), "label": "현재 파일 확인하기"})
+            return
+        review_period(mst, wp, period, fresh_mail=False)
     elif a == "show_month":
         p = g.get("period")
         wp = P.get("company")

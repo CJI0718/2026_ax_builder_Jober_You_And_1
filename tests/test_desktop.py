@@ -1,7 +1,9 @@
 """가상 파일로 업무 시작 → 검토, 다중 거래처와 세션 이동 확인."""
 import io
 from html import unescape
+import json
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -298,3 +300,91 @@ def test_office_names_survive_switches_and_settings(desk, name):
     mst.set_stage("ready")
     mst.save()
     assert urls[4] in unescape(c.get("/m/month/2026-07").text)
+
+
+def _draft(desk):
+    run, c = desk
+    wp, period, key = "커피/공방", "2026-07", "upload:본점.csv"
+    c.post("/upload", data={"file": (_office_csv(wp, note="※ 세무사님 확인 부탁"), "본점.csv")})
+    with run.app.test_request_context():
+        url = run.url_for("co_final", wp=wp, period=period)
+    html = c.get(url.removesuffix("final")).text
+    assert run._locked_files([key]) and 'value="ask"' in html
+    rev = re.search('name="revision" value="([a-f0-9]+)"', html)[1]
+    return wp, period, key, url, rev
+
+
+@pytest.mark.parametrize("action", ["ask", "confirm"])
+def test_final_request_applies_only_to_identified_version(desk, action):
+    run, c = desk
+    wp, period, key, url, rev = _draft(desk)
+    form = {"key": key, "do": action, "revision": rev}
+    assert c.post(url.replace(period, "2026-11"), data=form).status_code == 404
+    for change in ({"revision": ""}, {"do": ""}, {"do": ["ask", "confirm"]}):
+        assert c.post(url, data={**form, **change}).status_code == 409
+    path = Path(run.STATE["paths"][key])
+    path.write_bytes(_office_csv(wp, note="※ 같은 이름의 새 초안").getvalue())
+    assert c.post(url, data=form).status_code == 409
+    run.load_all()
+    response = c.post(url, data=form)
+    assert response.status_code == 409 and "현재 파일 확인하기" in response.text
+    assert run._locked_files([key]) and not run.STORE.inquiries_for("본점.csv")
+    assert not run.STORE.actions and not run.read_log()
+    page = c.get(url.removesuffix("final"))
+    new = re.search('name="revision" value="([a-f0-9]+)"', page.text)[1]
+    assert new != rev
+    form["revision"] = new
+    assert c.post(url, data=form).status_code == 302
+    assert c.post(url, data=form).status_code == 409
+    assert bool(run._locked_files([key])) == (action == "ask")
+    assert len(run.STORE.inquiries_for("본점.csv")) == int(action == "ask")
+    assert len(run.STORE.actions) == int(action == "confirm")
+    path.write_bytes(_office_csv(wp, note="※ 두 번째 수정 초안").getvalue())
+    run.load_all()
+    assert run._locked_files([key]) and 'value="ask"' in c.get(url.removesuffix("final")).text
+
+
+def test_mobile_draft_question_keeps_same_file_after_ask(desk):
+    import mobile
+    run, c = desk
+    wp, period, key, url, rev = _draft(desk)
+    mst = mobile.M()
+    mst.profile["company"] = wp
+    mst.set_stage("ready")
+    with run.app.test_request_context("/m"):
+        mobile.review_period(mst, wp, period)
+    mst.save()
+
+    def press(msg, action):
+        button = next(ch for ch in msg["chips"] if ch["action"] == action)
+        assert button["args"]["revision"] == rev
+        return c.post("/m/act", data={"action": action, "mid": msg["id"], "args": json.dumps(button["args"])})
+
+    assert press(mst.data["messages"][-1], "final_ask").status_code == 302
+    assert run._locked_files([key]) and len(run.STORE.inquiries_for("본점.csv")) == 1
+    msg = mobile.M().data["messages"][-1]
+    assert [ch["action"] for ch in msg["chips"]] == ["final_ok"]
+    assert press(msg, "final_ok").status_code == 302
+    assert not run._locked_files([key]) and not run.read_log()
+
+
+def test_old_mobile_draft_question_cannot_unlock_updated_copy(desk):
+    import mobile
+    run, c = desk
+    wp, period, key, url, rev = _draft(desk)
+    mst = mobile.M()
+    mst.profile["company"] = wp
+    mst.set_stage("ready")
+    with run.app.test_request_context("/m"):
+        mobile.review_period(mst, wp, period)
+    mst.save()
+    msg = mst.data["messages"][-1]
+    assert mobile._live_q(mst, msg)
+    Path(run.STATE["paths"][key]).write_bytes(_office_csv(wp, note="※ 수정 초안").getvalue())
+    run.load_all()
+    assert not mobile._live_q(mst, msg)
+    for ch in msg["chips"]:
+        c.post("/m/act", data={"action": ch["action"], "args": json.dumps(ch["args"])})
+        assert "처리하지 않았어요" in mobile.M().data["messages"][-1]["text"]
+    assert run._locked_files([key]) and not run.STORE.inquiries_for("본점.csv")
+    assert not run.STORE.actions and not run.read_log()

@@ -337,6 +337,19 @@ def check(browser, base, shots, pt=False, story=False, history=None):
         page.get_by_role("link", name="명세서·발송", exact=True).click()
         assert page.locator(".pick:enabled").count() == 5
         snap("pt-switch-company")
+        page.goto(base + "/admin")
+        page.locator(".client-row").filter(has_text="책여울").first.locator("a").first.click()
+        page.set_viewport_size({"width": 360, "height": 800})
+        page.locator(".warnbox").scroll_into_view_if_needed()
+        snap("pt-draft")
+        click("사무소에 확정본 요청")
+        assert "요청했어요" in page.locator(".warnbox").inner_text()
+        assert not page.get_by_role("button", name="사무소에 확정본 요청").count()
+        page.locator('.warnbox input[name="reason"]').fill("가상 세무사 회신 확인")
+        click("세무사 확정본 맞아요")
+        assert "발송 잠금을 풀었고" in page.get_by_role("status").inner_text()
+        assert not page.locator(".warnbox").count()
+        snap("pt-draft-confirmed")
     if errors:
         raise AssertionError(errors)
 
