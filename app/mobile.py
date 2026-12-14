@@ -58,6 +58,9 @@ OPEN_GAP_MIN = 10                         # 앱을 열 때: 마지막 확인이 
 @bp.before_app_request
 def _hold():
     LOCK.acquire()
+    if R.app.config.get("PT_MODE") and request.endpoint in (
+            "mobile.mail_connect", "mobile.mail_google", "mobile.mail_google_cb"):
+        return redirect(url_for("mobile.home"))
 
 
 @bp.teardown_app_request
@@ -189,6 +192,8 @@ MAIL_DIR = "mail_files"         # 같이 온 첨부 중 급여대장이 아닌 �
 
 def _mail_fetch(P, **kw):
     """연결 방식에 따라: Gmail 구글 로그인(OAuth) 또는 IMAP. kw = sender, skip, days, limit."""
+    if R.app.config.get("PT_MODE"):
+        raise MC.MailError("PT 모드에서는 시연용 메일함만 사용할 수 있어요.")
     if P.get("mail_auth") == "google":
         return GC.fetch(P["mail_addr"], **kw)
     pw = MC.load_secret(P["mail_addr"])
@@ -2272,6 +2277,17 @@ def _intent(mst, it):
 
 def handle(mst, a, g):
     P = mst.profile
+    if R.app.config.get("PT_MODE"):
+        if a == "start":
+            mst.set_stage("way")
+            mst.say("시연용 메일함으로 세무사에게 받은 급여대장을 읽어 볼게요. 가상 파일을 직접 올릴 수도 있어요.",
+                    [chip("시연 메일함으로 시작", "connect_demo", provider="시연 메일함", dark=True),
+                     chip("전용 주소 예시 보기", "way_inbox"), chip("파일을 직접 올릴게요", "way_upload")])
+            return
+        if a in ("connect", "way_mail"):
+            mst.say("PT 모드에서는 시연용 메일함을 사용해요.",
+                    [chip("시연 메일함으로 시작", "connect_demo", provider="시연 메일함", dark=True)])
+            return
     if a == "start":               # 먼저 받는 방법: 메일 연결(자동) 또는 파일 직접 올리기
         mst.set_stage("way")
         mst.say("세무사·노무사에게 급여대장을 어떻게 받으세요?\n"
@@ -2777,7 +2793,7 @@ def settings():
                                            if P.get("mail") else "아직 안 정함")
     return render_template("mobile_settings.html", title="설정 · 고치기", P=P, way=way, offs=offices(mst), msg=msg, err=err,
                            roster=P.get("roster", []), pct=P.get("alert_pct", ALERT_PCT_DEFAULT), m=mst.data,
-                           ready=mst.stage == "ready", gmail=GC.enabled())
+                           ready=mst.stage == "ready", gmail=not R.app.config.get("PT_MODE") and GC.enabled())
 
 
 @bp.route("/m/roster", methods=["GET", "POST"])

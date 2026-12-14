@@ -19,7 +19,8 @@
 </form>
 {%- endmacro %}
 {% macro call_btn(why='') -%}
-{% if calls|length == 1 %}<a class="chip m3b" href="tel:{{ tel(calls[0].phone) }}">📞 {{ calls[0].role }}에게 전화</a>
+{% if config.PT_MODE %}<a class="chip m3b" href="{{ url_for('mobile.contacts_page', why=why) }}">사무소 연락처 보기</a>
+{% elif calls|length == 1 %}<a class="chip m3b" href="tel:{{ tel(calls[0].phone) }}">📞 {{ calls[0].role }}에게 전화</a>
 {% else %}<a class="chip m3b" href="{{ url_for('mobile.contacts_page', why=why) }}">📞 {{ '세무사·노무사에게 전화' if calls else '세무사·노무사 연락처 넣기' }}</a>{% endif %}
 {%- endmacro %}
 <div class="mapp">
@@ -35,7 +36,7 @@
         {% else %}
         <a class="mmenu-item" data-tour="chat" href="{{ url_for('mobile.home', v='chat') }}#end">대화 기록<span>비서와 주고받은 말 전체</span></a>
         {% endif %}
-        {% if stage == 'ready' and m.profile.office_addr %}
+        {% if stage == 'ready' and m.profile.office_addr and not config.PT_MODE %}
         <form action="{{ url_for('mobile.act') }}" method="post" class="mmenu-item" data-tour="mail"><input type="hidden" name="action" value="mail_check"><input type="hidden" name="args" value="{}">
           <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
           <button class="mmenu-btn">새 메일 확인<span>{{ m.profile.office_name }} 메일 · 30분마다 자동{% if m.mail_checked_at %} · 마지막 {{ m.mail_checked_at[11:16] }}{% endif %}</span></button></form>
@@ -46,7 +47,7 @@
         {% if m.profile.inbox_addr %}
         <a class="mmenu-item" href="{{ url_for('mobile.inbox_page') }}">급여대장 받는 주소<span>{{ m.profile.inbox_addr }} · 세무사님께 안내</span></a>
         {% endif %}
-        <a class="mmenu-item" data-tour="contacts" href="{{ url_for('mobile.contacts_page') }}">세무사·노무사 연락처<span>{% if calls %}{{ calls|map(attribute='role')|join(' · ') }} · 바로 전화{% else %}문제가 생기면 바로 연락하도록 저장{% endif %}</span></a>
+        <a class="mmenu-item" data-tour="contacts" href="{{ url_for('mobile.contacts_page') }}">세무사·노무사 연락처<span>{% if calls %}{{ calls|map(attribute='role')|join(' · ') }}{% if not config.PT_MODE %} · 바로 전화{% endif %}{% else %}문제가 생기면 바로 연락하도록 저장{% endif %}</span></a>
         <a class="mmenu-item" href="{{ url_for('mobile.home', tour=1) }}">기능 소개 다시 보기<span>화면 어디에 무엇이 있는지</span></a>
         <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mmenu-item">
           <label>급여대장 직접 올리기<span>메일로 안 온 파일 · 엑셀·csv·pdf·한글·워드·사진</span>
@@ -283,10 +284,14 @@
   {% if not welcome %}<form class="minput" data-tour="say" action="{{ url_for('mobile.say') }}" method="post" id="sayform">
     <input type="hidden" name="voice" id="voice" value="">
     <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
-    <input name="text" id="saytext" autocomplete="off" placeholder="{{ '말하거나 입력하세요 (예: 10월 얼마 나갔어?)' if stage == 'ready' else '위 버튼으로 차례로 설정해요' }}" aria-label="비서에게 말하기">
+    <input name="text" id="saytext" autocomplete="off" placeholder="{{ ('질문을 입력하세요 (예: 이번 달 얼마야?)' if config.PT_MODE else '말하거나 입력하세요 (예: 10월 얼마 나갔어?)') if stage == 'ready' else '위 버튼으로 차례로 설정해요' }}" aria-label="비서에게 말하기">
+    {% if config.PT_MODE %}
+    <button class="mmic" type="submit" aria-label="비서에게 질문하기">↑</button>
+    {% else %}
     <button type="button" class="mmic" id="mic" aria-label="음성으로 말하기">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0"></path><path d="M12 18v3"></path></svg>
     </button>
+    {% endif %}
   </form>{% endif %}
 </div>
 {% set can_drop = stage == 'ready' or stage in ['start', 'way', 'upload', 'inbox', 'mail'] %}

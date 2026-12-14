@@ -78,7 +78,7 @@ def write_statement_pdf(rec: PayrollRecord, path: str, cfg: dict | None = None, 
         with open(os.path.splitext(path)[0] + ".html", "w", encoding="utf-8") as f:
             f.write(f"<meta charset='utf-8'>{html}")
         return False
-    import fitz  # PyMuPDF
+    import pymupdf as fitz
     d, reg, bold = font
     arch = fitz.Archive(d)
     if logo_ok:

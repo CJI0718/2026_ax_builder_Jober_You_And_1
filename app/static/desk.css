@@ -1,4 +1,44 @@
 /* 업무 시작, 사업장 홈, 대리인용 거래처 목록 */
+.review-title .muted { font-weight: 500; letter-spacing: normal; font-size: 14px; }
+.review-next { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 18px; }
+.review-next a { padding: 8px 14px; border-radius: 16px; color: var(--ink); background: var(--hr-soft); font-size: 14px; }
+.review-next a:first-child { background: var(--lime); }
+#linked, #act, #audit, .qcard, .origwrap { scroll-margin-block-start: 110px; }
+.rv .origwrap { overscroll-behavior-x: contain; }
+.rv .orig th { z-index: 1; }
+.rv .orig td.current, .rv .vals tr.current td { background: var(--lime); color: #111; }
+.rv .orig td.current { outline: 2px solid #111; outline-offset: -2px; }
+.rv a.cell-link { font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; color: var(--hr-ink); }
+.cell-note:not([hidden]) { background: var(--gray); border-radius: 12px; padding: 12px; margin: 12px 0 0;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px; justify-content: space-between; font-size: 14px; }
+.rv .vals td.src { white-space: normal; overflow-wrap: anywhere; min-width: 80px; }
+.rv .vals td:nth-child(2), .rv .vals td:nth-child(3) { white-space: normal; overflow-wrap: anywhere; }
+.rv .vals summary { padding: 4px 0; }
+@media screen and (max-width: 1000px) {
+  .rv { grid-template-columns: minmax(0, 1fr); }
+  .rv .card, .qcard, #act, .linked { overflow-wrap: anywhere; }
+  form.mini > *, .mini input, .mini select, .mini label { max-width: 100%; min-width: 0; }
+  .rv .checks-line { gap: 6px; }
+  #linked, #act, #audit, .qcard, .origwrap { scroll-margin-block-start: 14px; }
+}
+@media screen and (max-width: 600px) {
+  .review-title .muted { display: block; margin-top: 6px; }
+  .review-next a { font-size: 13px; padding: 9px 12px; }
+  .rv .vals, .rv .vals tbody { display: block; width: 100%; }
+  .rv .vals thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .rv .vals tr { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; border-bottom: 1px solid var(--line); padding: 7px 4px; }
+  .rv .vals tr.total { background: #fafbfe; }
+  .rv .vals tr.current { background: var(--lime); }
+  .rv .vals td { border: none; padding: 2px 4px; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+  .rv .vals td:nth-child(1), .rv .vals td:nth-child(2) { font-size: 14px; }
+  .rv .vals td:nth-child(3) { grid-column: 2/-1; grid-row: 2; color: var(--muted); }
+  .rv .vals td:nth-child(3):empty { display: none; }
+  .rv .vals td:nth-child(4) { grid-column: 3; grid-row: 1; max-width: 40vw; font-variant-numeric: tabular-nums; }
+  .rv .vals td:nth-child(4):has(details[open]) { grid-column: 1/-1; grid-row: 3; max-width: none; }
+  .rv .vals td:nth-child(4):has(details[open]) form { justify-content: end; }
+  .rv .vals td.src { grid-column: 2/-1; padding-bottom: 5px; }
+  .rv .vals .cell-link { display: inline-block; padding: 4px 0; }
+}
 .file-progress, .file-links { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
 .file-progress { padding: 24px 28px; border-radius: 24px; justify-content: space-between; background: var(--lime); margin: 20px 0; }
 .file-progress.review { background: var(--hr-soft); }

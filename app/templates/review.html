@@ -13,9 +13,18 @@
   <a class="btn small" href="{{ url_for('next_review', after=rec.record_id) }}">다음 보류 건 →</a>
 </div>
 
-<h1>{{ e.name }} <span class="muted small">{{ e.birth or '' }}{% if e.emp_no %} · #{{ e.emp_no }}{% endif %} · {{ rec.workplace }} · 귀속 {{ rec.period or '—' }} · 지급일 {{ rec.pay_date or '—' }}</span></h1>
+<h1 class="review-title">{{ e.name }} <span class="muted small">{{ e.birth or '' }}{% if e.emp_no %} · #{{ e.emp_no }}{% endif %} · {{ rec.workplace }} · 귀속 {{ rec.period or '—' }} · 지급일 {{ rec.pay_date or '—' }}</span></h1>
 
-{% if msg %}<div class="flash {{ msgkind }}">{{ msg }}</div>{% endif %}
+{% if msg %}<div class="flash {{ msgkind }}" role="status">{{ msg }}</div>{% endif %}
+{% if qs or linked %}
+<nav class="review-next" aria-label="검토할 항목">
+  {% if linked %}<a href="#linked">연동 후보 {{ linked|length }}건 확인하기 ↓</a>{% endif %}
+  {% if qs %}
+    <a href="#act"><b>확인할 내용 {{ qs|length }}건</b> ↓</a>
+    {% for q, k in qs %}<a href="#question-{{ loop.index }}">{{ k.label }}{% if k.code == 'inferred_pay' and q in std_cands %} · {{ std_cands[q].raw }}{% endif %}</a>{% endfor %}
+  {% endif %}
+</nav>
+{% endif %}
 {% if ledger and rec.status.value == '보류' %}<div class="flash">📎 같은 장부의 엑셀 원본 <a href="{{ url_for('file_view', key=ledger.other_key) }}">{{ ledger.other_file }}</a>이 올라와 있어요. PDF 출력본에 없는 근거(근태 등)가 엑셀에 있을 수 있어요 —
   <a href="{{ url_for('file_view', key=key) }}">파일 화면</a>에서 'PDF 빼고 엑셀 원본으로 쓰기'를 할 수 있어요.</div>{% endif %}
 
@@ -25,12 +34,13 @@
   <h4>원본 <span class="muted small">{{ res.file }}{% if win %} · '{{ win.sheet }}'{% endif %}</span></h4>
   {% if win %}
   <div class="legend small"><span class="cellmark hit">읽은 칸</span> <span class="cellmark unread">같은 행인데 읽지 않은 숫자 칸</span>
-    {% if win.transposed %} · 직원이 열로 놓인 표{% endif %} · 칸에 마우스를 올리면 어떤 값으로 읽었는지 보여요</div>
-  <div class="origwrap"><table class="orig">
+    {% if win.transposed %} · 직원이 열로 놓인 표{% endif %} · 표를 좌우로 움직여 원본을 확인하세요.</div>
+  <div class="origwrap" tabindex="0" role="region" aria-label="급여대장 원본 칸"><table class="orig">
     <thead><tr><th></th>{% for c in win.cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
     <tbody>{% for row in win.rows %}<tr class="{{ 'recrow' if row.is_rec else 'hdrrow' }}"><th>{{ row.r }}</th>
-      {% for c in row.cells %}<td class="{{ c.state }}" title="{{ c.label or c.v }}"><span class="cv">{{ c.v }}</span></td>{% endfor %}</tr>{% endfor %}</tbody>
+      {% for c in row.cells %}<td id="{{ c.id }}" class="{{ c.state }}" title="{{ c.label or c.v }}"><span class="cv">{{ c.v }}</span></td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
+  <div id="cell-note" aria-live="polite" class="cell-note" hidden><span></span><button type="button" class="btn small ghost">읽은 값으로 돌아가기</button></div>
   {% if win.unread %}<div class="small q">⚠ 이 직원 행에 데이터로 읽지 않은 숫자 칸이 {{ win.unread }}개 있어요. 명세서에 빠진 항목이 없는지 확인하세요.</div>{% endif %}
   {% else %}
   <div class="muted small">이 레코드의 원본 칸을 표로 보여 줄 수 없어요 (카드형·PDF 일부). 오른쪽 '원본 위치'로 확인하세요.</div>
@@ -39,8 +49,8 @@
 
 <!-- 오른쪽: 읽은 값 -->
 <section class="card">
-  <h4>읽은 값 <span class="muted small">금액을 누르면 고칠 수 있어요 · 고치면 처음부터 다시 검산</span></h4>
-  <table class="grid compact vals">
+  <h4>읽은 값 <span class="muted small">{% if win %}위치를 누르면 원본 칸을 표시해요. {% endif %}금액을 누르면 고칠 수 있어요.</span></h4>
+  <div class="tablebox"><table class="grid compact vals">
     <thead><tr><th>구분</th><th>원본 항목명</th><th>표준 항목</th><th class="r">금액</th><th>원본 위치</th></tr></thead>
     <tbody>
     {% for tkey, kind, raw, std, a in amounts %}{% if a %}
@@ -50,15 +60,15 @@
       <td class="r"><details class="edit"><summary><b>{{ a.value|won }}</b>{% if a.edit %} <span class="tag">수정됨</span>{% endif %}</summary>
         <form action="{{ url_for('review_act', rid=rec.record_id) }}" method="post" class="mini">
           <input type="hidden" name="op" value="set_amount"><input type="hidden" name="target" value="{{ tkey }}">
-          <input name="value" value="{{ a.value|won if a.value is not none else '' }}" size="10" class="r" required>
-          <input name="reason" placeholder="사유 (필수)" size="14" required>
+          <input name="value" aria-label="{{ raw }} 수정 금액" value="{{ a.value|won if a.value is not none else '' }}" size="10" class="r" required>
+          <input name="reason" aria-label="{{ raw }} 수정 사유" placeholder="사유 (필수)" size="14" required>
           <button class="btn small">고치기</button>
         </form></details>
         {% if a.edit %}<div class="src">원본 {{ a.edit.orig|won }} → {{ a.edit.by }} · {{ a.edit.reason }}</div>{% endif %}</td>
-      <td class="small src">{{ a.source.label() }}{% if a.note and not a.edit %} · {{ a.note }}{% endif %}</td>
+      <td class="small src">{% if win and a.source in win.positions %}<a class="cell-link" href="#{{ win.positions[a.source] }}" aria-label="{{ raw }} 원본 {{ a.source.label() }}">{{ a.source.label() }}</a>{% else %}{{ a.source.label() }}{% endif %}{% if a.note and not a.edit %} · {{ a.note }}{% endif %}</td>
     </tr>{% endif %}{% endfor %}
     </tbody>
-  </table>
+  </table></div>
   <div class="checks-line">{% for c in rec.checks %}<span class="ckrow inline"><span class="ck {{ 'y' if c.ok else ('n' if c.ok == False else 'q') }}">{{ '✓' if c.ok else ('✗' if c.ok == False else '–') }}</span> <span class="small">{{ c.name }} <span class="muted">{{ c.detail }}</span></span></span>{% endfor %}</div>
   {% if rec.attendance %}<div class="small muted">근태: {% for k, a in rec.attendance.items() %}{{ k }} {{ a.value|won }}{% if a.source.sheet or a.source.page %} ({{ a.source.short() }}){% else %} ({{ a.source.cell }}){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
   {% if rec.memo %}<div class="small"><b>원본 메모</b> {{ rec.memo }}</div>{% endif %}
@@ -81,17 +91,17 @@
 </section>
 {% endif %}
 {% if linked %}
-<section class="card linked">
+<section class="card linked" id="linked">
   <h4>고친 금액에 맞춘 연동 후보 <span class="muted small">프로그램이 다시 계산한 값이에요 — 확인하고 고른 것만 반영돼요</span></h4>
   <form action="{{ url_for('review_act', rid=rec.record_id) }}" method="post">
     <input type="hidden" name="op" value="apply_linked">
-    <table class="grid compact">
+    <div class="tablebox"><table class="grid compact">
       <thead><tr><th></th><th>칸</th><th class="r">지금</th><th class="r">후보</th><th>계산 근거</th></tr></thead>
       <tbody>{% for c in linked %}<tr>
         <td><input type="checkbox" name="pick" value="{{ loop.index0 }}" checked>
           <input type="hidden" name="t{{ loop.index0 }}" value="{{ c.target }}"><input type="hidden" name="v{{ loop.index0 }}" value="{{ c.new }}"></td>
         <td>{{ c.label }}</td><td class="r">{{ c.old|won }}</td><td class="r"><b>{{ c.new|won }}</b></td><td class="small muted">{{ c.why }}</td></tr>{% endfor %}</tbody>
-    </table>
+    </table></div>
     <div class="mini"><input name="reason" placeholder="사유 (비우면 '고친 금액에 맞춘 연동 재계산')" size="34"> <button class="btn small">고른 후보 반영 → 다시 검산</button></div>
   </form>
 </section>
@@ -105,7 +115,7 @@
 <section class="card" id="act">
   <h4>확인할 것 {% if qs %}<span class="badge b-보류">{{ qs|length }}건</span>{% else %}<span class="muted small">없음</span>{% endif %}</h4>
   {% for q, k in qs %}
-  <div class="qcard">
+  <div class="qcard" id="question-{{ loop.index }}">
     <div><span class="owner o-{{ k.owner }}">{{ k.owner }}</span>{% if k.code in rec.escalated %} → <span class="owner o-사무소">사무소 문의</span>{% endif %} <b>{{ k.label }}</b></div>
     <div class="q">⏸ {{ q }}</div>
     <div class="small muted">{{ k.hint }}</div>

@@ -17,15 +17,24 @@ from werkzeug.serving import make_server
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(browser, base, shots):
+def check(browser, base, shots, pt=False, story=False):
     errors = []
-    page = browser.new_page(viewport={"width": 1366, "height": 768}, locale="ko-KR")
-    page.set_default_timeout(6000)
-    page.on("pageerror", lambda error: errors.append(str(error)))
-    page.on("console", lambda msg: errors.append((msg.location["url"], msg.text)) if msg.type == "error" else None)
-    page.on("response", lambda response: errors.append((response.status, response.url))
-            if response.status >= 400 else None)
-    page.on("dialog", lambda dialog: dialog.accept())
+    context = browser.new_context(viewport={"width": 1366, "height": 768}, locale="ko-KR")
+    context.set_default_timeout(8000)
+    context.on("page", lambda opened: opened.on("pageerror", lambda error: errors.append(str(error))))
+    context.on("console", lambda msg: errors.append((msg.location["url"], msg.text)) if msg.type == "error" else None)
+    context.on("response", lambda response: errors.append((response.status, response.url))
+               if response.status >= 400 else None)
+    context.on("dialog", lambda dialog: dialog.accept())
+    if pt:
+        def keep_local(route):
+            if route.request.url.startswith(base + "/"):
+                route.continue_()
+            else:
+                errors.append(("외부 요청", route.request.url))
+                route.abort()
+        context.route("**/*", keep_local)
+    page = context.new_page()
 
     def snap(label):
         page.evaluate("document.fonts.ready")
@@ -46,6 +55,51 @@ def check(browser, base, shots):
     page.goto(base + "/")
     snap("start")
     demo = sorted((ROOT / "data" / "demo").glob("*.csv"))
+    if story:
+        # docs/28의 발표 순서. 메뉴·링크로 이동하고 업무 시작 탭을 유지한다.
+        start = page
+        page = start.context.new_page()
+        page.goto(base + start.locator(".owner-link").get_attribute("href"))
+        click("데모카페로 바로 체험하기")
+        assert "7,868,032원" in page.locator("#hero").inner_text()
+        snap("story-7")
+        page.locator("#hero").get_by_text("발송 대상 확인").click()
+        assert page.locator(".mconf-r").count() == 5
+        snap("story-confirm")
+        click("지금 보내기")
+        page.locator("#hero").get_by_text("받은 알림톡 보기").click()
+        page.get_by_text("명세서 보기", exact=True).first.click()
+        snap("story-employee")
+        page = start
+        page.bring_to_front()
+        click("8월 · 수당 확인")
+        page.locator(".status-links").get_by_text("확인 필요").click()
+        page.get_by_role("row").filter(has_text="하현빈").get_by_text("확인하기").click()
+        page.get_by_text("3행 11열", exact=True).click()
+        assert "167,652" in page.locator("#cell-note").inner_text()
+        snap("story-source")
+        page.locator('.review-next a[href="#act"]').click()
+        assert page.locator(".stdpick input[name=rule]").is_checked()
+        assert page.locator(".stdpick input[name=std]:checked").input_value() == "연장근로수당"
+        snap("story-decision")
+        click("이 항목으로 정하기")
+        assert "확정" in page.locator(".toolbar").inner_text()
+        page.get_by_text("회사 바꾸기", exact=True).click()
+        page.locator(".agent-link").click()
+        with page.expect_navigation():
+            page.locator('input[type="file"]').first.set_input_files(str(demo[2]))
+        assert page.locator(".client-row").filter(has_text="2026-09").get_attribute("data-status") == "ready"
+        snap("story-delegation")
+        with page.expect_navigation(timeout=30000):
+            click("가상 거래처 불러오기")
+        page.locator('[data-state="office"]').click()
+        snap("story-agency")
+        page.locator(".client-row:visible").first.locator('a[href$="/files"]').click()
+        page.get_by_role("link", name="읽은 칸과 금액 보기").first.click()
+        snap("story-office")
+        if errors:
+            raise AssertionError(errors)
+        return
     with page.expect_navigation():
         page.locator('input[type="file"]').first.set_input_files(str(demo[0]))
     snap("files")
@@ -86,6 +140,13 @@ def check(browser, base, shots):
     snap("check")
     page.get_by_text("확인하기", exact=True).first.click()
     snap("review")
+    source = page.locator(".cell-link").filter(has_text="열").last
+    source.click()
+    assert page.locator(".orig .current").count() == 1
+    assert source.inner_text() in page.locator("#cell-note").inner_text()
+    click("읽은 값으로 돌아가기")
+    assert source.evaluate("link => document.activeElement === link")
+    page.locator('.review-next a[href="#act"]').click()
     candidate = page.locator("form.stdpick")
     assert candidate.locator("input[name=std]:checked").input_value() == "연장근로수당"
     assert candidate.locator("input[name=rule]").is_checked()
@@ -101,7 +162,8 @@ def check(browser, base, shots):
     snap("admin-small")
     page.goto(base + "/m")
     snap("mobile-start")
-    for label in ["네, 시작", "내 메일 연결", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호", "좋아요"]:
+    setup = ["시연 메일함으로 시작"] if pt else ["내 메일 연결", "네이버", "시연 메일함"]
+    for label in ["네, 시작", *setup, "맞아요", "나중에", "시연용 번호", "좋아요"]:
         click(label)
     page.locator("#tskip0").click()
     hero = page.locator("#hero")
@@ -142,6 +204,30 @@ def check(browser, base, shots):
         snap(f"mobile-mail-{i}")
     page.set_viewport_size({"width": 1366, "height": 768})
     snap("mobile-wide")
+    if pt:
+        assert page.locator("#mic").count() == 0
+        page.goto(base + "/m/contacts")
+        assert not page.locator('a[href^="tel:"],a[href^="mailto:"]').count()
+        page.goto(base + "/m/settings")
+        assert not page.locator('a[href^="/m/mail/"]').count()
+        page.goto(base + "/admin")
+        with page.expect_navigation(timeout=30000):
+            click("가상 거래처 불러오기")
+        assert page.locator(".client-row").count() == 26
+        snap("pt-agency")
+        page.set_viewport_size({"width": 360, "height": 800})
+        snap("pt-agency-small")
+        page.locator('[data-state="office"]').click()
+        office = page.locator(".client-row:visible").first
+        office.locator('a[href$="/files"]').click()
+        snap("pt-office-files")
+        page.get_by_role("link", name="읽은 칸과 금액 보기").first.click()
+        snap("pt-office-review")
+        page.locator(".cell-link").first.click()
+        snap("pt-office-cell")
+        click("읽은 값으로 돌아가기")
+        page.locator(".vals details.edit summary").first.click()
+        snap("pt-office-edit")
     if errors:
         raise AssertionError(errors)
 
@@ -150,20 +236,27 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--shots", type=Path)
     parser.add_argument("--channel", default="chrome")
+    parser.add_argument("--pt", action="store_true", help="PT 전용 실행기와 가상 거래처까지 확인")
+    parser.add_argument("--story", action="store_true", help="발표 문서의 순서대로 PT 모드 검사")
     args = parser.parse_args()
+    args.pt = args.pt or args.story
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         os.environ.update(JOBER_OUTPUT_DIR=tmp, JOBER_MAIL_POLL_MIN="0", JOBER_LLM="0", JOBER_AI_HEADERS="0")
         sys.path.insert(0, str(ROOT / "app"))
-        import run
+        if args.pt:
+            from pt import prepare
+            run = prepare(Path(tmp))
+        else:
+            import run
         server = make_server("127.0.0.1", 0, run.app)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         browser = pw.chromium.launch(channel=args.channel)
         try:
-            check(browser, f"http://127.0.0.1:{server.server_port}", args.shots)
+            check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story)
         finally:
             browser.close()
             server.shutdown()

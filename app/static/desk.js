@@ -1,4 +1,30 @@
 // 거래처·월별 목록의 필터와 파일 업로드. 검색은 현재 페이지의 가상 자료만 사용한다.
+const cellNote = document.getElementById('cell-note');
+if (cellNote) {
+  let previousLink;
+  const back = cellNote.querySelector('button');
+  document.querySelectorAll('.cell-link').forEach(link => {
+    link.addEventListener('click', event => {
+      const cell = document.getElementById(link.hash.slice(1));
+      if (!cell) return;
+      event.preventDefault();
+      document.querySelectorAll('.rv .current').forEach(el => el.classList.remove('current'));
+      previousLink = link;
+      cell.classList.add('current');
+      link.closest('tr').classList.add('current');
+      cellNote.querySelector('span').textContent = cell.title + ' · ' + link.textContent + ' · ' + (cell.textContent || '빈칸');
+      cellNote.hidden = false;
+      cell.scrollIntoView({block: 'center', inline: 'center'});
+      back.focus({preventScroll: true});
+    });
+  });
+  back.addEventListener('click', () => {
+    if (previousLink) {
+      previousLink.scrollIntoView({block: 'center'});
+      previousLink.focus({preventScroll: true});
+    }
+  });
+}
 const search = document.querySelector('#client-find');
 if (search) {
   const clients = [...document.querySelectorAll('.client-row')];

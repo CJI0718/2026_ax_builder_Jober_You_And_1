@@ -767,9 +767,10 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
             if not lab and r in rec_rows and not transposed and isinstance(v, (int, float, Decimal)) and v:
                 state, lab = "unread", "이 숫자 칸은 데이터에 넣지 않았어요"
                 unread += 1
-            cells.append({"v": _fmt(v), "state": state, "label": lab or ""})
+            cells.append({"v": _fmt(v), "state": state, "label": lab or "", "id": f"cell-{r}-{c}"})
         out_rows.append({"r": r, "cells": cells, "is_rec": r in rec_rows})
     return {"sheet": grid.sheet, "kind": grid.kind, "cols": [_col_name(grid, c) for c in cset], "rows": out_rows,
+            "positions": {grid.cells[r, c].ref: f"cell-{r}-{c}" for r, c in hits},
             "transposed": transposed, "unread": unread}
 
 

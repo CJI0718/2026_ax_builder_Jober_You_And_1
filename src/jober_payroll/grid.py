@@ -226,7 +226,7 @@ def load_pdf(path):
 
 def _scanned_page(path, fname, pno, dpi=200):
     import tempfile
-    import fitz
+    import pymupdf as fitz
     fd, tmp = tempfile.mkstemp(suffix=".png"); os.close(fd)
     try:
         with fitz.open(path) as d:

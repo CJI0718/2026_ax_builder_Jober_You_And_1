@@ -11,7 +11,7 @@
 <div class="mapp">
   <header class="mhead"><a class="mback" href="{{ back }}" aria-label="뒤로">←</a><b>{{ head }}</b><span class="mco">{{ sub }}</span></header>
   <main class="mhome">
-    <div class="mnote">{{ note }}</div>
+    <div class="mnote">{{ 'PT 모드에서 사무소에 물어볼 내용을 검토하고 모의 기록을 남길 수 있어요.' if config.PT_MODE else note }}</div>
         <form method="post" class="eform" id="mailform">
       <input type="hidden" name="office" id="moffice" value="{{ mail.office }}">
       {% if offs and offs|length > 1 %}
@@ -29,17 +29,17 @@
       <input name="subject" id="msub" value="{{ mail.subject }}" class="minp">
       <label class="small muted">내용</label>
       <textarea name="body" id="mbody" rows="18">{{ mail.body }}</textarea>
-      <a class="btn" id="mailto" href="#">메일 앱에서 열기</a>
+      {% if not config.PT_MODE %}<a class="btn" id="mailto" href="#">메일 앱에서 열기</a>{% endif %}
       <button type="button" class="chip" id="copy">내용 복사</button>
-      <button class="chip dark">보냈어요 · 기록 남기기</button>
-      <p class="small muted">{{ foot }}</p>
+      <button class="chip dark">{{ '모의 문의 기록 남기기' if config.PT_MODE else '보냈어요 · 기록 남기기' }}</button>
+      <p class="small muted">{{ '기록만 남기며 실제 메일은 발송하지 않아요.' if config.PT_MODE else foot }}</p>
     </form>
   </main>
 </div>
 <script>
 (function () {
   var to = document.getElementById('mto'), sub = document.getElementById('msub'), body = document.getElementById('mbody');
-  document.getElementById('mailto').addEventListener('click', function (e) {
+  document.getElementById('mailto')?.addEventListener('click', function (e) {
     e.preventDefault();
     location.href = 'mailto:' + encodeURIComponent(to.value.trim()) + '?subject=' + encodeURIComponent(sub.value) + '&body=' + encodeURIComponent(body.value);
   });

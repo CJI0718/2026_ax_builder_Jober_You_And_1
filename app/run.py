@@ -156,6 +156,8 @@ def _inject():
 def _where():
     """올린 파일이 어디서 처리되는지 화면에 사실대로 적는다 (docs/24: 인터넷 서버에서도 '내 PC에서만'이라고 나오던 것)."""
     from jober_payroll.llm.config import enabled
+    if app.config.get("PT_MODE"):
+        return "PT 모드 · 내 PC에서 처리 · 가상 자료 전용 · 외부 전송 없음"
     place = "인터넷 시험 서버에서 처리 — 가상 데이터만 올려 주세요" if os.environ.get("JOBER_PASSWORD") else "내 PC에서 처리"
     ai = "규칙이 못 읽는 표는 OpenAI로 보내요" if enabled() else "외부 전송 없음"
     return f"{place}, {ai}"
