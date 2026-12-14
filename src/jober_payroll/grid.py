@@ -212,23 +212,29 @@ def drop_watermark(page):
 def load_pdf(path):
     import pdfplumber
     fname = os.path.basename(path)
-    grids, pages_lines = [], []
+    grids, pages_lines, ocr_lines = [], [], []      # ocr_lines: 글자 쪽은 글자 줄, 스캔 쪽은 OCR 줄
     with pdfplumber.open(path) as pdf:
         for pno, page in enumerate(pdf.pages, 1):
             page = drop_watermark(page)
             words = page.extract_words(keep_blank_chars=False, use_text_flow=False)
             if len(words) < 5:                       # 글자 레이어가 없는 쪽 = 스캔본 → OCR
-                grids.append(_scanned_page(path, fname, pno))
+                sg = _scanned_page(path, fname, pno)
+                grids.append(sg)
                 pages_lines.append(None)
+                ocr_lines.append(getattr(sg, "ocr_lines", None))
                 continue
             lines = _group_lines(words)
             pages_lines.append(lines)
+            ocr_lines.append(lines)
             grids.append(_pdf_grid(fname, pno, lines, rects=page.rects))
     grids = _join_pages(grids)
-    if all(pages_lines):                             # 지급표·공제표로 나뉜 PDF → 사번으로 이어 직원별 표 하나로
+    if all(ocr_lines):                               # 지급표·공제표로 나뉜 PDF(스캔본 포함) → 사번으로 이어 직원별 표 하나로
         from . import pdfsplit
-        sg, _ = pdfsplit.build(fname, pages_lines)
+        sg, _ = pdfsplit.build(fname, ocr_lines)
         if sg is not None:
+            if not all(pages_lines):
+                sg.kind = "ocr"
+                sg.notes.insert(0, "스캔본 — 글자는 OCR로 읽음 (숫자 오인식 가능, 합계 행 검산으로 확인)")
             return [sg]
     if all(pages_lines):                             # 개인별 명세서 카드가 좌우로 나란한 PDF → 직원별 표 하나로
         from . import pdfcard
@@ -239,7 +245,7 @@ def load_pdf(path):
     return grids
 
 
-def _scanned_page(path, fname, pno, dpi=200):
+def _scanned_page(path, fname, pno, dpi=300):
     import tempfile
     import fitz
     fd, tmp = tempfile.mkstemp(suffix=".png"); os.close(fd)
@@ -264,6 +270,10 @@ def ocr_grid(fname, pno, image_path):
     tol = max(3.0, hs[len(hs) // 2] * 0.45)          # 줄 묶음 허용 폭 = 글자 높이의 절반쯤
     g = _pdf_grid(fname, pno, _group_lines(words, tol), cluster=True)
     g.kind = "ocr"
+    # 지급표·공제표 잇기(pdfsplit)용 줄: 글자 높이를 PDF 글자 크기(약 9pt)로 맞춘 좌표 (위치 비교만 쓰고 금액은 OCR 글자 그대로)
+    k = 9.0 / max(hs[len(hs) // 2], 1)
+    pts = [dict(w, x0=w["x0"] * k, x1=w["x1"] * k, top=w["top"] * k, bottom=w["bottom"] * k) for w in words]
+    g.ocr_lines = _group_lines(pts, 9.0 * 0.45)
     return g
 
 

@@ -696,6 +696,42 @@ def _coldef(raw, group):
 
 # ───────────────────────── 표 → 레코드
 
+_PERIOD_HEADS = {"귀속연월", "귀속월", "귀속년월", "귀속", "귀속기간"}
+_PAYDATE_HEADS = {"지급일", "지급일자", "급여지급일"}
+
+
+def _row_period_cols(g, h, start, end, name_col, year):
+    """표 안의 귀속연월·지급일 열 → 모든 직원 행이 같은 값일 때만 ((YYYY-MM, 근거), (날짜, 근거)). 하나라도 다르거나 비면 None."""
+    if g.transposed:
+        return None, None
+    found = {}
+    for c, v in g.row_values(h):
+        n = H.norm(v) if isinstance(v, str) else ""
+        if n in _PERIOD_HEADS:
+            found["p"] = c
+        elif n in _PAYDATE_HEADS:
+            found["d"] = c
+    rows = [r for r in range(start, end + 1) if _is_name(g.get(r, name_col))]
+    out = [None, None]
+    for i, k in enumerate(("p", "d")):
+        if k not in found or not rows:
+            continue
+        vals = {str(g.get(r, found[k]) or "").strip() for r in rows}
+        if len(vals) != 1 or not next(iter(vals)):
+            continue
+        v = next(iter(vals))
+        ref = g.cell(rows[0], found[k]).ref.label()
+        if k == "p":
+            m = re.fullmatch(r"(20\d{2})\s*[-./년]\s*(\d{1,2})\s*월?", v)
+            if m and 1 <= int(m.group(2)) <= 12:
+                out[0] = (f"{m.group(1)}-{int(m.group(2)):02d}", f"표 안 '{g.get(h, found[k])}' 열 ({ref} 등 {len(rows)}행 모두 '{v}')")
+        else:
+            d, assumed, _ = parse_date(v, year)
+            if d and not assumed:
+                out[1] = (d, f"표 안 '{g.get(h, found[k])}' 열 ({ref} 등 {len(rows)}행 모두 '{v}')")
+    return out[0], out[1]
+
+
 def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozenset()):
     cols, start, layout, cont = _columns(g, h)
     name_col = next((c for c, d in cols.items() if d[1] == "성명"), None)
@@ -719,8 +755,18 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
     texts = block + sheet_label + top + foot + [("파일명", g.file)]
     raw_names = [d[2] for d in cols.values()]
     income = _income_type(" ".join(t for _, t in (block or top)), g.sheet, raw_names)
+    ctx_all = " ".join([g.sheet or ""] + [t for _, t in block + top])
+    if "연말정산" in ctx_all and not any(d[0] in (H.PAY, H.GROSS, H.NET) for d in cols.values()):
+        # 연말정산 내역표 (기납부·결정·차감 세액만): 급여의 근거 자료이지 급여가 아니다 — 직원별 급여 레코드로 읽지 않음
+        res.skipped.append(f"'{g.sheet}' {h}행 표: 연말정산 근거 표 (지급·실지급 열 없음) — 급여로 읽지 않음, 급여 시트의 정산 공제로 반영")
+        return
     period, period_src, period_assumed = find_period(texts, year)
     pay_date, pay_src = find_pay_date(block + top + foot, year)
+    col_p, col_d = _row_period_cols(g, h, start, end, name_col, year)
+    if col_p and (period is None or period_assumed):          # 표 안 '귀속연월' 열이 모든 직원 행에서 같은 값이면 그것이 근거
+        period, period_src, period_assumed = col_p[0], col_p[1], False
+    if col_d and pay_date is None:
+        pay_date, pay_src = col_d
     unit, unit_src = find_unit(texts)
     workplace, wp_src = find_workplace(top + texts, g.file)
     provisional = [t for _, t in foot if re.search(r"임시|확인\s*전|가집계", t)]

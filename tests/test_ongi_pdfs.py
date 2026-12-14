@@ -61,3 +61,43 @@ def test_prev_month_column_not_read():
     r = next(r for r in res.records if r.employee.emp_no == "OB-01")
     assert v(r.net) == 3369960 and any("전월" in n for n in r.notes)
     assert all(r.status != Status.CONFIRMED or not r.questions for r in res.records)
+
+
+def _all_months():
+    return sorted(glob.glob(os.path.join(DIR, "메일첨부용", "*")))
+
+
+def test_all_twelve_months_match_answers():
+    """12개월 84건: 세 금액·지급일·귀속월이 정답과 같고, 확정된 건은 모두 정답 (이 파일들을 보고 고친 결과)."""
+    ans = answers()
+    seen = set()
+    for f in _all_months():
+        res = process_file(f)
+        finish([res])
+        for r in res.records:
+            key = (r.period, r.employee.emp_no)
+            assert key not in seen, key
+            seen.add(key)
+            assert (v(r.gross), v(r.deduction_total), v(r.net), r.pay_date) == ans[key], (os.path.basename(f), key)
+    assert seen == set(ans)
+
+
+def test_year_end_settlement_sheet_is_not_pay():
+    res = process_file(glob.glob(os.path.join(DIR, "메일첨부용", "02_*"))[0])
+    finish([res])
+    assert {r.period for r in res.records} == {"2026-02"}
+    assert any("연말정산 근거 표" in s for s in res.skipped)
+
+
+def test_csv_period_from_column_not_filename():
+    res = process_file(glob.glob(os.path.join(DIR, "메일첨부용", "05_*"))[0])
+    finish([res])
+    r = res.records[0]
+    assert r.period == "2026-05" and "귀속연월" in r.period_source and r.pay_date == "2026-06-10"
+
+
+def test_scanned_split_tables_are_held():
+    res = process_file(glob.glob(os.path.join(DIR, "메일첨부용", "06_*"))[0])
+    finish([res])
+    assert len(res.records) == 7
+    assert all(r.status != Status.CONFIRMED for r in res.records)      # OCR은 사람이 원본과 대조
