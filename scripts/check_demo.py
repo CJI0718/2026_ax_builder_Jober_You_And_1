@@ -49,6 +49,14 @@ def check(browser, base, shots):
     with page.expect_navigation():
         page.locator('input[type="file"]').first.set_input_files(str(demo[0]))
     snap("files")
+    assert "기본 규칙" in page.locator(".reading-grid").inner_text()
+    assert "5 / 5건 일치" in page.locator(".reading-grid").inner_text()
+    page.set_viewport_size({"width": 360, "height": 800})
+    snap("files-small")
+    page.set_viewport_size({"width": 1366, "height": 768})
+    page.get_by_role("link", name="읽은 칸과 금액 보기").click()
+    assert page.locator(".toolbar").is_visible()
+    page.go_back()
     page.get_by_role("link", name="홈", exact=True).click()
     snap("owner")
     page.get_by_role("link", name="명세서·발송", exact=True).click()
@@ -96,8 +104,10 @@ def check(browser, base, shots):
     for label in ["네, 시작", "내 메일 연결", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호", "좋아요"]:
         click(label)
     page.locator("#tskip0").click()
+    hero = page.locator("#hero")
+    assert "7월 급여" in hero.inner_text() and "남은 직원 4명" in hero.inner_text()
     snap("mobile-home")
-    page.goto(base + "/m/confirm/2026-07")
+    hero.get_by_text("발송 대상 확인").click()
     snap("mobile-confirm")
     click("지금 보내기")
     assert "발송 완료" in page.locator("body").inner_text()
@@ -119,6 +129,19 @@ def check(browser, base, shots):
     snap("mobile-settings")
     page.goto(base + "/m/archive")
     snap("mobile-archive")
+    assert page.request.post(base + "/m/reset").ok
+    page.set_viewport_size({"width": 320, "height": 700})
+    page.goto(base + "/m")
+    snap("mobile-start-small")
+    click("데모카페로 바로 체험하기")
+    assert "7월 급여" in hero.inner_text() and "발송 이력 보기" in hero.inner_text(), hero.inner_text()
+    snap("mobile-quick")
+    for i, month in enumerate([8, 9, 10, 11, 11, 12]):
+        click("다음 시연 메일 받기")
+        assert f"{month}월 급여" in hero.inner_text(), hero.inner_text()
+        snap(f"mobile-mail-{i}")
+    page.set_viewport_size({"width": 1366, "height": 768})
+    snap("mobile-wide")
     if errors:
         raise AssertionError(errors)
 

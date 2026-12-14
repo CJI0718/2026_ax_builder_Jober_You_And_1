@@ -123,3 +123,52 @@ def test_expired_links_and_large_files_explain_recovery(desk, monkeypatch):
         page = c.post(url, data={"file": (io.BytesIO(b"x" * 1024 * 1024), "커요.xlsx")})
         assert page.status_code == 413 and "1MB 미만" in page.text
     assert not run.STATE["index"]
+
+
+def test_mobile_one_tap_starts_at_received_month_and_does_not_send(desk):
+    import mobile
+    run, c = desk
+    upload(c, DEMO[2], DEMO[3], next="admin")
+    assert "데모카페로 바로 체험하기" in c.get("/m").text
+    old = mobile.M().data["messages"][0]["id"]
+    page = c.post("/m/try", follow_redirects=True)
+    assert page.status_code == 200 and "2026년 7월 급여" in page.text
+    assert "직원 명부" in page.text and 'id="tsplash"' not in page.text
+    assert len(mobile.M().data["mails"]) == 1 and not run.read_log()
+    c.post("/m/try")
+    c.post("/m/act", data={"mid": old, "action": "start"})
+    assert mobile.M().stage == "ready" and len(mobile.M().data["mails"]) == 1
+    assert "발송 대상 확인" in c.get("/m/confirm/2026-07").text
+    assert "2026년 8월 급여" in c.post("/m/act", data={"action": "next_mail"}, follow_redirects=True).text
+    assert mobile.current_period(mobile.M()) == "2026-08"
+    assert not run.read_log()
+
+
+def test_mobile_archive_reflects_pc_delivery_and_reservation_minutes(desk):
+    import mobile
+    import run
+    from jober_payroll.delivery import version
+    _, c = desk
+    c.post("/m/try")
+    rec = next(iter(run.STATE["index"].values()))[1]
+    c.post("/send", data={"rid": rec.record_id, "version_" + rec.record_id: version(rec)})
+    result = c.get("/m/archive", query_string={"q": rec.employee.name}).text
+    assert "명세서 보냄" in result and "1/5명 발송" in result
+    assert "1명 발송 완료 · 남은 직원 4명" in c.get("/m").text
+    assert mobile._when_label("2026-12-15T15:35") == "12/15 오후 3시 35분"
+    assert mobile._when_label("2026-12-15T00:00") == "12/15 오전 12시"
+
+
+def test_file_progress_shows_checked_totals_and_selected_method(desk):
+    run, c = desk
+    page = upload(c, DEMO[0])
+    assert "5 / 5건 일치" in page.text and "기본 규칙" in page.text
+    result = next(iter(run.STATE["results"].values()))
+    result.llm = {"mode": "cascade", "adopted": True, "solved_by": "react",
+                  "source": "모델", "reason": "internal-only"}
+    page = c.get("/c/데모카페/2026-07/files")
+    assert "Cascade · ReAct" in page.text and "internal-only" not in page.text
+    result.llm["source"] = "캐시"
+    assert "저장된 배치표" in c.get("/c/데모카페/2026-07/files").text
+    result.llm["adopted"] = False
+    assert "기본 규칙 유지" in c.get("/c/데모카페/2026-07/files").text

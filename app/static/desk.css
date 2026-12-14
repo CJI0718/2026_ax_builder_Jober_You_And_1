@@ -1,4 +1,26 @@
 /* 업무 시작, 사업장 홈, 대리인용 거래처 목록 */
+.file-progress, .file-links { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.file-progress { padding: 24px 28px; border-radius: 24px; justify-content: space-between; background: var(--lime); margin: 20px 0; }
+.file-progress.review { background: var(--hr-soft); }
+.file-progress h2 { font-size: clamp(22px, 3vw, 28px); margin: 6px 0; }
+.source-files .filecard { padding: 22px 26px; margin-bottom: 18px; overflow-wrap: anywhere; }
+.source-files .head-row { flex-wrap: wrap; gap: 12px; }
+.source-files .head-row h2 { margin: 0 0 4px; }
+.reading-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 18px 0; }
+.reading-grid > div, .read-method { padding: 16px 18px; border-radius: 14px; background: var(--gray); }
+.reading-grid b { display: block; font-size: 18px; margin: 4px 0; }
+.reading-grid p, .reading-grid span { font-size: 14px; color: var(--muted); margin: 0; }
+.file-links { margin: 18px 0 8px; font-size: 14px; }
+.file-links a, .reading-grid a { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.read-method b { margin-right: 8px; }
+@media (max-width: 760px) {
+  .source-files .filecard, .file-progress { padding: 16px; border-radius: 18px; }
+  .file-progress .btn { width: 100%; text-align: center; }
+  .reading-grid { grid-template-columns: 1fr; gap: 8px; }
+  .reading-grid > div { padding: 12px 14px; }
+  .source-files .mini input { max-width: 100%; }
+  .file-links { gap: 10px 16px; }
+}
 .eyebrow, .page-context { font-size: 14px; font-weight: 600; }
 .page-context { display: flex; gap: 10px; margin: 10px 0 14px; }
 .page-context span + span { color: var(--muted); font-weight: 400; }

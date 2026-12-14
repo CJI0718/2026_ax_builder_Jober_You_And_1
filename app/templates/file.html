@@ -3,6 +3,8 @@
 {% block body %}
 <p><a href="{{ url_for('dashboard') }}">← 대시보드</a></p>
 <h1>{{ res.file }}</h1>
+{% set method, why = reading(res) %}
+<p class="read-method"><b>{{ method }}</b> {{ why }}</p>
 {% if msg %}<div class="flash {{ 'hold' if request.args.warning else 'ok' }}" role="status">{{ msg }}</div>{% endif %}
 {% if res.errors %}<div class="flash hold" role="alert">{% if res.records %}일부 시트를 읽지 못했어요. 발송 전 원본과 직원 수를 대조해 주세요.{% else %}직원 표를 읽지 못했어요. 파일이 열리는지 확인한 뒤 아래에서 새 버전으로 교체해 주세요.{% endif %}</div>{% endif %}
 {% if ledger %}

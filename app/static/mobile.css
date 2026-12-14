@@ -259,3 +259,39 @@
   .roster-row { grid-template-columns: repeat(3,minmax(0,1fr)) minmax(0,1.5fr) 40px; }
   .roster-row button { grid-column: 5; grid-row: 1; }
 }
+
+/* 홈과 처음 방문 */
+.mhome, .mchat { width: 100%; }
+.mwelcome { gap: clamp(14px, 3vh, 28px); }
+.welcome-lead { padding: clamp(20px, 4vh, 36px) 22px; background: var(--lime); border-radius: 28px; }
+.welcome-lead h1 { font-size: clamp(25px, 7vw, 34px); line-height: 1.25; margin: 10px 0; }
+.welcome-lead p { margin: 0; font-size: 15px; line-height: 1.55; }
+.welcome-steps { display: grid; gap: 14px; padding: 0 10px; font-weight: 600; font-size: 15px; }
+.welcome-steps div { display: flex; align-items: center; gap: 11px; }
+.welcome-steps b { display: inline-grid; place-items: center; background: var(--hr-soft); border-radius: 50%; width: 28px; height: 28px; }
+.welcome-actions { margin-top: auto; display: grid; gap: 10px; text-align: center; padding: 0 2px max(env(safe-area-inset-bottom), 8px); }
+.welcome-actions p, .welcome-actions form, .mdemo-next { margin: 0; }
+.welcome-actions .chip, .mdemo-next .chip { width: 100%; min-height: 48px; justify-content: center; font-size: 15px; gap: 8px; }
+.mhero-k { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: 15px; }
+.mhero-k span { font-size: 12px; font-weight: 500; }
+.mhero-caption { margin-top: 12px; font-size: 13px; }
+.mhero-v { font-variant-numeric: tabular-nums; font-size: clamp(26px, 8.5vw, 37px); }
+.mhero-s { margin: 4px 0; font-size: 14px; }
+.mhero .chip, .mchips .chip { min-height: 44px; }
+.mupdates { display: grid; gap: 6px; }
+.mupdates .mnote { overflow-wrap: anywhere; }
+.mshortcuts { display: flex; margin: 6px 0; justify-content: space-around; background: #f4f4f6; border-radius: 18px; }
+.mshortcuts a { flex: 1; text-align: center; padding: 14px 4px; font-size: 14px; font-weight: 600; color: #111; }
+.mdemo-next .chip { border-color: var(--line); font-size: 13px; }
+.mdrop-hint { pointer-events: none; }
+.minput input { font-size: 16px; min-width: 0; }
+@media (max-width: 349px) {
+  .mpast { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .welcome-lead { padding: 18px; }
+}
+@media (min-width: 900px) and (pointer: fine) {
+  .mwelcome { display: grid; grid-template-columns: 1fr 1fr; align-content: center; gap: 28px; }
+  .welcome-lead { grid-row: span 2; }
+  .welcome-steps { align-self: end; }
+  .welcome-actions { align-self: start; margin: 0; }
+}

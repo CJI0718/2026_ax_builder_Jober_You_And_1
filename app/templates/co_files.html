@@ -1,29 +1,49 @@
 {% extends "base.html" %}
 {% block title %}자료함 · {{ wp }}{% endblock %}
 {% block body %}
-<h1>자료함 <span class="muted small">{{ wp }} · {{ period }}</span></h1>
-{% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
-
-<section class="card">
-  <div class="head-row">
-    <div><h2>사무소 결과 (급여대장)</h2>
-      <p class="muted small">세무사·노무사 사무소가 계산한 급여대장이에요. 명세서는 이 자료로 만들어요.</p></div>
-    <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" class="inline">
-      <label class="btn small">급여대장 올리기 <input type="file" name="file" accept=".xlsx,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" multiple onchange="this.form.submit()" hidden></label>
+<div class="page-context"><span>{{ wp }}</span><span>{{ period }} 귀속</span></div>
+<div class="head-row desk-title">
+    <h1>급여대장 자료함</h1>
+    <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" class="inline" data-upload>
+      <button class="btn" type="button" onclick="this.form.elements.file.click()">＋ 급여대장 올리기</button>
+      <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" multiple hidden>
     </form>
+</div>
+<section class="file-progress {{ 'review' if s.hold or locked }}">
+  <div>
+    <div class="eyebrow" role="status">{{ msg or ('급여대장 ' ~ rows|length ~ '개') }}</div>
+    <h2>급여 내역 {{ s.n }}건 중 {{ s.ok|length }}건 확정</h2>
+    <div>확인 필요 {{ s.hold|length }}건 · 대상 제외 {{ s.ex|length }}건 · 새로 발송 가능 {{ ready }}건</div>
   </div>
+  {% if locked %}<a class="btn" href="{{ url_for('co_home', wp=wp, period=period) }}#draft">확정본 확인하기 →</a>
+  {% elif s.hold %}<a class="btn" href="{{ url_for('co_check', wp=wp, period=period) }}">확인할 내용 보기 →</a>
+  {% elif ready %}<a class="btn" href="{{ url_for('co_send', wp=wp, period=period) }}">명세서 확인하고 보내기 →</a>
+  {% elif s.ok %}<a class="btn" href="{{ url_for('sent', wp=wp, period=period) }}">발송 이력 보기 →</a>
+  {% else %}<a class="btn" href="{{ url_for('co_check', wp=wp, period=period) }}">대상 구분 확인 →</a>{% endif %}
+</section>
+<section class="source-files">
   {% for x in rows %}{% set res = x.res %}
   <div class="filecard">
     <div class="head-row">
       <div>
-        <b>{{ res.file }}</b>
-        <div class="small muted">{{ res.kind|upper }} · {{ x.layouts|join(', ') }} · 이 회사 직원 {{ x.n }}명{% if x.others %} · 다른 회사 {{ x.others }}곳도 들어 있는 파일 (그 직원들은 이 화면에 안 보여요){% endif %}{% if x.sample %} · 시험 데이터{% endif %}</div>
+        <h2>{{ res.file }}</h2>
+        <div class="muted">{{ res.kind|upper }} · {{ x.layouts|join(', ') }} · 이 회사 {{ x.n }}건{% if x.others %} · 다른 회사 {{ x.others }}곳 포함{% endif %}{% if x.sample %} · 시험 데이터{% endif %}</div>
       </div>
       <div>
         {% if x.draft %}<span class="badge b-보류">세무사 확인 요청 문구 있음 — 발송 잠김</span>
         {% elif x.final %}<span class="badge b-확정">확정본으로 확인함 ({{ x.final.by }})</span>
-        {% else %}<span class="badge b-확정">읽기 완료</span>{% endif %}
+        {% elif res.errors %}<span class="badge b-보류">일부 시트 확인 필요</span>
+        {% elif x.hold %}<span class="badge b-보류">확인 필요 {{ x.hold }}건</span>
+        {% else %}<span class="badge b-확정">검토 완료</span>{% endif %}
       </div>
+    </div>
+    {% set method, why = reading(res) %}
+    <div class="reading-grid">
+      <div><span>인식 방법</span><b>{{ method }}</b><p>{{ why }}</p></div>
+      <div><span>지급·공제·실지급액 검산</span><b>{{ x.verified }} / {{ x.n }}건 일치</b>
+        <p>{{ '저장한 규칙 적용 ' ~ x.delegated ~ '건' if x.delegated else '직원 식별과 근태 근거는 별도로 확인해요.' }}</p></div>
+      <div><span>원본 대조</span><b>{{ x.reference.employee.name }}{% if x.reference.row_source %} · {{ x.reference.row_source.short() }}{% endif %}</b>
+        <a href="{{ url_for('review_view', rid=x.reference.record_id) }}">읽은 칸과 금액 보기 →</a></div>
     </div>
     {% set o = x.origin %}
     <div class="small origin">
@@ -46,10 +66,13 @@
       </form>
     </div>
     {% endif %}
-    <details class="filever"><summary class="small">고친 급여대장을 받았나요? — 새 버전으로 교체 · 이 파일 빼기 · 원본 보기</summary>
+    <div class="file-links"><a href="{{ url_for('file_view', key=x.key) }}">파일 상세</a>
+      <a href="{{ url_for('co_check', wp=wp, period=period) }}">직원별 내역</a>
+      <a href="{{ url_for('dashboard') }}">대리인용 보기</a></div>
+    <details class="filever"><summary>수정본으로 교체하거나 이 파일 빼기</summary>
       <form action="{{ url_for('file_replace', key=x.key) }}" method="post" enctype="multipart/form-data" class="mini">
         <input type="hidden" name="next" value="{{ url_for('co_files', wp=wp, period=period) }}">
-        <label class="btn small">새 버전 파일 고르기 <input type="file" name="file" accept=".xlsx,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" hidden onchange="this.closest('form').querySelector('.fname').textContent=this.files[0]?.name||''"></label>
+        <label class="btn small">새 버전 파일 고르기 <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" hidden onchange="this.closest('form').querySelector('.fname').textContent=this.files[0]?.name||''"></label>
         <span class="fname small muted"></span>
         <input name="reason" placeholder="사유 (예: 세무사 확정본 회신)" size="24">
         <button class="btn small" onclick="return this.form.file.files.length ? confirm('새 버전으로 바꿀까요? 이전 버전에 했던 조치는 새 파일에 적용하지 않아요.') : (alert('새 버전 파일을 골라 주세요.'), false)">교체</button>
@@ -59,15 +82,9 @@
         <input name="reason" placeholder="사유 (예: 잘못 올린 파일)" size="24">
         <button class="btn small ghost" onclick="return confirm('이 파일을 뺄까요? 이 파일의 직원이 화면·발송 대상에서 빠져요.')">이 파일 빼기</button>
       </form>
-      <p class="small"><a href="{{ url_for('file_view', key=x.key) }}">파일을 어떻게 읽었는지 자세히 보기 (표·시트·건너뛴 부분)</a></p>
     </details>
   </div>
   {% endfor %}
 </section>
 
-<section class="card dashed">
-  <div class="head-row"><h2>기초자료 (사무소에 보낸 것)</h2><span class="tag how">다음 단계에서 만들 기능</span></div>
-  <p class="small">근무일수·시간·시급·입퇴사 같은 기초자료를 올리면 표준 양식으로 정리해 <b>사무소 전달용 엑셀</b>을 만들고, 나중에 받은 급여대장과 대조해 “근태 10시간인데 대장엔 8시간” 같은 차이를 알려 줘요. 차이가 곧 오류는 아니라서 사유를 확인받고 넘어가요.</p>
-  <button class="btn ghost" disabled>기초자료 올리기</button>
-</section>
 {% endblock %}

@@ -61,6 +61,7 @@ app.jinja_env.filters["won"] = won
 app.jinja_env.filters["oplabel"] = lambda op: RV.OP_LABELS.get(op, op)
 app.jinja_env.globals["describe"] = RV.describe
 app.jinja_env.globals["version"] = delivery.version
+app.jinja_env.globals["reading"] = worklist.reading
 app.jinja_env.globals["demo_target"] = delivery.target
 from jober_payroll.audit import worst as _audit_worst  # noqa: E402 — docs/20 공제 검산 배지
 app.jinja_env.globals["audit_worst"] = _audit_worst
@@ -363,16 +364,25 @@ def co_files(wp, period):
         return recs
     keys = _co_files(wp, period)
     ledgers = RV.same_ledger(STATE["results"])
+    done = delivery.completed(_co_sent(wp, period))
+    locked = set(_locked_files(keys))
+    ready = {delivery.version(r) for key, r in recs if r.status == Status.CONFIRMED
+             and key not in locked and delivery.version(r) not in done}
     rows = []
     for k in keys:
         res = STATE["results"][k]
         mine = [r for r in res.records if r.workplace == wp and _pkey(r) == period]
         rows.append({"key": k, "res": res, "n": len(mine), "others": len({r.workplace for r in res.records} - {wp}),
-                     "layouts": sorted({t.layout for t in res.tables}), "draft": RV.draft_open(res, STORE),
+                     "layouts": sorted({r.layout for r in mine}), "draft": RV.draft_open(res, STORE),
+                     "hold": sum(r.status == Status.REVIEW for r in mine),
+                     "verified": sum(len(r.checks) >= 3 and all(c.ok for c in r.checks) for r in mine),
+                     "delegated": sum(bool(r.delegated) for r in mine),
+                     "reference": next((r for r in mine if r.status == Status.REVIEW), mine[0]),
                      "final": RV.final_confirmation(res, STORE), "ledger": ledgers.get(k),
                      "stale": sum(len(r.stale) for r in mine), "sample": k.startswith("sample:"),
                      "origin": res.origin, "office": OF.match(STORE, wp, res.origin)})
-    return _co_render("co_files.html", wp, period, rows=rows, msg=request.args.get("msg"))
+    return _co_render("co_files.html", wp, period, rows=rows, s=_summary(recs), ready=len(ready),
+                      locked=bool(locked), msg=request.args.get("msg"))
 
 
 @app.route("/c/<wp>/<period>/check")

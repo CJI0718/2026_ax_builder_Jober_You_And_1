@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>자버 급여 비서</title>
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='payroll.svg') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
 </head>
@@ -70,26 +71,56 @@
           {% endif %}
           <details class="mreset"><summary class="chip">처음부터</summary>
             <form action="{{ url_for('mobile.reset') }}" method="post">
-              <p class="small">모바일 비서 대화·설정과, 이 회사로 받은 파일·규칙·발송 기록을 지우고 처음부터 할까요?</p>
+              <p class="small">모바일 대화·설정과 모바일에서 받은 파일을 지워요. PC에 이 회사 자료가 남아 있으면 규칙과 발송 이력은 유지해요.</p>
               <button class="chip dark">네, 지우고 처음부터</button></form>
           </details>
-          <p class="small muted">데모카페(가상) · 메일 연결·알림톡은 모의</p>
+          <p class="small muted">시연 메일함은 가상 자료를 사용해요. 알림톡은 모의 발송이에요.</p>
         </div>
       </div>
     </details>
   </header>
 
-  {% if view == 'home' %}
+  {% set welcome = stage == 'start' and m.messages|length == 1 and m.messages[0].chips %}
+  {% if welcome %}
+  <main class="mhome mwelcome" id="welcome">
+    <section class="welcome-lead">
+      <div class="welcome-symbol" aria-hidden="true">
+        <svg width="82" height="68" viewBox="0 0 82 68" fill="none" stroke="#111" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M7 14h43v47H7z" fill="#96aff9"/>
+          <path d="M17 6h35l10 11v38H17z" fill="white"/>
+          <path d="M51 6v12h11M26 23h14M26 31h25M26 39h13"/>
+          <circle cx="59" cy="47" r="15" fill="#75fba2"/>
+          <path d="m52 47 5 5 10-11"/>
+        </svg>
+      </div>
+      <h1>이번 달 급여,<br>확인할 일만 모았어요</h1>
+      <p>사무소에서 받은 급여대장을 올리면<br>직원별 명세서를 준비해 드려요.</p>
+    </section>
+    <div class="welcome-steps">
+      <div><b>1</b>달라진 금액과 보류 사유 확인</div>
+      <div><b>2</b>원본을 보며 수당과 공제 검토</div>
+      <div><b>3</b>받는 사람 확인 후 모의 발송</div>
+    </div>
+    <div class="welcome-actions">
+      {% if demo_left %}
+      <form action="{{ url_for('mobile.try_demo') }}" method="post">
+        <button class="chip mbig dark">데모카페로 바로 체험하기 <span aria-hidden="true">→</span></button>
+      </form>
+      {% endif %}
+      {{ act({'label':'네, 시작할게요 · 직접 설정', 'action':'start', 'args':{}, 'dark':false}, m.messages[0].id) }}
+      <p class="small muted">체험은 가상 직원과 시연용 번호를 사용해요.<br>직접 설정하려면 ‘네, 시작할게요’를 눌러 주세요.</p>
+    </div>
+  </main>
+  {% elif view == 'home' %}
   <main class="mhome">
-    {% for n in notes %}<div class="mnote" role="status">{{ n.text }}{% if n.link %} <a href="{{ n.link.href }}">{{ n.link.label }} →</a>{% endif %}</div>{% endfor %}
-
-
     {% if hero and hero.focus %}<a class="mlink mfocus-back" href="{{ url_for('mobile.home') }}">← 이번 달로</a>{% endif %}
     {% if hero %}
     <section class="mhero tone-{{ hero.tone }}" id="hero" data-tour="hero">
       <a class="mhero-top" href="{{ url_for('mobile.month', period=hero.period) }}">
-        <span class="mhero-k">{{ hero.year }}년 {{ hero.label }} 급여 · {{ hero.n }}명</span>
+        <span class="mhero-k">{% if hero.period != '미상' %}{{ hero.year }}년 {% endif %}{{ hero.label }} 급여 · {{ hero.n }}명 <span>직원별 보기 ›</span></span>
+        <span class="mhero-caption">{{ '확인된 실지급액' if hero.missing else '실지급 합계' }}</span>
         <span class="mhero-v">{{ hero.amount }}</span>
+        {% if hero.missing %}<span class="mhero-s">금액이 누락된 {{ hero.missing }}명은 합계에서 빠져 있어요.</span>{% endif %}
         <span class="mhero-s">{{ hero.state }}</span>
       </a>
       {% if hero.buttons or hero.link %}
@@ -101,11 +132,14 @@
     {% else %}
     <section class="mhero tone-gray" data-tour="hero"><span class="mhero-k">아직 받은 급여대장이 없어요</span><span class="mhero-s">메일이 오면 여기에 이번 달이 보여요</span></section>
     {% endif %}
+    {% if notes %}<div class="mupdates" aria-live="polite">
+      {% for n in notes %}<div class="mnote" role="status">{{ n.text }}{% if n.link %} <a href="{{ n.link.href }}">{{ n.link.label }} →</a>{% endif %}</div>{% endfor %}
+    </div>{% endif %}
 
     {% macro obadge(o) %}{% if o %}<span class="mbadge" style="--fg:{{ o.fg }};--bg:{{ o.bg }}">{{ o.role }} · {{ o.name }}</span>{% endif %}{% endmacro %}
     {% set cur_off = (offs|selectattr('name', 'equalto', opick)|first) if opick else None %}
     <div class="moffbar">
-      <div class="msec" id="todo" data-tour="todo" style="margin:0">할 일 {{ todos|length }}</div>
+      <div class="msec" id="todo" data-tour="todo" style="margin:0">확인할 일 {{ todos|length }}건</div>
       {% if offs|length > 1 or opick %}
       <details class="mswitch" style="margin-left:auto"><summary class="chip"{% if cur_off %} style="border-color:{{ cur_off.fg }};color:{{ cur_off.fg }}"{% endif %}>{{ cur_off.name if cur_off else '사무소 전체' }} ▾</summary>
         <div class="mswitch-list" style="position:absolute;right:0;z-index:5;min-width:240px">
@@ -177,7 +211,7 @@
       </section>
       {% endif %}
     {% else %}
-      <p class="mempty">{% if opick %}{{ opick }} 관련 할 일은 없어요.{% else %}지금 하실 일은 없어요. 메일이 오면 제가 먼저 읽어 둘게요.{% endif %}</p>
+      <p class="mempty">{% if opick %}{{ opick }} 관련 할 일은 없어요.{% elif waits %}새로 확인할 일은 없어요. 아래에서 사무소에 문의한 내용을 볼 수 있어요.{% elif hero and hero.link and hero.link.label == '발송 대상 확인' %}급여 검토가 끝났어요. 받을 직원과 연락처를 확인한 뒤 보내세요.{% elif hero and hero.n and hero.sent_n == hero.n %}이번 달 명세서 발송을 마쳤어요. 직원이 정정을 요청하면 여기에 표시해요.{% else %}추가로 검토할 급여 항목이 없어요.{% endif %}</p>
     {% endfor %}
 
     {% if waits %}
@@ -197,12 +231,23 @@
     {% endif %}
 
     {% if past %}
-    <div class="msec">{{ '다른 달' if hero and hero.focus else '지난 달' }}</div>
+    <div class="msec">다른 달 급여</div>
     <div class="mpast">
       {% for b in past %}
-      <a class="mpast-b" href="{{ url_for('mobile.home', p=b.period) }}"><b>{{ b.label }}</b><span>{{ b.amount }}</span><span class="muted">{{ b.state }}</span></a>
+      <a class="mpast-b" href="{{ url_for('mobile.home', p=b.period) }}"><b>{% if hero and b.year != hero.year and b.period != '미상' %}{{ b.year }}년 {% endif %}{{ b.label }}</b><span>{{ b.amount }}</span><span class="muted">{{ b.state }}</span></a>
       {% endfor %}
     </div>
+    {% endif %}
+    <nav class="mshortcuts" aria-label="급여 바로가기">
+      <a href="{{ url_for('mobile.archive') }}">보관함</a>
+      <a href="{{ url_for('mobile.roster_page') }}">직원 명부</a>
+      <a href="{{ url_for('mobile.settings') }}">설정</a>
+    </nav>
+    {% if demo_next and m.profile.mail == '시연 메일함' %}
+    <form action="{{ url_for('mobile.act') }}" method="post" class="mdemo-next">
+      <input type="hidden" name="action" value="next_mail"><input type="hidden" name="args" value="{}">
+      <button class="chip">다음 시연 메일 받기 · {{ demo_next }} <span aria-hidden="true">→</span></button>
+    </form>
     {% endif %}
   </main>
   {% else %}
@@ -235,14 +280,14 @@
   </main>
   {% endif %}
 
-  <form class="minput" data-tour="say" action="{{ url_for('mobile.say') }}" method="post" id="sayform">
+  {% if not welcome %}<form class="minput" data-tour="say" action="{{ url_for('mobile.say') }}" method="post" id="sayform">
     <input type="hidden" name="voice" id="voice" value="">
     <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
     <input name="text" id="saytext" autocomplete="off" placeholder="{{ '말하거나 입력하세요 (예: 10월 얼마 나갔어?)' if stage == 'ready' else '위 버튼으로 차례로 설정해요' }}" aria-label="비서에게 말하기">
     <button type="button" class="mmic" id="mic" aria-label="음성으로 말하기">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0"></path><path d="M12 18v3"></path></svg>
     </button>
-  </form>
+  </form>{% endif %}
 </div>
 {% set can_drop = stage == 'ready' or stage in ['start', 'way', 'upload', 'inbox', 'mail'] %}
 {% if can_drop %}
@@ -265,8 +310,11 @@
     document.getElementById('mdropname').textContent = Array.prototype.map.call(files, function (f) { return f.name; }).join(', ');
     busy.hidden = false;
     fetch('{{ url_for('mobile.upload') }}', { method: 'POST', body: fd, credentials: 'same-origin' })
-      .then(function (r) { location.href = r.redirected ? r.url : '{{ url_for('mobile.home') }}'; })
-      .catch(function () { busy.hidden = true; alert('파일을 올리지 못했어요. 다시 끌어다 놓아 주세요.'); });
+      .then(function (r) {
+        if (!r.ok) throw new Error(r.status === 413 ? '한 번에 올린 파일이 너무 커요. 나눠서 올려 주세요.' : '');
+        location.href = r.redirected ? r.url : '{{ url_for('mobile.home') }}';
+      })
+      .catch(function (err) { busy.hidden = true; alert(err.message.includes('파일') ? err.message : '파일을 올리지 못했어요. 다시 끌어다 놓아 주세요.'); });
   });
 })();
 </script>
@@ -275,6 +323,7 @@
 var chat = document.getElementById('chat'); if (chat) chat.scrollTop = 1e9;
 (function () {
   const mic = document.getElementById('mic'), box = document.getElementById('saytext'), form = document.getElementById('sayform');
+  if (!mic) return;
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   mic.addEventListener('click', function () {
     if (!SR) { box.focus(); box.placeholder = '이 브라우저는 음성 인식을 못 해요 — 입력해 주세요'; return; }
@@ -286,7 +335,6 @@ var chat = document.getElementById('chat'); if (chat) chat.scrollTop = 1e9;
     r.start();
   });
 })();
-document.querySelectorAll('.mnote').forEach(function (n) { setTimeout(function () { n.classList.add('fade'); }, 6000); });
 </script>
 
 {% if tour %}
