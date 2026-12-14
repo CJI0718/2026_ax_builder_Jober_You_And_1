@@ -36,8 +36,8 @@
 <p class="small muted">확정 {{ s['확정'] }} = 자동 {{ how['자동'] }} · 위임 규칙 {{ how['위임 규칙'] }} · 담당자 확인 {{ how['담당자 확인'] }}</p>
 
 <details class="card"><summary>파일을 이렇게 읽었어요 (표 {{ res.tables|length }}개)</summary>
-<div class="tablebox"><table class="grid compact"><thead><tr><th>시트/페이지</th><th>배치</th><th>헤더 행</th><th>귀속월</th><th>인원</th><th>비고</th></tr></thead>
-<tbody>{% for t in res.tables %}<tr><td>{{ t.sheet }}</td><td>{{ t.layout }}</td><td>{{ t.header_row or '—' }}</td><td>{{ t.period or '—' }}</td><td>{{ t.n_records }}</td><td>{{ t.note }}</td></tr>{% endfor %}</tbody></table></div>
+<div class="tablebox"><table class="grid compact"><thead><tr><th>시트/페이지</th><th>배치</th><th>항목명 위치</th><th>귀속월</th><th>인원</th><th>비고</th></tr></thead>
+<tbody>{% for t in res.tables %}<tr><td>{{ t.sheet }}</td><td>{{ t.layout }}</td><td>{% if t.header_row %}{{ t.header_row }}{{ '열' if t.layout == '전치형' else '행' }}{% else %}—{% endif %}</td><td>{{ t.period or '—' }}</td><td>{{ t.n_records }}</td><td>{{ t.note }}</td></tr>{% endfor %}</tbody></table></div>
 {% for x in res.skipped %}<div class="muted small">· {{ 'AI 보조 실패 · 연결과 모델 설정을 확인해 주세요.' if '호출 실패' in x or 'LLM 보조 실패' in x else x }}</div>{% endfor %}
 </details>
 

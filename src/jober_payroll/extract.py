@@ -342,7 +342,8 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
     for i, h in enumerate(hdr_rows):
         end = (hdr_rows[i + 1] - 1) if i + 1 < len(hdr_rows) else g.nrows
         block = [] if g.transposed else _block_title(g, h, hdr_rows[i - 1] if i else 0)
-        _parse_table(g, h, end, block, top, foot, res, year, skip=frozenset(x for x in repeats if h < x <= end))
+        _parse_table(g, h, end, block, top, foot, res, year, skip=frozenset(x for x in repeats if h < x <= end),
+                     leading=g.transposed and len(hdr_rows) == 1 and h > 1)
 
 
 # ───────────────────────── 표 찾기
@@ -477,10 +478,10 @@ def _columns(g, h):
                 continue
             cols[c] = _coldef(raw, gm.get(c))
     else:
-        gm = group_map(h - 1) if h > 1 else {}
+        gm = group_map(h - 1) if h > 1 and not g.transposed else {}
         for c, v in g.row_values(h):
             cols[c] = _coldef(v, gm.get(c))
-        if h > 1:
+        if h > 1 and not g.transposed:
             # 위아래로 병합된 헤더 칸 (2단 헤더에서 '실수령액'처럼 두 줄을 차지): 엑셀은 값을 위 줄에만 둔다.
             # 이 줄이 비고 위 줄 글자가 아는 헤더 이름(묶음 이름 아님)일 때만 쓴다 — 제목 줄은 헤더 이름이 아니라 걸리지 않음.
             for c, v in g.row_values(h - 1):
@@ -529,7 +530,12 @@ def _coldef(raw, group):
 
 # ───────────────────────── 표 → 레코드
 
-def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozenset()):
+def _comparison_column(name):
+    return isinstance(name, str) and re.fullmatch(
+        r"(?:직?전월|전년|지난달|평균|증감|비교)(?:분|계|분계|합계|대비|금액)?", H.norm(name)) is not None
+
+
+def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozenset(), *, leading=False):
     cols, start, layout, cont = _columns(g, h)
     name_col = next((c for c, d in cols.items() if d[1] == "성명"), None)
     names = [c for c, d in cols.items() if d[1] == "성명" or H.lookup(d[2]) == (H.ID, "성명")]
@@ -566,23 +572,47 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
     def build(cols):
         """표의 데이터 행 → [(격자 행, 레코드)], 건너뛴 행 메모."""
         out, skipped = [], []
+        missing_names = []
         totals.clear()
         section = None
-        r = start
+        # 전치형은 원본 열 번호가 이 격자의 행 번호다. 유일한 항목 열 왼쪽에도
+        # 직원이 있을 수 있다. 셀을 옮기지 않고 같은 항목에 맞는 열만 본다.
+        r = 1 if leading else start
         while r <= end:
+            if leading and r == h:
+                r = start
+                continue
             vals = g.row_values(r)
             if not vals or r in skip:   # skip: 표 중간에 반복된 헤더 줄
                 r += 1
                 continue
             name_v = g.get(r, name_col)
+            reference = g.transposed and _comparison_column(name_v)
+            if reference and not any(g.get(r, c) for c, d in cols.items() if d[1] in ("생년월일", "사번")):
+                skipped.append(f"'{g.sheet}' {r}열: '{name_v}' 참고 열은 직원으로 읽지 않음")
+                r += 1
+                continue
+            if len(vals) > 1 and (_is_total(name_v) or (
+                    name_v is None and any(_is_total(v) for _, v in vals if isinstance(v, str)))):
+                totals.append(r)
+                r += 1
+                continue
+            if g.transposed:
+                amounts = [parse_amount(g.get(r, c)).value for c, d in cols.items() if d[0] in _MONEY_ROLES]
+                if not _is_name(name_v):
+                    if sum(v not in (None, 0) for v in amounts) >= 3:
+                        missing_names.append(r)
+                        skipped.append(f"'{g.sheet}' {r}열: 급여 금액은 있지만 직원 이름을 확인할 수 없음")
+                    r += 1
+                    continue
+                if not any(v is not None for v in amounts) and not any(
+                        (r, c) in g.uncached for c, d in cols.items() if d[0] in _MONEY_ROLES):
+                    r += 1
+                    continue
             if len(vals) == 1 and isinstance(vals[0][1], str):
                 t = vals[0][1].strip()
                 if not _is_total(t) and not t.startswith("※") and not _row_text(g, r + 1 if r + 1 <= g.nrows else r).startswith("No"):
                     section = t
-                r += 1
-                continue
-            if _is_total(name_v) or (name_v is None and any(_is_total(v) for _, v in vals if isinstance(v, str))):
-                totals.append(r)
                 r += 1
                 continue
             if layout == "2행1인" and out and not _is_name(name_v):
@@ -619,12 +649,21 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
                 continue
             rec = _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
                                 workplace, wp_src, period, period_src, period_assumed, pay_date, pay_src, year)
+            if reference:
+                rec.questions.append(f"성명 칸의 '{name_v}'이 직원 이름인지 비교용 표시인지 확인 필요")
+            if r < h and (not (rec.employee.birth or rec.employee.emp_no)
+                          or not all(a and a.value is not None for a in (rec.gross, rec.deduction_total, rec.net))):
+                rec.questions.append("항목 열 왼쪽의 자료 — 직원 식별 정보와 세 합계를 원본에서 확인 필요")
             if len(names) > 1 and len({str(g.get(r, c)).strip() for c in names if g.get(r, c)}) > 1:
                 rec.questions.append("직원 성명 후보가 여러 열에 서로 다르게 적혀 있음 — 급여 대상자 열을 확인하고 원본 수정 필요")
             if provisional:
                 rec.questions.append(f"원본 각주가 임시값이라고 밝힘: '{provisional[0][:40]}'")
             out.append((r, rec))
             r += 1
+        if missing_names:
+            positions = ", ".join(f"{c}열" for c in missing_names[:5])
+            for _, rec in out:
+                rec.questions.append(f"성명을 확인할 수 없는 급여 금액이 있음 ({g.sheet} {positions}) — 빠진 직원이 있는지 원본 대조 필요")
         return out, skipped
 
     built, skipped = build(cols)
@@ -691,8 +730,9 @@ _MONEY_ROLES = (H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET)
 
 
 def _check_totals(g, cols, built, totals, layout, unit):
-    if not totals or not built or "2행1인" in layout or "전치형" in layout:
+    if not totals or not built or "2행1인" in layout:
         return
+    axis, items = ("열", "행") if g.transposed else ("행", "열")
     money = [c for c, d in sorted(cols.items()) if d[0] in _MONEY_ROLES]
     val = lambda r, c: parse_amount(g.get(r, c), unit_multiplier=unit).value
     prev = 0
@@ -719,16 +759,16 @@ def _check_totals(g, cols, built, totals, layout, unit):
             else:
                 bad.append((c, tv, col(seg or cum)))
         target = seg or cum
-        where = f"'{g.sheet}' {t}행" if g.sheet else f"{t}행"
+        where = f"'{g.sheet}' {t}{axis}" if g.sheet else f"{t}{axis}"
         if bad:
             what = ", ".join(f"'{cols[c][2]}' 합계 {_w(tv)}원 · 직원 합 {_w(sv)}원" for c, tv, sv in bad[:3])
-            more = f" 외 {len(bad) - 3}열" if len(bad) > 3 else ""
+            more = f" 외 {len(bad) - 3}{items}" if len(bad) > 3 else ""
             for _, rec in target:
-                rec.questions.append(f"합계 행({where})과 직원 금액 합이 다름 — {what}{more}. "
-                                     f"빠진 직원 행이나 잘못 읽은 금액이 있는지 원본 대조 필요")
+                rec.questions.append(f"합계 {axis}({where})과 직원 금액 합이 다름 — {what}{more}. "
+                                     f"빠진 직원 {axis}이나 잘못 읽은 금액이 있는지 원본 대조 필요")
         elif ok:
             for _, rec in target:
-                rec.notes.append(f"합계 행 대조({where}): 금액 {len(ok)}열 모두 직원 합과 일치")
+                rec.notes.append(f"합계 {axis} 대조({where}): 금액 {len(ok)}{items} 모두 직원 합과 일치")
 
 
 def _negative_deduction_convention(built):
@@ -1002,7 +1042,8 @@ def _check_marks(g, cols, built, name_col):
     label = lambda c: "성명" if c == name_col else _flat(cols[c][2])
     for r, rec in built:
         if r in g.hidden_rows:
-            rec.questions.append("원본 엑셀에서 숨긴 행 — 이 직원을 이번 달 명세서에 포함할지 확인 (퇴사자·지난달 행을 숨겨 두는 경우가 많음)")
+            axis = "열" if g.transposed else "행"
+            rec.questions.append(f"원본 엑셀에서 숨긴 {axis} — 이 직원을 이번 달 명세서에 포함할지 확인 (퇴사자·지난달 {axis}을 숨겨 두는 경우가 많음)")
         cells = [(c, g.cell(r, c)) for c in table_cols if g.cell(r, c) is not None]
         struck = [c for c, cell in cells if cell.strike]
         if struck and (name_col in struck or len(struck) * 2 >= len(cells)):
@@ -1013,8 +1054,9 @@ def _check_marks(g, cols, built, name_col):
         hid = [c for c, cell in cells if c in g.hidden_cols and c != name_col
                and parse_amount(cell.value).value not in (None, 0)]
         if hid:
-            rec.questions.append("원본 엑셀에서 숨긴 열의 금액을 읽음: " + ", ".join(f"'{label(c)}'" for c in hid[:3])
-                                 + " — 이번 달 금액에 포함하는 열인지 확인")
+            axis = "행" if g.transposed else "열"
+            rec.questions.append(f"원본 엑셀에서 숨긴 {axis}의 금액을 읽음: " + ", ".join(f"'{label(c)}'" for c in hid[:3])
+                                 + f" — 이번 달 금액에 포함하는 {axis}인지 확인")
     # 색: 같은 열 직원 칸 대부분과 다른 색(기본이 아닌 색)만 '표시'로 본다 (열 전체를 꾸민 색은 표시가 아님)
     if len(built) < 2:
         return

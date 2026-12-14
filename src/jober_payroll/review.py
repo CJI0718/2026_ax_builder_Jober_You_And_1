@@ -818,10 +818,16 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
         return None
     rows = {r for r, _ in hits}
     cols = {c for _, c in hits}
-    transposed = len(rows) > len(cols) * 2
+    transposed = rec.layout == "전치형" or len(rows) > len(cols) * 2
     if transposed:
         rset = list(range(min(rows), max(rows) + 1))
-        label_cols = [c for c in range(1, min(cols)) if any(isinstance(grid.get(r, c), str) for r in rset)][:2] or [1]
+        if rec.layout == "전치형":
+            # 표 정보에 기록한 헤더 위치는 원본에서 항목명이 있는 열이다.
+            # 인접한 직원의 이름·급여를 이 직원의 항목명으로 보여 주지 않는다.
+            headers = [t.header_row for t in tables if t.sheet == grid.sheet and t.layout == "전치형" and t.header_row]
+            label_cols = [max((h for h in headers if h < min(cols)), default=headers[0])] if headers else []
+        else:
+            label_cols = [c for c in range(1, min(cols)) if any(isinstance(grid.get(r, c), str) for r in rset)][:2] or [1]
         cset = sorted(set(label_cols) | cols)
     else:
         rmin = min(rows)
