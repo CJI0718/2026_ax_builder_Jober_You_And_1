@@ -8,13 +8,14 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
 </head>
 <body class="mbody">
+{% from '_mobile_employee.html' import person %}
 {% macro folder(f, ye=False) -%}
 <details class="afold{% if ye %} ye{% endif %}">
-  <summary><b>{{ f.period[:4] if ye else '' }}{{ ' ' if ye else '' }}{{ f.label }}</b><span>{{ f.state }}{% if f.disp %} · 이의 {{ f.disp|length }}{% endif %}{% if f.alerts %} · 특이점 {{ f.alerts|length }}{% endif %}</span></summary>
+  <summary><b>{{ f.period[:4] if ye else '' }}{{ ' ' if ye else '' }}{{ f.label }}</b><span>{{ f.state }}{% if f.open_disputes %} · 이의 {{ f.open_disputes }}{% endif %}{% if f.open_alerts %} · 특이점 {{ f.open_alerts }}{% endif %}</span></summary>
   <div class="afold-body">
     <div><b>실지급 {{ f.amount }}</b> · {{ f.n }}{{ '건' if f.repeated else '명' }}</div>
     {% for x in f.files %}<div>📥 {{ x.at[5:10]|replace('-', '/') }} {{ x.from }} · {{ x.file }}</div>{% else %}<div class="muted">📥 받은 기록 없음 (PC에서 올린 파일)</div>{% endfor %}
-    {% if f.sent %}<div>📤 {{ f.sent.at[5:10]|replace('-', '/') }} 명세서 {{ f.sent.n }}명 알림톡 (모의) · <a href="{{ url_for('mobile.employee_list', period=f.period) }}">받은 알림톡</a></div>{% endif %}
+    {% if f.sent %}<div>📤 {{ f.sent.at[5:10]|replace('-', '/') }} 알림톡 {{ f.sent.n - (f.sent.dup or 0) }}명 (모의){% if f.sent.dup %} · 앞서 보낸 {{ f.sent.dup }}명 제외{% endif %} · <a href="{{ url_for('mobile.employee_list', period=f.period) }}">받은 알림톡</a></div>{% endif %}
     {% for d in f.disp %}<div>💬 이의제기 #{{ d.no }} {{ d.name }} · {{ d.status }}</div>{% endfor %}
     {% for a in f.alerts %}<div>🔔 {{ a.title }} · {{ '확인함' if a.state == 'ok' else '사무소에 물어봄' if a.state == 'asked' else '확인 전' }}</div>{% endfor %}
     <a class="chip" href="{{ url_for('mobile.month', period=f.period) }}">직원별로 보기</a>
@@ -25,18 +26,22 @@
   <header class="mhead"><a class="mback" href="{{ url_for('mobile.home') }}" aria-label="홈으로">←</a><b>보관함</b><span class="mco">{{ wp or '' }}</span></header>
   <main class="mhome">
     <form class="asearch" method="get">
-      <input name="q" value="{{ q }}" placeholder="이름·달로 찾기 (예: 박나우 8월)" aria-label="보관함에서 찾기">
+      <input name="q" value="{{ q }}" placeholder="이름·귀속월·발송 상태" aria-label="보관함에서 찾기">
       <button class="chip dark">찾기</button>
     </form>
+    <nav class="afilters" aria-label="명세서 상태별로 찾기">
+      {% for word in ['확인 필요', '미발송', '발송 완료', '이의제기'] %}<a href="{{ url_for('mobile.archive', q=word) }}"{% if word == q %} aria-current="page"{% endif %}>{{ word }}</a>{% endfor %}
+    </nav>
     {% if q %}
-    <div class="msec">‘{{ q }}’ 찾은 결과 {{ hits|length }}건{% if hits %} <a class="small" href="{{ url_for('mobile.archive') }}">지우기</a>{% endif %}</div>
-    {% for h in hits %}
-    <a class="ahit" href="{{ h.href }}"><span><b>{{ h.r.employee.name }}</b> <span class="small muted">{{ h.r.employee.birth or '생년월일 없음' }}</span><br><span class="small">{{ h.p[:4] }}년 {{ h.label }} · {{ '명세서 보냄' if h.sent else '안 보냄' }}</span></span><span>{{ h.net }}원 ›</span></a>
-    {% else %}<p class="mempty">찾은 게 없어요. 이름 일부나 ‘8월’처럼 달로 찾아보세요.</p>{% endfor %}
+    <div class="msec mpeople-title">‘{{ q }}’ 찾은 결과 {{ hits|length }}건 <a href="{{ url_for('mobile.archive') }}">지우기</a></div>
+    <div class="mlist">
+      {% for h in hits %}{{ person(h) }}
+      {% else %}<p class="mempty">찾은 게 없어요. ‘2026-07’이나 ‘하현빈 8월’처럼 한 달씩 찾아보세요.</p>{% endfor %}
+    </div>
     {% endif %}
 
     {% for y, fs in years %}
-    <div class="ayear">{{ y }}년 <span class="small muted">{{ fs|length }}개월 · 눌러서 펼치기</span></div>
+    <div class="ayear">{{ y ~ '년' if y != '미상' else '귀속월 확인 필요' }} <span class="small muted">{% if y != '미상' %}{{ fs|length }}개월 · {% endif %}눌러서 펼치기</span></div>
     <div class="astack">{% for f in fs %}{{ folder(f) }}{% endfor %}</div>
     {% else %}<p class="mempty">아직 받은 급여대장이 없어요.</p>{% endfor %}
 

@@ -229,8 +229,42 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
     hero = page.locator("#hero")
     assert "7월 급여" in hero.inner_text() and "남은 직원 4명" in hero.inner_text()
     snap("mobile-home")
+    if pt:
+        page.set_viewport_size({"width": 320, "height": 700})
+        page.locator("#saytext").fill("이번 달 얼마야?")
+        with page.expect_navigation():
+            page.locator("#saytext").press("Enter")
+        assert page.url.endswith("/m/month/2026-07")
+        assert page.locator(".mperson .ms-sent").count() == 1
+        assert page.locator(".mperson .ms-pending").count() == 4
+        snap("mobile-month")
+        page.get_by_role("link", name="보관함에서 찾기").click()
+        page.get_by_role("link", name="미발송", exact=True).click()
+        assert not page.locator(".mperson .ms-sent").count()
+        page.locator(".asearch input").fill("2026-07 미발송")
+        with page.expect_navigation():
+            click("찾기")
+        assert page.locator(".mperson").count() == 4
+        snap("mobile-search")
+        page.locator(".asearch input").fill("2026년 7월 보낸 명세서")
+        with page.expect_navigation():
+            click("찾기")
+        assert page.locator(".mperson").count() == 1
+        page.locator(".mperson").click()
+        assert "임금명세서" in page.title()
+        page.set_viewport_size({"width": 360, "height": 800})
+        page.goto(base + "/m")
     hero.get_by_text("발송 대상 확인").click()
     snap("mobile-confirm")
+    if pt:
+        click("보내기 (예약)")
+        assert "알림톡 예약" in hero.locator(".mhero-s").inner_text()
+        assert "남은 직원 4명" in hero.locator(".mhero-s").inner_text()
+        snap("mobile-reserved")
+        click("예약 취소")
+        assert "예약을 취소했어요" in page.locator(".mupdates").inner_text()
+        assert "남은 직원 4명" in hero.inner_text()
+        hero.get_by_text("발송 대상 확인").click()
     if history:
         intact = history.read_bytes()
         try:
@@ -324,6 +358,10 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
     snap("mobile-settings")
     page.goto(base + "/m/archive")
     snap("mobile-archive")
+    if pt:
+        page.get_by_role("link", name="이의제기", exact=True).click()
+        assert "정정 완료" in page.locator(".mperson").inner_text()
+        assert "이의 1" not in page.locator(".afold").last.locator("summary").inner_text()
     assert page.request.post(base + "/m/reset").ok
     page.set_viewport_size({"width": 320, "height": 700})
     page.goto(base + "/m")

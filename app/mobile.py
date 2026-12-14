@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import datetime as dt
+from collections import Counter
 from decimal import Decimal
 from urllib.parse import quote
 
@@ -1087,9 +1088,10 @@ def hero(mst, focus=None):
                  link={"href": url_for("sent", wp=wp, period=p), "label": "발송 이력 보기"})
     elif mst.data.get("reserved", {}).get(p):
         rv = mst.data["reserved"][p]
-        h.update(tone="lime", state=f"{_when_label(rv['when'])} 알림톡 예약 · 사장님이 예약함",
+        prefix = f"{sent_n}명 발송 완료 · 남은 직원 {n - sent_n}명" if sent_n else f"직원 {n}명"
+        h.update(tone="lime", state=f"{prefix} · {_when_label(rv['when'])} 알림톡 예약",
                  link={"href": f"/m/confirm/{p}", "label": "예약 보기"})
-        h["buttons"] = [chip("예약 취소", "stop", wp=wp, period=p)]
+        h["buttons"] = [chip("예약 취소", "stop", wp=wp, period=p, revision=_reservation_id(rv))]
     elif not n:
         h.update(tone="gray", state="이번 달은 명세서 발송 대상이 없어요")
     elif sch and not locked and not s["hold"] and not open_alerts(mst, p):
@@ -1109,7 +1111,8 @@ def hero(mst, focus=None):
                  link={"href": f"/m/confirm/{p}", "label": "발송 대상 확인", "big": True})
     else:
         h.update(tone="gray", state="확인 중")
-    if not sent and n and not locked and not s["hold"] and not open_alerts(mst, p) and sent_n < n:
+    if (not sent and n and not locked and not s["hold"] and not open_alerts(mst, p)
+            and sent_n < n and p not in mst.data.get("reserved", {})):
         _, why = _recipients(mst, wp, p)
         if why:
             h.update(tone="orange", state=why,
@@ -1561,8 +1564,11 @@ def month_events(mst, p):
     rules = sorted({d.split(":", 1)[1].strip() for _, r in company_recs(wp, p) for d in r.delegated})
     if rules and ev:
         ev.append((ev[0][0], "정해 둔 규칙으로 처리: " + " / ".join(rules)))
-    if p in mst.data["sent"]:
-        ev.append((mst.data["sent"][p]["at"], f"알림톡 {mst.data['sent'][p]['n']}명 발송 (모의)"))
+    batches = Counter((x["at"], x["channel"], x.get("kind")) for x in R._co_sent(wp, p)
+                      if not x["result"].startswith("차단"))
+    for (at, channel, kind), count in batches.items():
+        label = "정정본 " if kind == "정정 안내" else ""
+        ev.append((at, f"{label}{channel} {count}명 발송 (모의)"))
     for d in mst.data["disputes"]:
         if d["period"] == p:
             for h in d["history"]:
@@ -1859,18 +1865,21 @@ def say():
         mst.say("초기 설정을 먼저 마칠게요. 위 버튼을 눌러 주세요.")
         mst.save()
         return redirect(url_for("mobile.home") + "#end")
-    it = AS.intent(text)
+    reference = request.form.get("visible_period") or current_period(mst)
+    if reference not in R._companies().get(mst.profile.get("company"), {}).get("periods", []):
+        reference = None
+    it = AS.intent(text, reference)
+    if it["do"] == "send" and not it["month"] and reference and AS.valid_period(reference):
+        it.update(year=reference[:4], month=int(reference[5:]))
     it["text"] = text
-    _intent(mst, it)
+    shown_period = _intent(mst, it)
     mst.save()
     goto = mst.data.pop("goto", None)
     if goto:                     # '보내줘' → 발송 대상 확인 화면 (말로는 바로 보내지 않음)
         mst.save()
         return redirect(goto)
-    if it["do"] == "month" and request.form.get("back") != "chat":     # 'n월 얼마?' → 그 달 화면으로
-        p = _period_for_month(mst, it["month"])
-        if p:
-            return redirect(url_for("mobile.month", period=p))
+    if shown_period and request.form.get("back") != "chat":
+        return redirect(url_for("mobile.month", period=shown_period))
     return _back()
 
 
@@ -1886,9 +1895,12 @@ def _employee_entry(mst, rec, done):
                       if a.get("version") == current), None)
         if token:
             dest = url_for("mobile.employee", token=token)
-    return {"r": rec, "net": AS.won(rec.net.value) if rec.net and rec.net.value is not None else "—",
-            "href": dest, "sent": sent, "disp": sum(1 for d in mst.data["disputes"]
-                                                   if d["status"] != "정정 완료" and _owns_dispute(mst, d, rec))}
+    state = ("excluded" if rec.status == Status.EXCLUDED else "hold" if rec.status == Status.REVIEW
+             else "sent" if sent else "pending")
+    disputes = [d for d in mst.data["disputes"] if _owns_dispute(mst, d, rec)]
+    return {"r": rec, "net": AS.won(rec.net.value) + "원" if rec.net and rec.net.value is not None else "금액 확인",
+            "href": dest, "sent": sent, "state": state, "had_dispute": bool(disputes),
+            "disp": sum(1 for d in disputes if d["status"] != "정정 완료")}
 
 
 @bp.route("/m/month/<period>")
@@ -1901,10 +1913,39 @@ def month(period):
         return redirect(url_for("mobile.home"))
     s = R._summary(recs)
     done = delivery.completed(R.read_log())
-    rows = [_employee_entry(mst, r, done) for _, r in sorted(recs, key=lambda x: x[1].employee.name)]
+    rows = [_employee_entry(mst, r, done) for _, r in recs]
+    rows.sort(key=lambda x: (not x["disp"], ("hold", "pending", "sent", "excluded").index(x["state"]), x["r"].employee.name))
     b = next((x for x in blocks(mst) if x["period"] == period), None)
+    action = (hero(mst, period) or {}).get("link")
     return render_template("mobile_month.html", m=mst.data, period=period, label=month_label(period), s=s, rows=rows,
-                           b=b, events=month_events(mst, period), amount=_period_amount(s), wp=wp)
+                           action=action, b=b, events=month_events(mst, period), amount=_period_amount(s), wp=wp)
+
+
+def _archive_search(mst, wp, periods, query, done):
+    year, month, rest = AS.month_query(query)
+    name = re.sub(r"\s+|명세서|찾아줘|찾기", "", rest).casefold()
+    filters = {"미발송": "pending", "안보낸": "pending", "안보냄": "pending", "보낸": "sent", "발송완료": "sent",
+               "보류": "hold", "확인필요": "hold", "이의제기": "dispute"}
+    match = next((term for term in filters if term in name), None)
+    status = filters.get(match)
+    if match:
+        name = name.replace(match, "")
+    for p in periods:
+        if year and p[:4] != year or month and p[5:] != f"{month:02d}":
+            continue
+        for _, rec in company_recs(wp, p):
+            if name and name not in re.sub(r"\s+", "", rec.employee.name).casefold():
+                continue
+            entry = _employee_entry(mst, rec, done)
+            if status == "dispute":
+                if not entry["had_dispute"]:
+                    continue
+            elif status == "pending":
+                if entry["state"] not in ("pending", "hold"):
+                    continue
+            elif status and entry["state"] != status:
+                continue
+            yield dict(entry, p=p, label=month_label(p))
 
 
 @bp.route("/m/archive")
@@ -1925,22 +1966,16 @@ def archive():
              "sent": sent, "files": files, "disp": [d for d in mst.data["disputes"] if d["period"] == p],
              "alerts": mst.data.get("alerts", {}).get(p, {}).get("items", []),
              "state": _month_status(mst, wp, p, s, done)[0]}
+        f["open_disputes"] = sum(d["status"] != "정정 완료" for d in f["disp"])
+        f["open_alerts"] = sum(a["state"] != "ok" for a in f["alerts"])
         years.setdefault(p[:4], []).append(f)
         if is_yearend(recs, [x["file"] for x in files]):
             yearend.append(f)
     q = (request.args.get("q") or "").strip()
-    hits = []
-    if q:
-        import re as _re
-        mm = _re.search(r"(\d{1,2})\s*월", q)
-        name = _re.sub(r"\d{1,2}\s*월|명세서|보낸|찾아줘|찾기", "", q).strip()
-        for p in ps:
-            if mm and p[5:7] != f"{int(mm.group(1)):02d}":
-                continue
-            for _, r in company_recs(wp, p):
-                if name and name not in r.employee.name:
-                    continue
-                hits.append(dict(_employee_entry(mst, r, done), p=p, label=month_label(p)))
+    try:
+        hits = list(_archive_search(mst, wp, ps, q, done)) if q else []
+    except ValueError:
+        hits = []
     return render_template("mobile_archive.html", m=mst.data, years=sorted(years.items(), reverse=True), yearend=yearend,
                            q=q, hits=hits, wp=wp)
 
@@ -2340,7 +2375,7 @@ def confirm(period):
             return redirect(url_for("mobile.confirm", period=period, changed=1))
         if actions[0] == "reserve":
             mst.data.setdefault("reserved", {})[period] = {"wp": wp, "when": when, "at": AS._now(), "by": "담당자",
-                                                          "batch": batch}
+                                                          "batch": batch, "id": secrets.token_hex(12)}
             R.STORE.log({"event": "발송 예약", "by": "담당자", "workplace": wp, "period": period, "reason": f"{when} 알림톡 (모의)"})
             count = len(pending)
             mst.say(f"{month_label(period)} 명세서 {count}명을 {_when_label(when)}에 보내도록 예약했어요 (모의). "
@@ -2382,13 +2417,14 @@ def confirm(period):
                            when=_when_label(when))
 
 
-def _period_for_month(mst, month):
-    wp = mst.profile.get("company")
-    ps = R._companies().get(wp, {}).get("periods", []) if wp else []
-    if month:
-        hit = [p for p in ps if p[5:7] == f"{month:02d}"]
-        return hit[-1] if hit else None
-    return ps[-1] if ps else None
+def _reservation_id(reservation):
+    return hashlib.sha256(json.dumps(reservation, sort_keys=True).encode()).hexdigest()
+
+
+def _requested_periods(periods, it):
+    year, month = it.get("year"), it["month"]
+    return sorted(p for p in periods if AS.valid_period(p)
+                  and (not year or p[:4] == year) and (not month or p[5:] == f"{month:02d}"))
 
 
 def _sendable(wp, p):
@@ -2401,28 +2437,49 @@ def _sendable(wp, p):
 
 def _intent(mst, it):
     wp = mst.profile.get("company")
-    if it["do"] == "send":
-        p = _period_for_month(mst, it["month"]) if it["month"] else next(iter(sorted(mst.data["scheduled"], reverse=True)), None)
-        if p and p not in mst.data["sent"] and (p in mst.data["scheduled"] or _sendable(wp, p)):
-            handle(mst, "send", {"wp": wp, "period": p})
-        elif p and p in mst.data["sent"]:
-            mst.say(f"{month_label(p)} 명세서는 이미 보냈어요 ({mst.data['sent'][p]['at'][:16].replace('T', ' ')}).")
+    if it["do"] == "ambiguous":
+        mst.say("변경하지 않았어요. ‘2026년 7월 예약 취소’처럼 한 달씩 말씀해 주세요.")
+        return
+    if it["do"] in ("send", "stop", "month"):
+        reservations = mst.data.get("reserved", {})
+        if it["do"] == "stop":
+            periods = [p for p, rv in reservations.items() if isinstance(rv, dict) and rv.get("wp") == wp]
+        elif it["month"]:
+            periods = R._companies().get(wp, {}).get("periods", [])
         else:
-            mst.say("지금 보낼 수 있는 명세서가 없어요. 확인할 게 남았거나 아직 급여대장이 안 왔어요.")
-    elif it["do"] == "stop":
-        p = next(iter(sorted(mst.data.get("reserved", {}), reverse=True)), None)
-        handle(mst, "stop", {"wp": wp, "period": p}) if p else mst.say("예약된 발송이 없어요. 사장님이 누르기 전에는 나가지 않아요.")
-    elif it["do"] == "month":
-        p = _period_for_month(mst, it["month"])
-        handle(mst, "show_month", {"period": p}) if p else mst.say(f"{it['month']}월 급여대장은 아직 없어요.")
+            periods = [current_period(mst)]
+        matches = _requested_periods(periods, it)
+        if len(matches) > 1:
+            mst.say("해당하는 달이 여러 개라 변경하지 않았어요. 연도와 월을 함께 말씀해 주세요. "
+                    + " · ".join(matches))
+            return
+        if not matches:
+            mst.say("해당 월에 예약된 발송이 없어요." if it["do"] == "stop" else "해당 월 급여대장이 없어요.")
+            return
+        p = matches[0]
+        if it["do"] == "stop":
+            handle(mst, "stop", {"wp": wp, "period": p, "revision": _reservation_id(reservations[p])})
+            return
+        if it["do"] == "month":
+            handle(mst, "show_month", {"period": p})
+            return p
+        s = R._summary(company_recs(wp, p))
+        state, complete = _month_status(mst, wp, p, s, delivery.completed(R.read_log()))
+        if complete:
+            mst.say(f"{month_label(p)} 명세서는 이미 보냈어요. {state}")
+        elif _sendable(wp, p):
+            handle(mst, "send", {"wp": wp, "period": p})
+        else:
+            mst.say(f"{month_label(p)} 급여는 먼저 확인할 내용이 있어요. {state}",
+                    link={"href": url_for("mobile.month", period=p), "label": "직원별로 보기"})
     elif it["do"] == "disputes":
-        open_ = [d for d in mst.data["disputes"] if d["status"] != "정정 완료"]
+        open_ = [d for d in mst.data["disputes"] if d["status"] != "정정 완료" and _requested_periods([d["period"]], it)]
         if not open_:
             mst.say("처리 중인 이의제기가 없어요.")
         for d in open_:
             _dispute_msg(mst, d, again=True)
     elif it["do"] == "status":
-        last = mst.data["mails"][-1] if mst.data["mails"] else None
+        last = next((m for m in reversed(mst.data["mails"]) if _requested_periods([m["period"]], it)), None)
         mst.say(f"마지막으로 받은 급여대장: {last['from']} · {month_label(last['period'])}분 ({last['at'][:10]})." if last else "아직 받은 급여대장이 없어요.")
     elif any(k in it.get("text", "") for k in SETTING_WORDS):
         mst.say("설정을 바꾸려면 여기서 하나씩 고칠 수 있어요 — 받는 방법, 사무소·연락처, 직원 번호, 보내는 시각.",
@@ -2629,7 +2686,13 @@ def handle(mst, a, g):
     elif a == "send":          # 어디서 '보내기'를 해도 발송 대상 확인 화면을 거친다 — 마지막은 사람이 누름
         mst.data["goto"] = f"/m/confirm/{g['period']}"
     elif a == "stop":
-        if mst.data.get("reserved", {}).pop(g.get("period"), None):
+        p = g.get("period")
+        rv = mst.data.get("reserved", {}).get(p) if AS.valid_period(p) else None
+        if rv and (rv.get("wp") != P.get("company") or g.get("wp") != P.get("company")
+                   or g.get("revision") != _reservation_id(rv)):
+            mst.say("화면을 연 뒤 예약이 바뀌어 취소하지 않았어요. 현재 예약을 다시 확인해 주세요.")
+        elif rv:
+            mst.data["reserved"].pop(p)
             R.STORE.log({"event": "발송 예약 취소", "by": "담당자", "workplace": g.get("wp"), "period": g.get("period")})
             mst.say(f"{month_label(g.get('period'))} 예약을 취소했어요. 보낼 때 ‘발송 대상 확인’에서 다시 눌러 주세요.",
                     link={"href": f"/m/confirm/{g.get('period')}", "label": "발송 대상 확인"})
@@ -2745,14 +2808,14 @@ def handle(mst, a, g):
         wp = P.get("company")
         recs = company_recs(wp, p)
         s = R._summary(recs)
-        sent = mst.data["sent"].get(p)
+        state, _ = _month_status(mst, wp, p, s, delivery.completed(R.read_log()))
         disp = [d for d in mst.data["disputes"] if d["period"] == p]
         if s["repeated"]:
             mst.say(f"{month_label(p)} 급여 내역 {s['repeated']}건이 겹쳐서 합계를 표시하지 않았어요.",
                     link=_compare_link(wp, p))
             return
-        mst.say(f"{p[:4]}년 {month_label(p)} — 실지급 {AS.won(s['net'])}원 · 직원 {s['n'] - len(s['ex'])}명\n"
-                + (f"발송 {sent['at'][:16].replace('T', ' ')} · {sent['n']}명" if sent else "아직 안 보냈어요")
+        mst.say(f"{p[:4]}년 {month_label(p)} — 실지급 {_period_amount(s)} · 직원 {s['n'] - len(s['ex'])}명\n"
+                + state
                 + (f"\n이의제기 {len(disp)}건" if disp else ""),
                 link={"href": url_for("co_send", wp=wp, period=p), "label": "이 달 명세서 목록"})
     elif a == "dispute_status":

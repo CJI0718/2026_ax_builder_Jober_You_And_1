@@ -288,6 +288,7 @@
   {% endif %}
 
   {% if not welcome %}<form class="minput" data-tour="say" action="{{ url_for('mobile.say') }}" method="post" id="sayform">
+    {% if hero %}<input type="hidden" name="visible_period" value="{{ hero.period }}">{% endif %}
     <input type="hidden" name="voice" id="voice" value="">
     <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
     <input name="text" id="saytext" autocomplete="off" placeholder="{{ ('질문을 입력하세요 (예: 이번 달 얼마야?)' if config.PT_MODE else '말하거나 입력하세요 (예: 10월 얼마 나갔어?)') if stage == 'ready' else '위 버튼으로 차례로 설정해요' }}" aria-label="비서에게 말하기">
