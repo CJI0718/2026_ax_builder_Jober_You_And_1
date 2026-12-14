@@ -264,3 +264,30 @@ def note_lines(body, names=()):
         if NOTE_WORDS.search(s) or who:
             out.append({"text": s, "names": who})
     return out[:10]
+
+
+# ───────────────────────── 메일 서명에서 연락처 (원문에 있는 것만 — 지어내지 않음)
+
+PHONE = re.compile(r"(?<!\d)(0\d{1,2}|1[5-9]\d{2})[-.)\s]?(\d{3,4})[-.\s]?(\d{4})(?!\d)")
+FAX_WORDS = re.compile(r"팩스|fax|\bF[.:)]", re.I)
+MOBILE_WORDS = re.compile(r"휴대|핸드폰|모바일|mobile|\bHP\b|\bM[.:)]", re.I)
+TITLE_NAME = re.compile(r"(세무사|노무사|회계사)\s*([가-힣]{2,4})(?![가-힣])|([가-힣]{2,4})\s*(세무사|노무사|회계사)(?![가-힣])")
+
+
+def find_contact(body):
+    """서명·본문에서 전화번호와 '세무사 홍길동' 같은 이름을 찾는다. 팩스는 뺀다. 원문에 없는 값은 만들지 않는다.
+    → {"phones": [{"num", "kind"}], "person": "홍길동" | "", "title": "세무사" | ""}"""
+    phones, person, title = [], "", ""
+    for s in body_lines(body, limit=60):
+        for m in PHONE.finditer(s):
+            if FAX_WORDS.search(s[:m.start()][-8:]):          # 번호 바로 앞 글자만 본다 (T. … F. … 가 한 줄에 있어도)
+                continue
+            num = "-".join(g for g in m.groups())
+            if not any(p["num"] == num for p in phones):
+                kind = "휴대폰" if num.startswith("010") or MOBILE_WORDS.search(s) else "사무실"
+                phones.append({"num": num, "kind": kind})
+        if not person:
+            t = TITLE_NAME.search(s)
+            if t and (t.group(2) or t.group(3)) not in ("사무소", "법인", "담당", "드림", "올림"):
+                person, title = (t.group(2), t.group(1)) if t.group(1) else (t.group(3), t.group(4))
+    return {"phones": phones[:3], "person": person, "title": title}

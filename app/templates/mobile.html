@@ -17,6 +17,10 @@
   <button class="chip{% if c.dark %} dark{% endif %}">{{ c.label }}</button>
 </form>
 {%- endmacro %}
+{% macro call_btn(why='') -%}
+{% if calls|length == 1 %}<a class="chip m3b" href="tel:{{ tel(calls[0].phone) }}">📞 {{ calls[0].role }}에게 전화</a>
+{% else %}<a class="chip m3b" href="{{ url_for('mobile.contacts_page', why=why) }}">📞 {{ '세무사·노무사에게 전화' if calls else '세무사·노무사 연락처 넣기' }}</a>{% endif %}
+{%- endmacro %}
 <div class="mapp">
   <header class="mhead">
     {% if view == 'chat' and stage == 'ready' %}<a class="mback" href="{{ url_for('mobile.home') }}" aria-label="홈으로">←</a>{% endif %}
@@ -37,6 +41,7 @@
         {% endif %}
         {% if stage == 'ready' %}
         <a class="mmenu-item" data-tour="archive" href="{{ url_for('mobile.archive') }}">보관함<span>몇 월에 무엇을 받고 보냈는지 · 연말정산</span></a>
+        <a class="mmenu-item" data-tour="contacts" href="{{ url_for('mobile.contacts_page') }}">세무사·노무사 연락처<span>{% if calls %}{{ calls|map(attribute='role')|join(' · ') }} · 바로 전화{% else %}문제가 생기면 바로 연락하도록 저장{% endif %}</span></a>
         <a class="mmenu-item" href="{{ url_for('mobile.home', tour=1) }}">기능 소개 다시 보기<span>화면 어디에 무엇이 있는지</span></a>
         <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mmenu-item">
           <label>급여대장 직접 올리기<span>메일로 안 온 파일 · xlsx·csv·pdf</span>
@@ -74,14 +79,6 @@
   <main class="mhome">
     {% for n in notes %}<div class="mnote" role="status">{{ n.text }}{% if n.link %} <a href="{{ n.link.href }}">{{ n.link.label }} →</a>{% endif %}</div>{% endfor %}
 
-    {% set al = todos|selectattr('type', 'equalto', 'alert')|list %}
-    {% if al %}
-    <a class="malert" href="#todo">
-      <b>{% if al|map(attribute='period')|unique|list|length == 1 %}{{ al[0].period[5:]|int }}월 급여대장, {% endif %}평소와 다른 점 {{ al|length }}가지</b>
-      <span>{% for t in al[:3] %}· {% if al|map(attribute='period')|unique|list|length > 1 %}{{ t.period[5:]|int }}월 {% endif %}{{ t.a.title }}<br>{% endfor %}{% if al|length > 3 %}· 외 {{ al|length - 3 }}가지<br>{% endif %}</span>
-      <span class="small">확인 전에는 명세서를 보내지 않아요 ↓</span>
-    </a>
-    {% endif %}
 
     {% if hero and hero.focus %}<a class="mlink mfocus-back" href="{{ url_for('mobile.home') }}">← 이번 달로</a>{% endif %}
     {% if hero %}
@@ -103,21 +100,22 @@
 
     <div class="msec" id="todo" data-tour="todo">할 일 {{ todos|length }}</div>
     {% for t in todos %}
-      {% if t.type == 'alert' %}{% set a = t.a %}
-      <section class="mtodo alert">
-        <div class="mtodo-t">{{ '명세서 대상 확인' if a.kind == 'noid' else '평소와 다른 점' }} · {{ t.period[5:]|int }}월</div>
-        <div class="mtodo-b"><b>{{ a.title }}</b><br>{{ a.detail }}</div>
-        <div class="mchips">
-          {% if a.kind == 'noid' %}
-          <a class="chip" href="{{ url_for('mobile.row', rid=a.rid) }}">원본 한 줄 보기</a>
-          <a class="chip dark" href="{{ url_for('mobile.ask', period=t.period, code=a.code) }}">급여대장 작성처에 물어보기</a>
-          {% else %}
-          {% if a.roster %}{{ act({'label': '번호 넣기 (시연용)', 'action': 'alert_roster', 'args': {'period': t.period, 'code': a.code}, 'dark': True}) }}{% endif %}
-          {{ act({'label': '맞아요', 'action': 'alert_ok', 'args': {'period': t.period, 'code': a.code}, 'dark': not a.roster}) }}
-          <a class="chip" href="{{ url_for('mobile.ask', period=t.period, code=a.code) }}">작성처에 물어보기</a>
-          {% endif %}
+      {% if t.type == 'report' %}
+      <section class="mtodo alert mreport" id="report-{{ t.period }}">
+        <div class="mtodo-t">평소와 다른 급여대장 · {{ t.period[5:]|int }}월</div>
+        <div class="mtodo-b"><b>{{ t.period[5:]|int }}월 급여대장, 평소와 다른 점 {{ t['items']|length }}가지</b></div>
+        <ul class="mpoints">
+          {% for a in t['items'][:5] %}
+          <li><b>{{ a.title }}</b><span>{{ a.detail }}</span>{% if a.rid %}<a class="mlink" href="{{ url_for('mobile.row', rid=a.rid) }}">원본 한 줄 보기 →</a>{% endif %}</li>
+          {% endfor %}
+          {% if t['items']|length > 5 %}<li class="muted">외 {{ t['items']|length - 5 }}가지 — 메일에는 모두 넣어요</li>{% endif %}
+        </ul>
+        <div class="m3">
+          {{ call_btn(t.period[5:]|int ~ '월 급여대장에서 평소와 다른 점 ' ~ t['items']|length ~ '가지를 물어볼 곳') }}
+          <a class="chip m3b" href="{{ url_for('mobile.ask', period=t.period, code='_all') }}">✉️ 메일 보내기</a>
+          {{ act({'label': '✓ 확인', 'action': 'alerts_ok', 'args': {'period': t.period}, 'dark': True}) }}
         </div>
-        {% if a.rid and a.kind != 'noid' %}<a class="mlink" href="{{ url_for('mobile.row', rid=a.rid) }}">원본 한 줄 보기 →</a>{% endif %}
+        <p class="small muted">확인 전에는 명세서를 보내지 않아요. 전화·메일은 사장님 휴대폰 앱에서 직접 해요.</p>
       </section>
       {% elif t.type == 'msg' %}
       <section class="mtodo{{ ' rev' if t.m.kind == 'revision' }}">
@@ -142,6 +140,7 @@
         <div class="small muted">{% if d.mailed %}{{ d.office }}에 메일 보냄 (담당자가 직접){% else %}담당자에게만 왔어요 · 세무사에게 물을지는 직접 정해요{% endif %}</div>
         <div class="mchips">
           <a class="chip{% if not d.mailed %} dark{% endif %}" href="{{ url_for('mobile.dispute_mail', no=d.no) }}">{{ '세무사 메일 다시 보기' if d.mailed else '세무사에게 메일 쓰기' }}</a>
+          {% if calls %}{{ call_btn('이의제기 #' ~ d.no ~ ' ' ~ d.name ~ ' 님 건을 물어볼 곳') }}{% endif %}
           {% if d.status == '접수' %}{{ act({'label': '확인 중', 'action': 'dispute_status', 'args': {'no': d.no, 'status': '확인 중'}, 'dark': False}) }}{% endif %}
           {{ act({'label': '정정 완료 · 다시 알림', 'action': 'dispute_status', 'args': {'no': d.no, 'status': '정정 완료'}, 'dark': d.mailed}) }}
         </div>

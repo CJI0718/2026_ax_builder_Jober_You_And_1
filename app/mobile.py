@@ -313,7 +313,8 @@ def mail_receive(mst, only_latest=False, quiet=False):
         if not got:
             if not m.files() or mst.stage != "ready":
                 continue
-            mst.say(f"[메일 도착] {m.from_name}: “{m.subject}” — 첨부를 읽어 봤는데 급여대장은 없었어요. 원문은 보관함에 남겨 둘게요.")
+            unread_file(mst, [n for n, _ in m.files()], m.from_name,
+                        f"[메일 도착] {m.from_name}: “{m.subject}” — 첨부를 읽어 봤는데 급여대장으로 읽지 못했어요.")
             continue
         n += 1
         if mst.stage != "ready":            # 초기 설정 중: 설정이 끝나면 rules_ok에서 이어서 본다
@@ -327,6 +328,20 @@ def mail_receive(mst, only_latest=False, quiet=False):
             review_period(mst, wp, period)
         mail_note(mst, got[-1][3])
     return n
+
+
+def unread_file(mst, names, sender, lead):
+    """급여대장으로 읽지 못한 파일이 옴: 이번 달 '평소와 다른 점' 요약 카드에 올린다 (전화·메일·확인)."""
+    wp, p = mst.profile.get("company"), current_period(mst)
+    if not (wp and p):
+        mst.say(lead + " 원문은 보관함에 남겨 둘게요.")
+        return
+    for n in names:
+        mst.data.setdefault("unread", []).append({"file": os.path.basename(n), "from": sender, "at": AS._now(), "period": p,
+                                                 "fmt": (os.path.splitext(n)[1].lstrip(".") or "알 수 없는").upper()})
+    held = (mst.data["scheduled"].pop(p, None) or mst.data.get("reserved", {}).pop(p, None)) and p not in mst.data["sent"]
+    mst.say(lead + " 수정본일 수 있어서 할 일에 올려 둘게요." + (f" 확인 전까지 {month_label(p)} 발송 준비는 멈췄어요." if held else ""))
+    refresh_alerts(mst, wp, p, ping=False)
 
 
 def mail_note(mst, entry):
@@ -368,10 +383,11 @@ def _vals(rec):
     for i in rec.items:
         if i.amount.value is None:
             continue
-        lab = i.name_std or i.name_raw
+        lab = i.name_std or "".join((i.name_raw or "").split())     # 표준 이름이 없으면 띄어쓰기만 무시한 원본 열 이름
         if lab in out:
             lab = f"{lab}({i.name_raw})"
-        out[lab] = [str(i.amount.value), i.amount.source.short() if hasattr(i.amount.source, "short") else ""]
+        out[lab] = [str(i.amount.value), i.amount.source.short() if hasattr(i.amount.source, "short") else "",
+                    "지급" if i in rec.pay_items() else "공제"]
     for lab, a in (("지급 계", rec.gross), ("공제 계", rec.deduction_total), ("실지급액", rec.net)):
         if a is not None and a.value is not None:
             out[lab] = [str(a.value), a.source.short() if hasattr(a.source, "short") else ""]
@@ -390,11 +406,42 @@ def snapshot(wp, period, key):
     return out
 
 
+def _soft_pairs(old, new):
+    """생년월일·사번이 한쪽 판에만 있어 키가 어긋난 사람: 그 이름이 양쪽 '안 맞은 행'에 딱 한 명씩일 때만 짝으로 본다.
+    이름만으로 맞춘 것이라 확정이 아니라 '같은 사람인지 확인' 표시를 단다 (명세서는 엔진 보류가 그대로 막음)."""
+    lo = [k for k in old if k not in new]
+    ln = [k for k in new if k not in old]
+    pairs = {}
+    for kn in ln:
+        nm, idn = kn.split("|", 1)
+        cand_o = [k for k in lo if k.split("|", 1)[0] == nm]
+        cand_n = [k for k in ln if k.split("|", 1)[0] == nm]
+        if len(cand_o) == 1 and len(cand_n) == 1 and (not idn or not cand_o[0].split("|", 1)[1]):
+            pairs[cand_o[0]] = kn
+    return pairs
+
+
+def _person_table(ov, nv):
+    """한 사람의 이전 판·수정본 값을 항목별로 나란히. 바뀐 줄은 changed=True."""
+    rows = []
+    order = {"지급": 0, "공제": 1}
+    kind = lambda x: (nv.get(x) or ov.get(x) or [None, "", ""])[2:3] or [""]
+    tots = ("지급 계", "공제 계", "실지급액")
+    for lab in sorted(set(nv) | set(ov), key=lambda x: (x in tots, tots.index(x) if x in tots else order.get(kind(x)[0], 2), x)):
+        a, b = ov.get(lab, [None, ""])[0], nv.get(lab, [None, ""])[0]
+        rows.append({"label": lab, "old": a, "new": b, "changed": a != b, "total": lab in ("지급 계", "공제 계", "실지급액")})
+    return rows
+
+
 def compare_versions(mst, wp, period, old, old_file, new_file):
-    """이전 판(old 스냅숏)과 지금 판을 사람(이름+생년월일/사번)으로 맞춰 비교한다. 행 순서는 보지 않는다."""
+    """이전 판(old 스냅숏)과 지금 판을 사람(이름+생년월일/사번)으로 맞춰 비교한다. 행 순서·열 순서·파일 형식은 보지 않는다
+    (항목은 표준 이름으로, 금액은 엔진이 원본 칸에서 읽은 값으로 비교)."""
     new = {}
     for _, r in company_recs(wp, period):
         new["|".join(_pkey_person(r.employee))] = r
+    soft = _soft_pairs(old, new)
+    if soft:                                   # 한쪽에만 생년월일이 있는 사람: 수정본 키로 옮겨 같은 사람으로 비교 (표시는 '확인 필요')
+        old = {soft.get(k, k): (dict(v, soft=True) if k in soft else v) for k, v in old.items()}
     removed = [dict(v, key=k) for k, v in old.items() if k not in new]
     added = [{"key": k, "name": r.employee.name, "rid": r.record_id} for k, r in new.items() if k not in old]
     changed = []
@@ -467,9 +514,17 @@ def compare_versions(mst, wp, period, old, old_file, new_file):
         sent_aff = sorted({c["key"] for c in changed} | {a["key"] for a in added})
         if sent_aff:
             mst.data.setdefault("corrections", {})[period] = [f"{period}|{k}" for k in sent_aff]
+    if soft:
+        asked_res.append(f"수정본에 생년월일·사번이 없는 직원 {len(soft)}명은 이름으로만 맞춰 비교했어요 "
+                         f"({', '.join(sorted(k.split('|')[0] for k in soft.values()))}) — 같은 사람인지 확인해 주세요.")
+    people = {}                                # 바뀐 사람(이의제기 포함)마다 이전 판 ↔ 수정본 전체 항목표
+    for k in sorted({c["key"] for c in changed}):
+        people[k] = {"name": new[k].employee.name, "rid": new[k].record_id, "soft": bool(old[k].get("soft")),
+                     "disputed": any(c["key"] == k for c in disputed), "rows": _person_table(old[k]["vals"], _vals(new[k]))}
     rev = {"at": AS._now(), "period": period, "old_file": old_file, "new_file": new_file, "removed": removed, "added": added,
            "changed": changed, "asked": asked_res, "disputed": disputed, "unasked": unasked, "unasked_add": unasked_add, "unasked_rm": unasked_rm,
-           "sent_affected": sent_aff}
+           "sent_affected": sent_aff, "people": people, "soft": sorted(soft.values()),
+           "formats": [os.path.splitext(old_file)[1].lower().lstrip("."), os.path.splitext(new_file)[1].lower().lstrip(".")]}
     mst.data.setdefault("revisions", {}).setdefault(period, []).append(rev)
     R.STORE.log({"event": "수정본 비교", "by": "모바일 비서", "workplace": wp, "period": period, "old_file": old_file,
                  "file": new_file, "reason": f"빠진 행 {len(removed)} · 새 행 {len(added)} · 바뀐 값 {len(changed)}"})
@@ -500,8 +555,9 @@ def revision_card(mst, rev):
             link={"href": f"/m/diff/{rev['period']}", "label": btn})
 
 
-def row_slice(rec, key=None):
-    """폰에서 엑셀 전체 대신: 그 행과 바로 위아래 행을 열 제목과 함께."""
+def row_slice(rec, key=None, marks=()):
+    """폰에서 엑셀 전체 대신: 그 행과 바로 위아래 행을 열 제목과 함께. marks = 테두리를 칠 원본 칸(SourceRef) —
+    열 제목 글자가 아니라 엔진이 금액을 읽은 칸 자체로 표시하므로 열 이름·순서·형식이 달라도 맞는 칸에 표시된다."""
     key = key or R.STATE["index"].get(rec.record_id, (None,))[0]
     res = R.STATE["results"].get(key)
     path = R.STATE["paths"].get(key) if key else None
@@ -516,7 +572,8 @@ def row_slice(rec, key=None):
         rows = [r for r in (r0 - 1, r0, r0 + 1) if 0 < r <= g.nrows and r != hdr and g.row_values(r)]
         cols = [c for c in range(1, g.ncols + 1) if any(g.get(r, c) not in (None, "") for r in rows + ([hdr] if hdr else []))]
         head = [R.RV._fmt(g.get(hdr, c)) if hdr else R.RV._col_name(g, c) for c in cols]
-        body = [{"r": r, "me": r == r0, "cells": [R.RV._fmt(g.get(r, c)) for c in cols]} for r in rows]
+        body = [{"r": r, "me": r == r0, "cells": [R.RV._fmt(g.get(r, c)) for c in cols],
+                 "mark": [bool(marks) and getattr(g.cells.get((r, c)), "ref", None) in marks for c in cols]} for r in rows]
         me = next(b for b in body if b["me"])
         mine = [(h, v) for h, v in zip(head, me["cells"]) if v not in ("", None)]
         return {"sheet": g.sheet, "head": head, "rows": body, "row": r0, "file": rec.file, "mine": mine}
@@ -847,15 +904,19 @@ def hero(mst, focus=None):
 
 def todos(mst):
     """사장님이 눌러야 하는 것만: 평소와 다른 점·질문·발송 잠금·처리 중 이의제기."""
-    cards = [{"type": "alert", "a": x, "period": p} for p, v in sorted(mst.data.get("alerts", {}).items(), reverse=True)
-             for x in v["items"] if x["state"] == "new" and p not in mst.data["sent"] and not _merged_live(mst, x)]
+    cards = []
+    for p, v in sorted(mst.data.get("alerts", {}).items(), reverse=True):     # 평소와 다른 점: 달마다 요약 카드 하나 + 선택지 3개
+        items = [x for x in v["items"] if x["state"] == "new" and (p not in mst.data["sent"] or x.get("kind") == "unread")
+                 and not _merged_live(mst, x)]
+        if items:
+            cards.append({"type": "report", "period": p, "items": items})
     seen, msgs = set(), []
     for x in reversed(mst.data["messages"]):          # 같은 질문이 여러 번 남았으면 마지막 것만, 지난 판·보낸 달 질문은 빼기
         if x["who"] == "bot" and x["chips"] and not x["used"] and x.get("kind") in ("revision", "reply", "question", "lock", "mailnote")                 and x["text"] not in seen and _live_q(mst, x):
             seen.add(x["text"])
             msgs.append(x)
     msgs.reverse()
-    top = ("revision", "reply", "mailnote")        # 수정본 도착 · 작성처 답장 · 메일 본문 특이사항이 맨 위
+    top = ("revision", "reply", "mailnote")        # 수정본 도착 · 작성처 답장 · 메일 본문 특이사항이 맨 위, 그다음 평소와 다른 점 요약
     cards = [{"type": "msg", "m": x} for x in msgs if x.get("kind") in top] + cards
     cards += [{"type": "msg", "m": x} for x in msgs if x.get("kind") not in top]
     cards += [{"type": "dispute", "d": d} for d in mst.data["disputes"] if d["status"] != "정정 완료" and not d.get("mailed")]
@@ -922,6 +983,15 @@ def _std_sum(recs):
     return out
 
 
+def _std_sum_ded(recs):
+    out = {}
+    for r in recs:
+        for i in r.deduction_items():
+            if i.name_std and i.amount.value:
+                out[i.name_std] = out.get(i.name_std, Decimal(0)) + i.amount.value
+    return out
+
+
 def is_yearend(recs, files=()):
     words = ("연말정산", "정산세액", "정산 소득세", "정산소득세")
     return any(w in (i.name_raw or "") or w in (i.name_std or "") for r in recs for i in r.items for w in words) \
@@ -941,6 +1011,11 @@ def detect_alerts(mst, wp, p):
                 if c["same"] is False:
                     out.append({"code": f"pair:{c['file']}", "title": f"같이 온 {c['file']}과(와) 내용이 달라요",
                                 "detail": c["detail"] + " 엑셀 기준으로 읽었어요. 어느 쪽이 맞는지 작성처에 확인해 주세요."})
+    for u in mst.data.get("unread", []):
+        if u["period"] == p:
+            out.append({"code": f"unread:{u['file']}", "kind": "unread", "title": f"읽지 못한 파일이 왔어요 ({u['file']})",
+                        "detail": f"{u['from']} 메일 첨부 · {u['fmt']} 형식 — 급여대장으로 읽지 못했어요. 수정본일 수 있으니 "
+                                  "엑셀로 다시 받거나 작성처에 확인해 주세요. 원본은 보관함에 있어요."})
     if is_yearend(cur, files):
         out.append({"code": "yearend", "title": "연말정산분이 들어 있어요",
                     "detail": "연말정산 결과(환급·추가 납부)가 이번 급여에 반영된 것 같아요. 보관함 ‘연말정산’ 폴더에도 넣어 둘게요."})
@@ -971,11 +1046,34 @@ def detect_alerts(mst, wp, p):
         if _pkey_person(r.employee) not in ck:
             out.append({"code": f"gone:{r.employee.name}:{_pkey_person(r.employee)[1]}", "title": f"{r.employee.name} 님이 이번 달 대장에 없어요",
                         "detail": "퇴사했거나 빠진 건지 확인해 주세요."})
+    fm = lambda per: {os.path.splitext(x["file"])[1].lower().lstrip(".") for x in mst.data["mails"]
+                      if x["period"] == per and x["company"] == wp and x.get("file") in mst.data.get("uploads", [])}
+    f1, f0 = fm(p), fm(before[-1])
+    if f1 and f0 and not (f1 & f0):
+        out.append({"code": f"fmt:{'/'.join(sorted(f1))}", "title": "파일 형식이 평소와 달라요",
+                    "detail": f"지난달 {'·'.join(sorted(f0)).upper()} → 이번 달 {'·'.join(sorted(f1)).upper()}. 칸 위치가 달라 잘못 읽힐 수 있어서 금액을 한 번 더 봐 주세요."})
+    sd = lambda per: {x["from"] for x in mst.data["mails"] if x["period"] == per and x["company"] == wp and x.get("from")}
+    s1, s0 = sd(p), sd(before[-1])
+    if s1 and s0 and not (s1 & s0):
+        out.append({"code": f"from:{'/'.join(sorted(s1))}", "title": "보낸 곳이 평소와 달라요",
+                    "detail": f"지난달 {', '.join(sorted(s0))} → 이번 달 {', '.join(sorted(s1))}."})
     sn, sp = _std_sum(cur), _std_sum(prev)
     for name in sorted(set(sn) - set(sp)):
         who = [r.employee.name for r in cur for i in r.pay_items() if i.name_std == name and i.amount.value]
         out.append({"code": f"item:{name}", "title": f"새 지급 항목 ‘{name}’",
                     "detail": f"지난달엔 없던 항목이에요 · {', '.join(who[:3])}{' 외' if len(who) > 3 else ''} · 합계 {AS.won(sn[name])}원."})
+    # 어느 달이든 표준 이름이 안 붙은 열이 있으면 '새 항목/빠진 항목'이 아니라 이름만 바뀐 열일 수 있음 → 묻지 않는다 (질문 카드가 먼저)
+    unmapped = any(not i.name_std and i.amount.value for r in cur + prev for i in r.items)
+    if not unmapped:
+        for name in sorted(set(sp) - set(sn)):
+            who = [r.employee.name for r in prev for i in r.pay_items() if i.name_std == name and i.amount.value]
+            out.append({"code": f"gone_item:{name}", "title": f"평소 있던 ‘{name}’이(가) 이번 달엔 없어요",
+                        "detail": f"지난달 {', '.join(who[:3])}{' 외' if len(who) > 3 else ''} · 합계 {AS.won(sp[name])}원 → 이번 달 없음."})
+    dn, dp = _std_sum_ded(cur), _std_sum_ded(prev)
+    for name in sorted(set(dn) - set(dp)) if not unmapped else []:
+        who = [r.employee.name for r in cur for i in r.deduction_items() if i.name_std == name and i.amount.value]
+        out.append({"code": f"ded:{name}", "title": f"새 공제 항목 ‘{name}’",
+                    "detail": f"지난달엔 없던 공제예요 · {', '.join(who[:3])}{' 외' if len(who) > 3 else ''} · 합계 {AS.won(dn[name])}원."})
     net = lambda rs: sum((r.net.value for r in rs if r.net and r.net.value is not None), Decimal(0))
     n1, n0 = net(cur), net(prev)
     pct = mst.profile.get("alert_pct", ALERT_PCT_DEFAULT)
@@ -1012,6 +1110,111 @@ def refresh_alerts(mst, wp, p, ping=True):
 
 def open_alerts(mst, p):
     return [x for x in mst.data.get("alerts", {}).get(p, {}).get("items", []) if x["state"] != "ok"]
+
+
+# ───────────────────────── 세무사·노무사 연락처 (문제가 생기면 바로 전화·메일)
+
+CONTACT_ROLES = ("세무사", "노무사", "회계사", "기타")
+
+
+def contacts(mst):
+    return mst.profile.setdefault("contacts", [])
+
+
+def tel(num):
+    """tel: 링크용 숫자만. '(시연용)' 같은 글은 뺀다."""
+    return "".join(ch for ch in (num or "") if ch.isdigit())
+
+
+def callable_contacts(mst):
+    return [c for c in contacts(mst) if len(tel(c.get("phone"))) >= 8]
+
+
+def save_contacts(mst, rows):
+    keep = [r for r in rows if (r.get("office") or r.get("person") or r.get("phone") or r.get("email"))]
+    for r in keep:
+        r["role"] = r.get("role") if r.get("role") in CONTACT_ROLES else "기타"
+        r["at"] = AS._now()
+    mst.profile["contacts"] = keep
+    R.STORE.log({"event": "연락처 저장", "by": "담당자", "workplace": mst.profile.get("company"),
+                 "reason": " / ".join(f"{r['role']} {r.get('office') or r.get('person')}" for r in keep) or "비움"})
+    if keep:
+        mst.say("연락처를 저장했어요: " + " · ".join(f"{r['role']} {r.get('office') or r.get('person')}"
+                                              + (f" {r['phone']}" if r.get("phone") else "") for r in keep)
+                + ". 문제가 생기면 할 일 카드에서 바로 전화하거나 메일을 쓸 수 있어요.")
+
+
+def ask_contacts(mst):
+    """초기 설정: 급여대장 보내는 곳(세무사)과 노무사 연락처. 메일 서명에서 찾은 것만 보여 주고, 없으면 직접 넣기."""
+    P = mst.profile
+    mst.set_stage("contacts")
+    f = mst.data.get("contact_found") or {}
+    demo = P.get("mail") == "시연 메일함"
+    found = []
+    if f.get("phones"):
+        found.append(f"· {P.get('office_name') or P.get('office')}"
+                     + (f" {f['person']} {f.get('title') or ''}".rstrip() if f.get("person") else "")
+                     + " — " + ", ".join(f"{x['kind']} {x['num']}" for x in f["phones"]))
+    text = ("문제가 생기면 바로 연락할 수 있게 세무사·노무사 연락처를 저장해 둘게요.\n"
+            + (f"{P.get('office_name')} 메일 서명에서 찾았어요 (원문 그대로):\n" + "\n".join(found)
+               + "\n이대로 저장할까요? 노무사 연락처는 ‘직접 넣기’에서 더할 수 있어요." if found else
+               "메일 서명에서 전화번호를 찾지 못했어요. 직접 넣어 주세요." if not demo else
+               "시연 메일함이라 서명이 없어요. 시연용 번호로 채울까요?"))
+    chips = []
+    if found:
+        chips.append(chip("이대로 저장", "contacts_save", dark=True))
+    elif demo:
+        chips.append(chip("시연용 연락처로 채우기", "contacts_demo", dark=True))
+    chips.append(chip("나중에 할게요", "contacts_later"))
+    mst.say(text, chips, link={"href": url_for("mobile.contacts_page", setup=1), "label": "연락처 직접 넣기·고치기"})
+
+
+def _after_contacts(mst):
+    if mst.stage == "contacts":
+        _ask_roster(mst)
+
+
+def _ask_roster(mst):
+    wp = mst.profile["company"]
+    mst.set_stage("roster")
+    names = sorted({r.employee.name for _, r in company_recs(wp, None)})
+    mst.say(f"직원 {len(names)}명을 찾았어요: {' · '.join(names)}.\n알림톡 받을 휴대폰 번호가 필요해요.",
+            [chip("시연용 번호로 채우기", "roster_fill", dark=True), chip("명부 엑셀 올리기 (다음 단계)", "roster_fill")])
+
+
+@bp.route("/m/contacts", methods=["GET", "POST"])
+def contacts_page():
+    """세무사·노무사 연락처: 위에는 바로 전화·메일 버튼, 아래는 고치기. 초기 설정 중이면 저장 후 다음 단계로."""
+    R._ensure()
+    mst = M()
+    err = None
+    if request.method == "POST":
+        f = request.form
+        rows = [{"role": r, "office": o.strip(), "person": n.strip(), "phone": ph.strip(), "email": e.strip(), "source": "직접 입력"}
+                for r, o, n, ph, e in zip(f.getlist("role"), f.getlist("office"), f.getlist("person"), f.getlist("phone"), f.getlist("email"))]
+        bad = [r for r in rows if r["phone"] and not 8 <= len(tel(r["phone"])) <= 12]
+        bad_mail = [r for r in rows if r["email"] and "@" not in r["email"]]
+        if bad or bad_mail:
+            err = "전화번호(숫자 8~12자리)나 메일 주소 형식을 확인해 주세요."
+        else:
+            mst.data["flash"] = len(mst.data["messages"])
+            save_contacts(mst, rows)
+            _after_contacts(mst)
+            mst.save()
+            return redirect(url_for("mobile.home") + ("#end" if mst.stage != "ready" else ""))
+        cur = rows
+    else:
+        cur = [dict(c) for c in contacts(mst)]
+        if not cur:                                  # 처음: 메일 서명에서 찾은 것으로 미리 채움 (원문에 있는 값만)
+            fnd = mst.data.get("contact_found") or {}
+            cur = [{"role": fnd.get("title") or "세무사", "office": mst.profile.get("office_name") or mst.profile.get("office") or "",
+                    "person": fnd.get("person") or "", "phone": (fnd.get("phones") or [{}])[0].get("num", ""),
+                    "email": mst.profile.get("office_addr", "")}]
+        if not any(c["role"] == "노무사" for c in cur):
+            cur.append({"role": "노무사", "office": "", "person": "", "phone": "", "email": ""})
+    return render_template("mobile_contacts.html", title="세무사·노무사 연락처", rows=cur, roles=CONTACT_ROLES, err=err,
+                           saved=callable_contacts(mst) + [c for c in contacts(mst) if c not in callable_contacts(mst) and c.get("email")],
+                           tel=tel, setup=mst.stage == "contacts", why=request.args.get("why") or "")
 
 
 def month_events(mst, p):
@@ -1079,7 +1282,7 @@ def home():
     return render_template("mobile.html", m=mst.data, stage=mst.stage, view=view, help=AS.HELP,
                            hero=hero(mst, focus) if view == "home" else None, todos=todos(mst), waits=waiting(mst), notes=note,
                            past=[b for b in bl if b["period"] != (focus or (bl[0]["period"] if bl else None))], blocks=bl, demo_left=demo_left, demo_next=_demo_label(mst.data["demo_next"]),
-                           back=request.args.get("back") or "", tour=tour)
+                           back=request.args.get("back") or "", tour=tour, calls=callable_contacts(mst), tel=tel)
 
 
 @bp.post("/m/tour/done")
@@ -1108,7 +1311,8 @@ def _demo_label(i):
     if i >= len(fs):
         return None
     name = os.path.basename(fs[i])
-    lab = name.split("_")[2][:7] if "_" in name else name
+    parts = name.split("_")
+    lab = parts[2][:7] if len(parts) > 2 else name
     return lab + (" 수정본" if "수정본" in name else "월분")
 
 
@@ -1147,8 +1351,8 @@ def mail_connect():
 def _connected(mst, prov, mails):
     """연결 직후: 급여대장을 보내는 곳 후보를 찾아 묻는다."""
     cands = MC.find_offices(mails)
-    mst.data["mail_cands"] = [{"addr": c["addr"], "name": c["name"], "n": c["n"],
-                               "subject": c["last"].subject, "at": c["last"].date[:10]} for c in cands[:3]]
+    mst.data["mail_cands"] = [{"addr": c["addr"], "name": c["name"], "n": c["n"], "subject": c["last"].subject,
+                               "at": c["last"].date[:10], "contact": MC.find_contact(c["last"].body)} for c in cands[:3]]
     if cands:
         mst.set_stage("office")
         lst = "\n".join(f"· {c['name']} <{c['addr']}> — 급여 메일 {c['n']}통, 최근 “{c['subject'][:40]}” ({c['at']})"
@@ -1469,7 +1673,16 @@ def row(rid):
                            back=request.args.get("back") or url_for("mobile.home"), title=f"원본 한 줄 · {rec.employee.name}")
 
 
+ALL = "_all"
+
+
 def _alert(mst, period, code):
+    if code == ALL:                 # 요약 카드의 '메일 보내기': 이 달의 아직 안 본 점 전부를 한 통으로
+        items = [x for x in mst.data.get("alerts", {}).get(period, {}).get("items", []) if x["state"] == "new" and not _merged_live(mst, x)]
+        if not items:
+            return None
+        return {"code": ALL, "all": items, "title": f"평소와 다른 점 {len(items)}가지", "rid": items[0].get("rid") if len(items) == 1 else None,
+                "kind": items[0].get("kind") if len(items) == 1 else None, "detail": ""}
     return next((x for x in mst.data.get("alerts", {}).get(period, {}).get("items", []) if x["code"] == code), None)
 
 
@@ -1481,12 +1694,20 @@ def ask_mail(mst, period, al):
     to, _ = OF.recipient(R.STORE, wp, res.origin) if res else (None, None)
     office = (to or {}).get("name") or mst.profile.get("office") or "급여 계산 담당"
     addr = (to or {}).get("contact", "") if "@" in ((to or {}).get("contact") or "") else ""
+    if not addr:                    # 저장해 둔 세무사 연락처의 메일 주소
+        addr = next((c["email"] for c in contacts(mst) if c.get("email") and c.get("role") == "세무사"), "")
     y, mth = period[:4], int(period[5:7])
     lines = []
     rec = R.STATE["index"][al["rid"]][1] if al.get("rid") in R.STATE["index"] else None
     if al.get("kind") == "noid" and rec:
         ask = (f"{mth}월 급여대장의 ‘{rec.employee.name}’ 행이 명세서 발급 대상인지 확인 부탁드립니다. "
                "대상이라면 사번(또는 생년월일)이 포함된 수정본을 부탁드립니다.")
+    elif al.get("kind") == "unread":
+        ask = (f"보내 주신 파일({(al.get('all') or [al])[0]['code'].split(':', 1)[1]})을 급여대장으로 열지 못했습니다. "
+               "급여대장 수정본이라면 엑셀(xlsx) 파일로 다시 보내 주실 수 있을까요?")
+    elif al.get("all"):
+        ask = (f"{mth}월 급여대장에서 평소와 다른 점이 있어 맞는지 확인 부탁드립니다.\n"
+               + "\n".join(f"■ {x['title']} — {x['detail']}" for x in al["all"]))
     else:
         ask = f"{mth}월 급여대장에서 아래 내용이 지난달과 달라 맞는지 확인 부탁드립니다.\n■ {al['title']} — {al['detail']}"
     if rec:
@@ -1514,7 +1735,8 @@ def ask(period, code):
                                (request.form.get("subject") or "")[:200] + "\n" + (request.form.get("body") or "")[:3000],
                                kind="특이점", to=mail["office"])
         R.STORE.log({"event": "특이점 문의", "by": "담당자", "workplace": wp, "period": period, "reason": al["title"]})
-        al.update(state="asked", asked_at=AS._now(), to=mail["office"])
+        for x in al.get("all") or [al]:
+            x.update(state="asked", asked_at=AS._now(), to=mail["office"])
         mst.data["flash"] = len(mst.data["messages"])
         mst.say(f"‘{al['title']}’ 문의를 {mail['office']}에 보낸 것으로 기록했어요. 수정본이나 답이 오면 이어서 볼게요.")
         mst.save()
@@ -1571,17 +1793,35 @@ def diff(period):
     mst = M()
     revs = mst.data.get("revisions", {}).get(period) or abort(404)
     rev = revs[-1]
-    rows = {}
-    drows = {}
-    for c in rev.get("disputed", []):
-        if c["rid"] in R.STATE["index"] and c["rid"] not in drows:
-            drows[c["rid"]] = row_slice(R.STATE["index"][c["rid"]][1])
-    for c in rev["unasked"]:
-        if c["rid"] in R.STATE["index"] and c["rid"] not in rows and c["rid"] not in drows:
-            rows[c["rid"]] = row_slice(R.STATE["index"][c["rid"]][1])
-    hl = {c["label"].replace(" ", "") for c in rev["unasked"] + rev.get("disputed", [])}
-    return render_template("mobile_diff.html", rev=rev, rows=rows, drows=drows, hl=hl, month=month_label(period), title=f"{month_label(period)} 수정본 비교",
+
+    def sl(rid, labs):
+        rec = R.STATE["index"][rid][1]
+        marks = [a.source for lab in labs for a in _label_amounts(rec, lab)]
+        return row_slice(rec, marks=marks)
+    rows, drows = {}, {}
+    for kind, src in (("d", rev.get("disputed", [])), ("u", rev["unasked"])):
+        for rid in dict.fromkeys(c["rid"] for c in src):
+            if rid in R.STATE["index"] and rid not in drows and rid not in rows:
+                (drows if kind == "d" else rows)[rid] = sl(rid, {c["label"] for c in rev["changed"] if c["rid"] == rid})
+    people = rev.get("people") or {}
+    return render_template("mobile_diff.html", rev=rev, rows=rows, drows=drows, people=people, month=month_label(period),
+                           title=f"{month_label(period)} 수정본 비교",
                            won=lambda v: AS.won(Decimal(v)) if v not in (None, "") else "없음")
+
+
+def _label_amounts(rec, lab):
+    """_vals()의 비교 이름(lab)에 해당하는 금액 칸들 — 표시용 테두리 위치."""
+    out = []
+    for i in rec.items:
+        if i.amount.value is None:
+            continue
+        base = i.name_std or "".join((i.name_raw or "").split())
+        if lab in (base, f"{base}({i.name_raw})"):
+            out.append(i.amount)
+    for name, a in (("지급 계", rec.gross), ("공제 계", rec.deduction_total), ("실지급액", rec.net)):
+        if lab == name and a is not None and a.value is not None:
+            out.append(a)
+    return [a for a in out if a.source is not None]
 
 
 @bp.route("/m/confirm/<period>", methods=["GET", "POST"])
@@ -1736,10 +1976,22 @@ def handle(mst, a, g):
             OF.add_office(R.STORE, wp, oname, "세무사", ["급여 계산", "원천세 신고", "4대보험 신고"], P.get("office_addr", ""), "담당자",
                           "모바일 비서 초기 설정 (메일 보낸 사람)")
         P["office"] = oname
-        mst.set_stage("roster")
-        names = sorted({r.employee.name for _, r in company_recs(wp, None)})
-        mst.say(f"직원 {len(names)}명을 찾았어요: {' · '.join(names)}.\n알림톡 받을 휴대폰 번호가 필요해요.",
-                [chip("시연용 번호로 채우기", "roster_fill", dark=True), chip("명부 엑셀 올리기 (다음 단계)", "roster_fill")])
+        ask_contacts(mst)
+    elif a == "contacts_save":     # 메일 서명에서 찾은 그대로 저장
+        f = mst.data.get("contact_found") or {}
+        save_contacts(mst, [{"role": f.get("title") or "세무사", "office": P.get("office_name") or P.get("office") or "",
+                             "person": f.get("person") or "", "phone": f["phones"][0]["num"] if f.get("phones") else "",
+                             "email": P.get("office_addr", ""), "source": "메일 서명에서 찾음"}])
+        _after_contacts(mst)
+    elif a == "contacts_demo":
+        save_contacts(mst, [{"role": "세무사", "office": P.get("office") or OFFICE_NAME, "person": "담당 세무사",
+                             "phone": "02-0000-0000 (시연용)", "email": P.get("office_addr", ""), "source": "시연용"},
+                            {"role": "노무사", "office": "노무사 사무소 (시연용)", "person": "담당 노무사",
+                             "phone": "010-0000-0000 (시연용)", "email": "", "source": "시연용"}])
+        _after_contacts(mst)
+    elif a == "contacts_later":
+        mst.say("나중에 메뉴의 ‘세무사·노무사 연락처’에서 넣을 수 있어요.")
+        _after_contacts(mst)
     elif a == "roster_fill":
         wp = P["company"]
         names = sorted({(r.employee.name, r.employee.birth or "") for _, r in company_recs(wp, None)})
@@ -1762,6 +2014,7 @@ def handle(mst, a, g):
     elif a == "office_pick":       # 실제 메일함에서 찾은 후보 중 하나
         c = (mst.data.get("mail_cands") or [])[int(g.get("i", 0))]
         P["office_addr"], P["office_name"] = c["addr"], c["name"]
+        mst.data["contact_found"] = c.get("contact") or {}
         got = mail_receive(mst, only_latest=True)
         if got is None:                 # 연결 오류: mail_receive가 이미 말함
             return
@@ -1797,6 +2050,10 @@ def handle(mst, a, g):
             return
         wp, period, _ = ingest(mst, fs[i], DEMO_SENDER)
         mst.data["demo_next"] = i + 1
+        if not wp:                  # 엔진이 직원을 못 읽은 파일 (예: 처음 보는 PDF)
+            mst.data["mails"].pop()
+            unread_file(mst, [fs[i]], DEMO_SENDER, f"[메일 도착] {DEMO_SENDER}에서 파일이 왔는데 ({os.path.basename(fs[i])}) 급여대장으로 읽지 못했어요.")
+            return
         rev = mst.data.pop("last_rev", None)
         if rev:
             mst.say(f"[메일 도착] {DEMO_SENDER}에서 {month_label(period)} 급여대장 수정본이 왔어요 ({os.path.basename(fs[i])}). 이전 판과 비교해 봤어요.")
@@ -1956,6 +2213,23 @@ def handle(mst, a, g):
         R.STORE.log({"event": "특이점 확인" if al["state"] == "ok" else "특이점 문의", "by": "담당자", "workplace": wp,
                      "period": p, "reason": f"{al['title']} — {al['detail']}"})
         if not open_alerts(mst, p):
+            review_period(mst, wp, p, fresh_mail=False)
+    elif a == "alerts_ok":         # 요약 카드의 '확인': 이 달의 평소와 다른 점을 모두 본 것으로
+        p, wp = g["period"], P.get("company")
+        done = []
+        for al in mst.data.get("alerts", {}).get(p, {}).get("items", []):
+            if al["state"] != "new" or _merged_live(mst, al):
+                continue
+            if al.get("roster") and al.get("rid") in R.STATE["index"]:
+                rec = R.STATE["index"][al["rid"]][1]
+                P["roster"].append({"name": rec.employee.name, "birth": rec.employee.birth or "",
+                                    "phone": f"010-0000-{len(P['roster']) + 1:04d} (시연용)"})
+            al.update(state="ok", resolved="사장님 확인")
+            done.append(al["title"])
+        R.STORE.log({"event": "특이점 확인", "by": "담당자", "workplace": wp, "period": p, "reason": " / ".join(done)})
+        mst.say(f"{month_label(p)} 평소와 다른 점 {len(done)}가지를 확인한 것으로 기록했어요."
+                + (" 새 직원 알림톡 번호는 시연용으로 넣었어요." if any("새 직원" in t for t in done) else ""))
+        if not open_alerts(mst, p) and p not in mst.data["sent"]:
             review_period(mst, wp, p, fresh_mail=False)
     elif a == "dispute_mail":
         mst.data["goto"] = url_for("mobile.dispute_mail", no=int(g["no"]))

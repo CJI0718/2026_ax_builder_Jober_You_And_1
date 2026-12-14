@@ -60,7 +60,7 @@ def _press(c, mobile, part):
 def test_dispute_then_revision_links_and_corrects_only_that_employee(env):
     run, mobile, c = env
     c.get("/m")
-    for lab in ["네, 시작", "네이버", "시연 메일함", "맞아요", "시연용 번호", "좋아요"]:
+    for lab in ["네, 시작", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
     c.post("/m/confirm/2026-07", data={"do": "now"})
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})

@@ -174,3 +174,23 @@
 .ttip.up::before{bottom:-7px}
 .ttip-n{font-size:12px;color:#6b7280;margin-bottom:4px}
 .ttip-a{display:flex;justify-content:space-between;align-items:center;margin-top:10px}
+
+/* 평소와 다른 급여대장: 요약 + 선택지 3개 (전화 · 메일 · 확인) */
+.mreport .mpoints { list-style: none; margin: 6px 0 10px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.mreport .mpoints li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; background: #fff; border-radius: 12px; font-size: 13.5px; line-height: 1.45; }
+.mreport .mpoints li span { color: #555; font-size: 12.5px; }
+.mreport .mpoints .mlink { margin-top: 2px; font-size: 12.5px; }
+.m3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+.m3 form { display: contents; }
+.m3 .chip, .m3 .m3b { justify-content: center; text-align: center; min-height: 48px; padding: 6px 8px; font-size: 13px; line-height: 1.25; white-space: normal; display: flex; align-items: center; border-radius: 16px; width: 100%; }
+/* 연락처 */
+.mcbox { border: 1px solid var(--line, #e5e5e5); border-radius: 16px; padding: 10px; margin: 0 0 10px; display: flex; flex-direction: column; gap: 6px; background: #fff; }
+.mcontact .mchips { margin-top: 6px; }
+/* 수정본: 직원별 이전 판 ↔ 수정본 */
+.mcmp { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0; background: #fff; border-radius: 12px; overflow: hidden; }
+.mcmp th, .mcmp td { padding: 6px 8px; border-bottom: 1px solid #f0f0f0; text-align: right; }
+.mcmp th:first-child, .mcmp td:first-child { text-align: left; }
+.mcmp thead th { background: #f7f7f7; color: #555; font-weight: 600; }
+.mcmp tr.chg td { background: #fff7d6; }
+.mcmp tr.chg td:first-child { box-shadow: inset 3px 0 0 #1d4ed8; font-weight: 700; }
+.mcmp tr.tot td { color: #555; }

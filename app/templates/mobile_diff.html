@@ -11,7 +11,26 @@
 <div class="mapp">
   <header class="mhead"><a class="mback" href="{{ url_for('mobile.home') }}" aria-label="홈으로">←</a><b>수정본 비교</b><span class="mco">{{ month }}</span></header>
   <main class="mhome">
-    <p class="small muted">이전 판 {{ rev.old_file }} → 수정본 {{ rev.new_file }}. 직원은 이름+생년월일(또는 사번)로 맞춰 비교했어요 — 행 순서는 보지 않아요.</p>
+    <p class="small muted">이전 판 {{ rev.old_file }} → 수정본 {{ rev.new_file }}{% if rev.formats and rev.formats[0] != rev.formats[1] %} (형식 {{ rev.formats[0]|upper }} → {{ rev.formats[1]|upper }}){% endif %}.
+      직원은 이름+생년월일(또는 사번)로, 항목은 표준 이름으로 맞춰 비교했어요 — 행·열 순서와 파일 형식은 보지 않아요.</p>
+
+    {% if people %}
+    <div class="msec">달라진 직원 · 이전 판과 나란히</div>
+    {% for k, p in people.items() %}
+    <section class="mtodo{{ ' alert' if p.disputed }}">
+      <div class="mtodo-t">{{ p.name }}{% if p.disputed %} · 이의제기 건{% endif %}{% if p.soft %} <span class="mtag">이름으로 맞춤 · 같은 사람인지 확인</span>{% endif %}</div>
+      <table class="mcmp">
+        <thead><tr><th>항목</th><th>이전 판</th><th>수정본</th></tr></thead>
+        <tbody>{% for r in p.rows if r.changed or not r.total %}
+          <tr class="{{ 'chg' if r.changed }}{{ ' tot' if r.total }}"><td>{{ r.label }}</td>
+            <td>{% if r.changed %}<s>{{ won(r.old) }}</s>{% else %}{{ won(r.old) }}{% endif %}</td>
+            <td>{% if r.changed %}<b>{{ won(r.new) }}</b>{% else %}{{ won(r.new) }}{% endif %}</td></tr>
+        {% endfor %}</tbody>
+      </table>
+      <p class="small muted">굵은 줄이 달라진 곳이에요. 금액은 두 파일 원본 칸에서 읽은 값 그대로예요.</p>
+    </section>
+    {% endfor %}
+    {% endif %}
 
     {% if rev.asked %}
     <div class="msec">문의했던 것</div>
@@ -30,7 +49,7 @@
     <p class="small muted">수정본 {{ sl.row }}행 (가운데 줄) · 바뀐 칸은 테두리</p>
     <div class="mrowtbl"><table>
       <thead><tr><th></th>{% for h in sl.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
-      <tbody>{% for r in sl.rows %}<tr class="{{ 'me' if r.me }}"><th>{{ r.r }}</th>{% for v in r.cells %}<td class="{{ 'chg' if r.me and (sl.head[loop.index0] or '').replace(' ', '') in hl }}">{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      <tbody>{% for r in sl.rows %}<tr class="{{ 'me' if r.me }}"><th>{{ r.r }}</th>{% for v in r.cells %}<td class="{{ 'chg' if r.mark[loop.index0] }}">{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
     </table></div>
     {% endif %}{% endfor %}
     {% endif %}
@@ -49,7 +68,7 @@
     <p class="small muted">수정본 {{ sl.row }}행 (가운데 줄) · 바뀐 칸은 테두리</p>
     <div class="mrowtbl"><table>
       <thead><tr><th></th>{% for h in sl.head %}<th>{{ h }}</th>{% endfor %}</tr></thead>
-      <tbody>{% for r in sl.rows %}<tr class="{{ 'me' if r.me }}"><th>{{ r.r }}</th>{% for v in r.cells %}<td class="{{ 'chg' if r.me and (sl.head[loop.index0] or '').replace(' ', '') in hl }}">{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      <tbody>{% for r in sl.rows %}<tr class="{{ 'me' if r.me }}"><th>{{ r.r }}</th>{% for v in r.cells %}<td class="{{ 'chg' if r.mark[loop.index0] }}">{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
     </table></div>
     {% endif %}{% endfor %}
     {% endif %}

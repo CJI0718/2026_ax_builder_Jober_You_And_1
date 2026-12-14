@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body class="mbody">
+<div class="mapp">
+  <header class="mhead"><a class="mback" href="{{ url_for('mobile.home') }}{{ '#end' if setup }}" aria-label="돌아가기">←</a><b>세무사·노무사 연락처</b><span class="mco">{{ '초기 설정' if setup else '' }}</span></header>
+  <main class="mhome">
+    {% if why %}<div class="mnote">{{ why }}</div>{% endif %}
+    {% if saved and not setup %}
+    <div class="msec">바로 연락하기</div>
+    {% for c in saved %}
+    <section class="mtodo mcontact">
+      <div class="mtodo-t">{{ c.role }}{% if c.source %} · {{ c.source }}{% endif %}</div>
+      <div class="mtodo-b"><b>{{ c.office or c.person }}</b>{% if c.office and c.person %} · {{ c.person }}{% endif %}<br>
+        <span class="small muted">{{ c.phone }}{% if c.phone and c.email %} · {% endif %}{{ c.email }}</span></div>
+      <div class="mchips">
+        {% if tel(c.phone)|length >= 8 %}<a class="chip dark" href="tel:{{ tel(c.phone) }}">📞 전화하기</a>{% endif %}
+        {% if c.email %}<a class="chip" href="mailto:{{ c.email }}">✉️ 메일 쓰기</a>{% endif %}
+      </div>
+    </section>
+    {% endfor %}
+    <p class="small muted">전화·메일은 사장님 휴대폰의 전화·메일 앱에서 직접 해요. 앱이 대신 걸거나 보내지 않아요.</p>
+    {% endif %}
+
+    <div class="msec">{{ '연락처 넣기' if setup or not saved else '고치기' }}</div>
+    {% if err %}<div class="mnote" role="alert">{{ err }}</div>{% endif %}
+    <form method="post" class="eform" autocomplete="off" id="cform">
+      {% for r in rows %}
+      <fieldset class="mcbox">
+        <select name="role" class="minp" aria-label="역할">{% for x in roles %}<option{{ ' selected' if x == r.role }}>{{ x }}</option>{% endfor %}</select>
+        <input name="office" class="minp" placeholder="사무소 이름 (예: ○○세무회계)" value="{{ r.office or '' }}" aria-label="사무소 이름">
+        <input name="person" class="minp" placeholder="담당자 이름 (선택)" value="{{ r.person or '' }}" aria-label="담당자 이름">
+        <input name="phone" class="minp" type="tel" inputmode="tel" placeholder="전화번호 (예: 02-123-4567)" value="{{ r.phone or '' }}" aria-label="전화번호">
+        <input name="email" class="minp" type="email" inputmode="email" placeholder="메일 주소 (선택)" value="{{ r.email or '' }}" aria-label="메일 주소" autocapitalize="off" spellcheck="false">
+      </fieldset>
+      {% endfor %}
+      <template id="ctpl"><fieldset class="mcbox">
+        <select name="role" class="minp" aria-label="역할">{% for x in roles %}<option>{{ x }}</option>{% endfor %}</select>
+        <input name="office" class="minp" placeholder="사무소 이름" aria-label="사무소 이름">
+        <input name="person" class="minp" placeholder="담당자 이름 (선택)" aria-label="담당자 이름">
+        <input name="phone" class="minp" type="tel" inputmode="tel" placeholder="전화번호" aria-label="전화번호">
+        <input name="email" class="minp" type="email" inputmode="email" placeholder="메일 주소 (선택)" aria-label="메일 주소">
+      </fieldset></template>
+      <button type="button" class="chip" id="cadd">+ 한 곳 더</button>
+      <button class="chip dark mbig">저장{{ '하고 다음으로' if setup }}</button>
+      <p class="small muted">빈 칸은 저장하지 않아요. 메일 서명에서 찾은 값은 원문 그대로 미리 넣어 뒀어요 — 다르면 고쳐 주세요.</p>
+    </form>
+  </main>
+</div>
+<script>
+document.getElementById('cadd').onclick = function () {
+  var t = document.getElementById('ctpl'); this.before(t.content.cloneNode(true));
+};
+</script>
+</body>
+</html>

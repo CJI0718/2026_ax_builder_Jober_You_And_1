@@ -152,7 +152,7 @@ def test_mail_connect_pick_office_and_read_body(env):
     assert ("select", "INBOX", True) in FakeIMAP.log
     assert all("PEEK" in " ".join(x) for x in FakeIMAP.log if x[:2] == ("uid", "fetch"))
 
-    for lab in ["세무법인 테스트", "시연용 번호", "좋아요"]:
+    for lab in ["세무법인 테스트", "나중에", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
     st = mobile.M().data
     assert st["stage"] == "ready" and st["profile"]["office_addr"] == OFFICE
@@ -255,7 +255,7 @@ def test_gmail_google_login(env, monkeypatch):
     import mailconn
     assert mailconn.load_secret("google:owner@gmail.com") == "RT-secret"   # keyring(가짜)에만
 
-    for lab in ["세무법인 테스트", "시연용 번호", "좋아요"]:
+    for lab in ["세무법인 테스트", "나중에", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
     st = mobile.M().data
     assert st["stage"] == "ready" and [m["period"] for m in st["mails"]] == ["2026-07"]
@@ -325,7 +325,7 @@ def _setup_with(c, mobile, files, n):
     _press(c, mobile, "네, 시작")
     _press(c, mobile, "네이버")
     c.post("/m/mail/connect", data={"provider": "네이버 메일", "addr": "owner@naver.com", "pw": PW})
-    for lab in ["세무법인 테스트", "시연용 번호", "좋아요"]:
+    for lab in ["세무법인 테스트", "나중에", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
     return mobile.M().data
 
