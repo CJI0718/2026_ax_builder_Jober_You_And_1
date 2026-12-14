@@ -48,8 +48,8 @@
         <a class="mmenu-item" data-tour="contacts" href="{{ url_for('mobile.contacts_page') }}">세무사·노무사 연락처<span>{% if calls %}{{ calls|map(attribute='role')|join(' · ') }} · 바로 전화{% else %}문제가 생기면 바로 연락하도록 저장{% endif %}</span></a>
         <a class="mmenu-item" href="{{ url_for('mobile.home', tour=1) }}">기능 소개 다시 보기<span>화면 어디에 무엇이 있는지</span></a>
         <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mmenu-item">
-          <label>급여대장 직접 올리기<span>메일로 안 온 파일 · xlsx·csv·pdf</span>
-            <input type="file" name="file" multiple accept=".xlsx,.csv,.pdf" onchange="this.form.submit()" hidden></label>
+          <label>급여대장 직접 올리기<span>메일로 안 온 파일 · 엑셀·csv·pdf·한글·워드·사진</span>
+            <input type="file" name="file" multiple accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwp,.hwpx,.png,.jpg,.jpeg,.tif,.tiff,.bmp" onchange="this.form.submit()" hidden></label>
         </form>
         {% endif %}
         <a class="mmenu-item" href="{{ url_for('home_root', pick=1) }}">PC 화면<span>원본과 나란히 확인 · 회사 설정</span></a>
@@ -203,7 +203,7 @@
       {% if x.kind == 'upload' and stage == 'upload' and loop.last %}
       <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mupload">
         <label class="chip dark">📎 급여대장 파일 고르기
-          <input type="file" name="file" accept=".xlsx,.csv,.pdf" onchange="this.form.submit()" hidden></label>
+          <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwp,.hwpx,.png,.jpg,.jpeg,.tif,.tiff,.bmp" onchange="this.form.submit()" hidden></label>
       </form>
       {% endif %}
       {% if x.chips %}
@@ -233,6 +233,33 @@
     </button>
   </form>
 </div>
+{% set can_drop = stage == 'ready' or stage in ['start', 'way', 'upload', 'inbox', 'mail'] %}
+{% if can_drop %}
+<div class="mdrop" id="mdrop" hidden><div class="mdrop-box"><b>📂 여기에 놓으면 급여대장을 읽어요</b><span>엑셀 · csv · pdf · 한글 · 워드 · 사진 · 여러 개 한 번에</span></div></div>
+<div class="mdrop-hint" id="mdrophint">💡 노트북에서는 급여대장 파일을 이 창 아무 곳에나 <b>끌어다 놓으면</b> 바로 읽어요</div>
+<div class="mdrop-busy" id="mdropbusy" hidden><div class="mdrop-box"><b>읽는 중…</b><span id="mdropname"></span></div></div>
+<script>
+(function () {
+  var zone = document.getElementById('mdrop'), busy = document.getElementById('mdropbusy'), depth = 0;
+  function hasFiles(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; }
+  window.addEventListener('dragenter', function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth++; zone.hidden = false; });
+  window.addEventListener('dragover', function (e) { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  window.addEventListener('dragleave', function (e) { if (!hasFiles(e)) return; depth = Math.max(0, depth - 1); if (!depth) zone.hidden = true; });
+  window.addEventListener('drop', function (e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); depth = 0; zone.hidden = true;
+    var files = e.dataTransfer.files; if (!files.length) return;
+    var fd = new FormData();
+    for (var i = 0; i < files.length; i++) fd.append('file', files[i]);
+    document.getElementById('mdropname').textContent = Array.prototype.map.call(files, function (f) { return f.name; }).join(', ');
+    busy.hidden = false;
+    fetch('{{ url_for('mobile.upload') }}', { method: 'POST', body: fd, credentials: 'same-origin' })
+      .then(function (r) { location.href = r.redirected ? r.url : '{{ url_for('mobile.home') }}'; })
+      .catch(function () { busy.hidden = true; alert('파일을 올리지 못했어요. 다시 끌어다 놓아 주세요.'); });
+  });
+})();
+</script>
+{% endif %}
 <script>
 var chat = document.getElementById('chat'); if (chat) chat.scrollTop = 1e9;
 (function () {

@@ -33,6 +33,7 @@ DEMO_SENDER = "세무법인 새온결 (시연용)"
 OFFICE_NAME = "세무법인 새온결"
 UPLOAD_WAY = "직접 올리기"            # 초기 설정에서 메일 연결 대신 파일을 직접 올리는 방식
 UPLOAD_SENDER = "직접 올림"
+SETUP_DROP = ("start", "way", "upload", "inbox", "mail")   # 이 단계에서 파일을 올리면 '직접 올리기'로 이어감
 SETTING_WORDS = ("설정", "바꾸", "바꿔", "고치", "고쳐", "수정", "변경", "연락처", "번호", "사무소")
 INBOX_WAY = "전용 주소"              # 회사마다 하나씩 주는 '급여대장 받는 주소' — 세무사가 참조(CC)로 넣으면 앱이 받음
 INBOX_DOMAIN = "in.jober-demo.test"  # 시제품: 실제로 메일을 받지 않는 예시 도메인(.test). 실서비스는 메일 수신 서버 필요
@@ -325,6 +326,11 @@ def mail_receive(mst, only_latest=False, quiet=False):
         if mst.stage != "ready":            # 초기 설정 중: 설정이 끝나면 rules_ok에서 이어서 본다
             continue
         for wp, period, rev, entry in got:
+            why = misplaced(mst, wp, period)
+            if why:
+                _drop_mail(mst, entry["file"])
+                unread_file(mst, [entry["file"]], m.from_name, f"[메일 도착] {m.from_name}: “{m.subject}” — {entry['file']}: {why}.")
+                continue
             if rev:
                 mst.say(f"[메일 도착] {m.from_name}에서 {month_label(period)} 급여대장 수정본이 왔어요 ({entry['file']}). 이전 판과 비교해 봤어요.")
                 revision_card(mst, rev)
@@ -333,6 +339,24 @@ def mail_receive(mst, only_latest=False, quiet=False):
             review_period(mst, wp, period)
         mail_note(mst, got[-1][3])
     return n
+
+
+def misplaced(mst, wp, period):
+    """읽은 파일을 이 회사·어느 달에 둘지 못 정하면 그 이유. 직원은 읽었어도 회사 이름·귀속월이 파일에 없으면 짐작하지 않는다."""
+    co = mst.profile.get("company")
+    if not wp:
+        return "급여대장으로 읽지 못했어요"
+    if not co:
+        return ""
+    if not period:
+        return "직원은 읽었는데 파일에 귀속월이 없어 어느 달 것인지 정하지 못했어요"
+    if wp != co:
+        return f"직원은 읽었는데 파일의 회사 이름(‘{wp}’)이 {co}와 달라 그대로 두었어요"
+    return ""
+
+
+def _drop_mail(mst, name):
+    mst.data["mails"] = [x for x in mst.data["mails"] if x.get("file") != name]
 
 
 def unread_file(mst, names, sender, lead):
@@ -1645,18 +1669,32 @@ def upload():
     mst = M()
     mst.data["flash"] = len(mst.data["messages"])
     files = [f for f in request.files.getlist("file") if f and f.filename]
-    if mst.stage == "upload":                 # 초기 설정 '직접 올리기': 첫 파일로 회사를 찾고 다음 단계로
-        f = files[0] if files else None
-        if not f:
-            mst.say("올린 파일이 없어요.")
-        elif not R._safe_name(f.filename).lower().endswith(R.SUPPORTED):
-            mst.say(f"‘{R._safe_name(f.filename)}’은(는) 읽을 수 없는 형식이에요. 엑셀(xlsx)·csv·pdf만 돼요.")
-        else:
+    if mst.stage in SETUP_DROP:               # 초기 설정 중 파일을 올림(끌어다 놓기 포함) → '직접 올리기'로 보고 회사를 찾는다
+        if mst.stage != "upload":
+            mst.profile["mail"] = UPLOAD_WAY
+            mst.set_stage("upload")
+        got, bad = [], []
+        for f in files:
             name = R._safe_name(f.filename)
+            if not name.lower().endswith(R.SUPPORTED):
+                bad.append(name)
+                continue
             os.makedirs(R.UPLOADS, exist_ok=True)
             f.save(os.path.join(R.UPLOADS, name))
             mst.me(f"(파일 올림) {name}")
             wp, period, _ = _after_saved(mst, name, UPLOAD_SENDER)
+            got.append((wp, period, name))
+        if bad:
+            mst.say(f"{', '.join('‘' + b + '’' for b in bad)}은(는) 읽을 수 없는 형식이에요. 엑셀·csv·pdf·한글·워드·사진(스캔)만 돼요.",
+                    kind="upload" if not got else "")
+        if not files:
+            mst.say("올린 파일이 없어요.", kind="upload")
+        elif got:
+            hit = [g for g in got if g[0]]
+            for wp, period, name in got:
+                if not wp and hit:
+                    mst.say(f"‘{name}’에서는 직원을 찾지 못했어요. 나머지 파일로 이어갈게요.")
+            wp, period, name = max(hit, key=lambda g: g[1]) if hit else got[-1]
             _upload_found(mst, wp, period, name)
         mst.save()
         return redirect(url_for("mobile.home") + "#end")
@@ -1667,15 +1705,17 @@ def upload():
     for f in files if mst.stage == "ready" else []:
         name = R._safe_name(f.filename)
         if not name.lower().endswith(R.SUPPORTED):
-            mst.say(f"‘{name}’은(는) 읽을 수 없는 형식이에요. 엑셀(xlsx)·csv·pdf만 돼요.")
+            mst.say(f"‘{name}’은(는) 읽을 수 없는 형식이에요. 엑셀·csv·pdf·한글·워드·사진(스캔)만 돼요.")
             continue
         os.makedirs(R.UPLOADS, exist_ok=True)
         f.save(os.path.join(R.UPLOADS, name))
         wp, period, _ = _after_saved(mst, name, "직접 올림")
-        if not wp:
-            mst.say(f"‘{name}’에서 직원을 찾지 못했어요. PC 화면에서 원본을 확인해 주세요.")
-        elif wp != mst.profile.get("company"):
-            mst.say(f"‘{name}’은(는) {wp} 급여대장이라 여기서는 처리하지 않았어요. PC 화면에서 확인해 주세요.")
+        why = misplaced(mst, wp, period)
+        if why:
+            _drop_mail(mst, name)
+            mst.data.pop("last_rev", None)
+            mst.say(f"‘{name}’: {why}. PC 화면에서 원본과 나란히 확인해 주세요 — 회사·귀속월을 짐작해서 넣지 않아요.",
+                    link={"href": url_for("home_root", pick=1), "label": "PC 화면에서 보기"})
         else:
             rev = mst.data.pop("last_rev", None)
             mst.say(f"[직접 올림] {name} — {month_label(period)}분 급여대장{' 수정본' if rev else ''}을 읽었어요.")
@@ -2100,7 +2140,7 @@ def handle(mst, a, g):
     elif a == "way_upload":
         P["mail"] = UPLOAD_WAY
         mst.set_stage("upload")
-        mst.say("좋아요. 이번 달(또는 가장 최근) 급여대장 파일을 올려 주세요. 엑셀(xlsx)·csv·pdf 모두 돼요.\n"
+        mst.say("좋아요. 이번 달(또는 가장 최근) 급여대장 파일을 올려 주세요. 엑셀·csv·pdf·한글·워드·사진(스캔) 모두 돼요.\n"
                 "읽은 파일로 회사·직원을 찾아 다음 설정을 이어갈게요.",
                 [chip("시연 파일로 해 보기", "upload_demo"), chip("메일 연결로 바꿀래요", "way_mail")], kind="upload")
     elif a == "upload_demo":
@@ -2238,9 +2278,11 @@ def handle(mst, a, g):
             return
         wp, period, _ = ingest(mst, fs[i], DEMO_SENDER)
         mst.data["demo_next"] = i + 1
-        if not wp:                  # 엔진이 직원을 못 읽은 파일 (예: 처음 보는 PDF)
-            mst.data["mails"].pop()
-            unread_file(mst, [fs[i]], DEMO_SENDER, f"[메일 도착] {DEMO_SENDER}에서 파일이 왔는데 ({os.path.basename(fs[i])}) 급여대장으로 읽지 못했어요.")
+        why = misplaced(mst, wp, period)
+        if why:                     # 직원을 못 읽었거나, 회사·귀속월을 정하지 못한 파일 (예: 제목 없는 PDF)
+            _drop_mail(mst, os.path.basename(fs[i]))
+            mst.data.pop("last_rev", None)
+            unread_file(mst, [fs[i]], DEMO_SENDER, f"[메일 도착] {DEMO_SENDER}에서 파일이 왔는데 ({os.path.basename(fs[i])}) {why}.")
             return
         rev = mst.data.pop("last_rev", None)
         if rev:

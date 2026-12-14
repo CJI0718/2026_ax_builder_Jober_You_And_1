@@ -142,6 +142,14 @@ def _where():
 app.jinja_env.globals["where_processed"] = _where
 
 
+def _ocr_blocked(path):
+    """스캔본 글자 인식이 막혔는지. 깨진 파일(열 수 없는 PDF 등)이면 화면이 멈추지 않게 False."""
+    try:
+        return any(str(c.value).startswith("OCR 불가") for g in RV._grids(path) for c in g.cells.values())
+    except Exception:
+        return False
+
+
 def _unread():
     """직원을 한 명도 못 읽은 파일과 이유 — 회사 고르기에 안 나타나므로 따로 알린다."""
     out = []
@@ -163,7 +171,7 @@ def _unread():
                 why = "AI 호출에 실패했어요" + (f" — {m.group(1).strip()}" if m else "")
         elif "AI 사용 상한" in log:
             why = "오늘 AI로 읽을 수 있는 파일 수를 다 썼어요"
-        elif any(str(c.value).startswith("OCR 불가") for g in RV._grids(STATE["paths"][k]) for c in g.cells.values()):
+        elif _ocr_blocked(STATE["paths"][k]):
             why = "스캔본·사진은 이 서버에서 읽을 수 없어요 (글자 인식은 Windows에서만 돼요)"
         else:
             why = "직원 표를 찾지 못했어요" + ("" if "LLM 보조" in log else " (AI 보조가 꺼져 있어요)")

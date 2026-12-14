@@ -345,3 +345,21 @@ def test_settings_fix_without_restart(boot):
     c.post("/m/say", data={"text": "연락처 바꾸고 싶어"})
     last = mobile.M().data["messages"][-1]
     assert last["link"]["href"].endswith("/m/settings")
+
+
+# ───────────────────────── 8) 노트북: 초기 설정 중 파일을 끌어다 놓아도 '직접 올리기'로 이어감
+
+def test_drop_files_during_setup(boot):
+    tmp, start = boot
+    run, mobile, c = start([D07])
+    c.get("/m")
+    _press(c, mobile, "네, 시작")                                   # 받는 방법을 고르기 전에 파일을 끌어다 놓음
+    home = c.get("/m").get_data(as_text=True)
+    assert 'id="mdrop"' in home and "끌어다 놓으면" in home
+    c.post("/m/upload", data={"file": [(open(D07, "rb"), os.path.basename(D07)), (open(D08, "rb"), os.path.basename(D08)),
+                                       (io.BytesIO(b"x"), "메모.txt")]}, content_type="multipart/form-data")
+    mst = mobile.M()
+    assert mst.data["stage"] == "contacts" and mst.profile["mail"] == "직접 올리기"
+    assert any("8월분" in m["text"] and "읽었어요" in m["text"] for m in mst.data["messages"])   # 가장 최근 달로 이어감
+    assert any("메모.txt" in m["text"] and "읽을 수 없는 형식" in m["text"] for m in mst.data["messages"])
+    assert len(mst.data["mails"]) == 2

@@ -218,3 +218,20 @@
 .mdel{border:0;background:none;font-size:16px;cursor:pointer}
 .mset-reset{margin-top:16px}
 .mpick{border-color:var(--fg);color:var(--fg);background:#fff}.mpick.on{background:var(--bg);font-weight:700;box-shadow:inset 0 0 0 1px var(--fg)}
+/* 노트북(사장님 웹): 같은 앱을 넓게 + 끌어다 놓기 */
+.mdrop,.mdrop-busy{position:fixed;inset:0;z-index:50;background:rgba(17,17,17,.45);display:flex;align-items:center;justify-content:center}
+.mdrop[hidden],.mdrop-busy[hidden]{display:none}
+.mdrop-box{background:#fff;border:3px dashed #111;border-radius:24px;padding:40px 48px;text-align:center;display:flex;flex-direction:column;gap:6px;font-size:18px}
+.mdrop-box span{font-size:14px;color:#666}
+.mdrop-busy .mdrop-box{border-style:solid}
+.mdrop-hint{display:none}
+@media (min-width: 900px) and (pointer: fine) {
+  .mbody{background:#e9eaee}
+  .mapp{max-width:880px;box-shadow:0 0 0 1px #dfe0e5,0 8px 40px rgba(0,0,0,.06)}
+  .mhome,.mchat{padding-left:32px;padding-right:32px}
+  .mdrop-hint{display:block;position:fixed;bottom:84px;left:50%;transform:translateX(-50%);background:#111;color:#fff;font-size:13px;padding:8px 16px;border-radius:999px;opacity:.85;pointer-events:none;z-index:4;white-space:nowrap}
+  .mhero{padding:28px 32px}
+  .mtodo,.mwait{padding:18px 22px}
+  .mpast{grid-template-columns:repeat(4,1fr)}
+  .mbubble{max-width:72%}
+}
