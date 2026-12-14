@@ -152,6 +152,7 @@ def measure(folder, data, path, spec, mode, fault):
         unsafe += bool(errors) and r.status == Status.CONFIRMED
     return dict(style=data.style, mode=mode, target=len(data.rows), read=len(res.records), exact=exact,
                 wrong_confirmed=unsafe, confirmed=sum(r.status == Status.CONFIRMED for r in res.records),
+                blocked=sum(any("근거가 서로 다름" in q for q in r.questions) for r in res.records),
                 errors=reasons, exceptions=res.errors, fault=fault if mode != "rule" else "-",
                 source=summary.get("solved_by", "rule"), file=path.name)
 

@@ -20,13 +20,69 @@ def _ym(y, m):
     return None
 
 
+_PERIOD_BEFORE = re.compile(r"귀속\s*(?:연월|년월|월)?\s*[:：]?\s*(20\d{2})(?:\s*[-./년]\s*|(?=\d{2}(?!\d)))(\d{1,2})(?!\d)")
+_PERIOD_AFTER = re.compile(r"(?<!\d)(20\d{2})\s*[-./년]\s*(\d{1,2})(?!\d)\s*월?\s*(?:분\s*)?귀속(?!\s*(?:년월|연월|월)?\s*(?:[:：]|20\d{2}))")
+_WORKPLACE = re.compile(r"(?:회사명|사업장명|상호)\s*[:：]\s*([^\]\|:：]+?)"
+                        r"(?=\s*(?:\]|\||$)|\s+(?:귀속|급여\s*귀속|임금|지급|작성|사업장명|회사명|상호|\[))")
+_FULL_DATE = r"20\d{2}(?:\d{4}|\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2})(?!\d)\s*일?"
+_PAY_BEFORE = re.compile(r"(?:임금\s*지급일자?|지급일자?|급여일)\s*[:：]?\s*(" + _FULL_DATE + r")")
+_PAY_AFTER = re.compile(r"(?<!\d)(" + _FULL_DATE + r")\s*지급(?![일액])")
+_NON_PERIOD = re.compile(
+    r"(?:지급일자?|급여일|작성일자?|출력일자?)\s*[:：]?\s*(?:" + _FULL_DATE + r"|20\d{2}\s*년\s*\d{1,2}\s*월)"
+    r"|(?<!\d)(?:" + _FULL_DATE + r"|20\d{2}\s*년\s*\d{1,2}\s*월)\s*(?:지급(?![일액대])|작성|출력)")
+_FIELD = re.compile(r"(?:사업장명|회사명|상호|(?:급여\s*)?귀속(?:연월|년월|월)?|(?:임금)?지급일자?|급여일|(?:금액\s*)?단위)\s*[:：]?")
+
+
+def title_fields(values):
+    """엑셀에서 이름 칸과 값 칸을 나란히 놓은 제목만 묶는다. 직원행과 열 헤더는 제외한다."""
+    if not 2 <= len(values) <= 14:
+        return None
+    parts = [v.strftime("%Y-%m-%d") if isinstance(v, dt.date) else str(v).strip() for v in values]
+    pairs = []
+    pos = 0
+    while pos < len(parts):
+        key = parts[pos]
+        if _FIELD.fullmatch(key) and pos + 1 < len(parts) and not _FIELD.fullmatch(parts[pos + 1]):
+            pairs.append(key.rstrip(":： ") + ": " + parts[pos + 1])
+            pos += 2
+        elif (m := re.match(r"^([^:：]+)[:：]\s*\S", key)) and _FIELD.fullmatch(m.group(1).strip()):
+            pairs.append(key)
+            pos += 1
+        else:
+            return None
+    return " | ".join(pairs)
+
+
+def _conflict(kind, matches):
+    return f"{kind} 근거가 서로 다름 — " + " / ".join(
+        f"{value} ({location})" for value, location in list(matches.items())[:3])
+
+
 def find_period(texts: list[tuple[str, str]], default_year=DEFAULT_YEAR):
     """texts: (출처 라벨, 문자열) 목록, 우선순위 높은 것 먼저.
 
     반환: (YYYY-MM | None, 근거 문장, 연도 추정 여부)
     """
-    year_hint = None
+    # 명시된 귀속 정보를 먼저 모은다. 작성일이나 '다음 달 지급' 시트명이 앞서도 뒤집지 않는다.
+    explicit = {}
     for label, t in texts:
+        if label == "파일명":
+            continue
+        for pat in (_PERIOD_BEFORE, _PERIOD_AFTER):
+            for m in pat.finditer(t):
+                ym = _ym(*m.groups())
+                if not ym:
+                    return None, f"귀속월 근거 확인 필요 — {label}: '{_clip(t)}'", False
+                explicit.setdefault(ym, f"{label}: '{_clip(t)}'")
+    if len(explicit) > 1:
+        return None, _conflict("귀속월", explicit), False
+    if explicit:
+        ym, loc = next(iter(explicit.items()))
+        return ym, loc, False
+    # '12월분 (2027. 1. 5 지급)'에서 2027년을 귀속연도로 빌려오지 않는다.
+    stripped = [(label, t, _NON_PERIOD.sub("", t)) for label, t in texts]
+    year_hint = None
+    for label, _, t in stripped:
         m = re.search(r"(20\d{2})\s*년", t) or re.search(r"(?<!\d)(20\d{2})(?!\d)", t)
         if m and year_hint is None:
             year_hint = (m.group(1), label)
@@ -37,11 +93,7 @@ def find_period(texts: list[tuple[str, str]], default_year=DEFAULT_YEAR):
         (r"(20\d{2})\s*년(?:도)?\s*(\d{1,2})\s*월", "연월"),
         (r"^(20\d{2})[./\-](\d{1,2})$", "연월"),
     ]
-    for label, t in texts:
-        # 귀속월을 못 찾았을 때 '지급일 2027년 1월 5일'이 귀속 1월로 들어가지 않게 한다.
-        period_text = re.sub(r"(?:지급일(?:자)?|급여일)\s*[:：]?\s*20\d{2}\s*년\s*\d{1,2}\s*월"
-                             r"(?:\s*\d{1,2}\s*일)?", "", t)
-        period_text = re.sub(r"20\d{2}\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일\s*지급", "", period_text)
+    for label, t, period_text in stripped:
         for p, kind in pats:
             m = re.search(p, period_text)
             if m:
@@ -95,8 +147,24 @@ def _ymd(y, m, d):
 
 
 def find_pay_date(texts, default_year=DEFAULT_YEAR):
-    pats = [r"(?:임금)?지급일\s*[:：]?\s*([^\]\|]+)", r"급여일\s*([^\]\|]+)", r"\(([^)]*지급[^)]*)\)",
-            r"\((20\d{2}\.\s*\d{1,2}\.\s*\d{1,2}[^)]*)"]
+    # 앞뒤의 명시된 지급일이 서로 다르면 먼저 나온 날짜로 발급하지 않는다.
+    explicit = {}
+    for label, t in texts:
+        for pat in (_PAY_BEFORE, _PAY_AFTER):
+            for m in pat.finditer(t):
+                date, _, _ = parse_date(m.group(1), default_year)
+                if not date:
+                    return None, f"임금지급일 근거 확인 필요 — {label}: '{_clip(t)}'"
+                explicit.setdefault(date, f"{label}: '{_clip(t)}'")
+    if len(explicit) > 1:
+        return None, _conflict("임금지급일", explicit)
+    if explicit:
+        return next(iter(explicit.items()))
+    # 연도가 생략된 월/일만 별도로 읽는다. '지급일 미정 작성일 2026.12.01'은 지급일이 없다.
+    slash = r"\d{1,2}\s*/\s*\d{1,2}(?!\d)(?:\s*/\s*20\d{2}|\s*\(.\))?"
+    pats = [r"(?:지급일자?|급여일)\s*[:：]?\s*\(?(" + slash + r")",
+            r"(?<![\d/])(" + slash + r")\s*지급(?![일액])",
+            r"\((20\d{2}\.\s*\d{1,2}\.\s*\d{1,2})\s*\)"]
     for label, t in texts:
         for p in pats:
             m = re.search(p, t)
@@ -137,10 +205,15 @@ def find_unit(texts):
 
 
 def find_workplace(texts, fname):
+    explicit = {}
     for label, t in texts:
-        m = re.search(r"(?:회사명|사업장명|상호)\s*[:：]\s*([^\]\|:：]+?)(?:\s+(?:귀속|임금|지급|작성|\[)|$)", t)
-        if m and m.group(1).strip():
-            return m.group(1).strip(), f"{label}: '{_clip(t)}'"
+        for m in _WORKPLACE.finditer(t):
+            if m.group(1).strip():
+                explicit.setdefault(m.group(1).strip(), f"{label}: '{_clip(t)}'")
+    if len(explicit) > 1:
+        return "(사업장명 확인 필요)", _conflict("사업장명", explicit)
+    if explicit:
+        return next(iter(explicit.items()))
     for label, t in texts:
         m = re.match(r"^\s*([^\d\s(\[]{2,}(?:\s[^\d\s(\[]{1,6}점)?)\s+(?:20\d{2}|\d{1,2}월|급여)", t)
         if m and not re.search(r"급여|임금|명세", m.group(1)):

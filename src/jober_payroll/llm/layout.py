@@ -218,7 +218,7 @@ def _unique_labels(fields):
         f["_label"] = lab if seen[lab] == 1 else f"{lab} #{seen[lab]}"
 
 
-_CTX_WORDS = re.compile(r"귀속|지급일|사업장|회사명|단위\s*[:：]")
+_CTX_WORDS = re.compile(r"귀속|지급일|급여일|사업장|회사명|상호|단위\s*[:：]")
 
 
 def flatten(g: Grid, spec: dict, vid: str | None = None) -> Grid:
@@ -230,11 +230,17 @@ def flatten(g: Grid, spec: dict, vid: str | None = None) -> Grid:
     # 여러 칸짜리 헤더 줄은 넣지 않는다 — 넣으면 규칙 엔진이 그 줄을 헤더로 잡을 수 있다.
     starts = _starts(g, spec, vid)
     first = starts[0] if starts else spec["first_data_row"]
-    titles = [str(v[0][1]) for v in (g.row_values(rr) for rr in range(1, first))
-              if len(v) == 1 and isinstance(v[0][1], str)]
-    # 여러 칸짜리 줄이라도 '귀속연월 : …'·'지급일자 : …'처럼 이름과 값이 한 칸에 있는 것은 옮긴다
-    titles += [v for rr in range(1, first) if len(g.row_values(rr)) > 1 for _, v in g.row_values(rr)
-               if isinstance(v, str) and (":" in v or "：" in v) and len(v) <= 80 and _CTX_WORDS.search(v)]
+    from ..context import title_fields
+    titles = []
+    for rr in range(1, first):
+        values = [v for _, v in g.row_values(rr)]
+        if len(values) == 1 and isinstance(values[0], str):
+            titles.append(values[0])
+        elif fields_text := title_fields(values):
+            titles.append(fields_text)
+        else:
+            titles += [v for v in values if isinstance(v, str) and (":" in v or "：" in v)
+                       and len(v) <= 80 and _CTX_WORDS.search(v)]
     # 배치표에 없는 단위 각주도 옮긴다. 각주 위치와 관계없이 표 전체가 같은 배율이어야 한다.
     titles += [str(v).strip() for rr in range(first, g.nrows + 1) for _, v in g.row_values(rr)
                if isinstance(v, str) and v.lstrip().startswith("※") and "단위" in v]

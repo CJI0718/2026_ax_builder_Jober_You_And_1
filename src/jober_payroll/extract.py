@@ -21,7 +21,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from . import attendance, headers as H
 from .context import (DEFAULT_YEAR, UNIT_LABELS, find_pay_date, find_period, find_unit,
-                      find_workplace, parse_date)
+                      find_workplace, parse_date, title_fields)
 from .grid import Grid, source_grids
 from .normalize import parse_amount, parse_hours
 from .schema import (Amount, Employee, IncomeType, ItemKind, LineItem,
@@ -316,7 +316,8 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
         first = next(r for r in range(1, orig.nrows + 1) if H.lookup(orig.get(r, lc)))
     else:
         first = hdr_rows[0]
-    top = [(f"제목({orig.sheet} {r}행)", _row_text(orig, r)) for r in range(1, first) if _row_text(orig, r)]
+    top = [(f"제목({orig.sheet} {r}행)", title_fields([v for _, v in orig.row_values(r)]) or _row_text(orig, r))
+           for r in range(1, first) if orig.row_values(r)]
     foot = []
     for r in range(1, orig.nrows + 1):
         t = _row_text(orig, r)
@@ -339,10 +340,21 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
             else:
                 kept.append(h)
         hdr_rows = kept
+    first_block = []
     for i, h in enumerate(hdr_rows):
         end = (hdr_rows[i + 1] - 1) if i + 1 < len(hdr_rows) else g.nrows
         block = [] if g.transposed else _block_title(g, h, hdr_rows[i - 1] if i else 0)
-        _parse_table(g, h, end, block, top, foot, res, year, skip=frozenset(x for x in repeats if h < x <= end),
+        scoped_top = top
+        if i == 0:
+            first_block = block
+        elif block and first_block:
+            # 한 시트에 월별 표가 여럿이면 첫 표 바로 위의 월·지급일은 그 표에서만 쓴다.
+            # 별도 행에 있는 공통 사업장명이나 단위는 다음 표에도 필요하다.
+            old, now = find_period(first_block, year)[0], find_period(block, year)[0]
+            if old and now and old != now:
+                dated = {t for loc, t in first_block if find_period([(loc, t)], year)[0] or find_pay_date([(loc, t)], year)[0]}
+                scoped_top = [(loc, t) for loc, t in top if t not in dated]
+        _parse_table(g, h, end, block, scoped_top, foot, res, year, skip=frozenset(x for x in repeats if h < x <= end),
                      leading=g.transposed and len(hdr_rows) == 1 and h > 1)
 
 
@@ -426,7 +438,7 @@ def _looks_card(g):
 
 
 def _block_title(g, h, prev_h):
-    """헤더 바로 위의 한 칸짜리 글자 줄 (예: '[2] 시간강사 강사료', '11월분 (2026. 12. 10 지급)').
+    """헤더 바로 위의 제목 및 이름·값 쌍 (예: '[2] 시간강사 강사료', '11월분 (2026. 12. 10 지급)').
     빈 줄을 만나면 멈춘다 (빈 줄 위는 시트 제목)."""
     out = []
     r = h - 1
@@ -434,6 +446,10 @@ def _block_title(g, h, prev_h):
         vals = g.row_values(r)
         if not vals:
             break
+        if title := title_fields([v for _, v in vals]):
+            out.insert(0, (f"블록 제목({g.sheet} {r}행)", title))
+            r -= 1
+            continue
         if len(vals) == 1 and isinstance(vals[0][1], str) and not _is_total(vals[0][1]):
             if _PAGE_NO_RE.fullmatch(vals[0][1].strip()):   # '- 2 -', '2/3', 'p.2' 같은 쪽 번호는 제목이 아님
                 r -= 1

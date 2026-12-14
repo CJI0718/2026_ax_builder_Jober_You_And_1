@@ -332,13 +332,16 @@ def judge(rec: PayrollRecord, same_name_count: int = 1):
     if rec.period and not calendar_date(rec.period + "-01"):
         rec.questions.append("귀속월 근거 확인 필요 — 달력에 없는 귀속월")
     elif not rec.period:
-        rec.questions.append("귀속월 근거가 원본에 없음")
+        rec.questions.append(rec.period_source if (rec.period_source or "").startswith("귀속월 근거")
+                             else "귀속월 근거가 원본에 없음")
     if rec.pay_date and not calendar_date(rec.pay_date):
         rec.questions.append("임금지급일 근거 확인 필요 — 달력에 없는 날짜")
     elif not rec.pay_date:
-        rec.questions.append("임금지급일 근거가 원본에 없음 (법정 기재사항 2)")
+        rec.questions.append(rec.pay_date_source if (rec.pay_date_source or "").startswith("임금지급일 근거")
+                             else "임금지급일 근거가 원본에 없음 (법정 기재사항 2)")
     if rec.workplace_source == "" or rec.workplace.startswith("("):
-        rec.questions.append("사업장명 근거가 원본에 없음 — 담당자가 지정 필요")
+        rec.questions.append(rec.workplace_source if (rec.workplace_source or "").startswith("사업장명 근거")
+                             else "사업장명 근거가 원본에 없음 — 담당자가 지정 필요")
     for i in rec.deduction_items():
         if i.amount.value is not None and i.amount.value < 0:
             rec.questions.append(f"{i.name_raw}이(가) 음수({won(i.amount.value)}) — 연말정산·중도정산 환급인지 확인")
