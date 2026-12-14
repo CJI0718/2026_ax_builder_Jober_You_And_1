@@ -1969,7 +1969,7 @@ def _save_roster_files(mst, files):
 def roster_from_file(mst, path, fname):
     P = mst.profile
     wp = P.get("company")
-    rows, how = RF.read(path, workplace=wp)
+    rows, how = RF.read(path, workplace=wp, period=current_period(mst))
     direct = {"href": url_for("mobile.roster_page"), "label": "번호 확인 · 직접 고치기"}
     if not rows:
         mst.say(f"‘{fname}’에서 직원 명단을 읽지 못했어요. {how}", kind="roster", link=direct)
@@ -3716,7 +3716,8 @@ def roster_page():
         rows = suggested + rows
     preview = False
     if request.method == "POST" and request.form.get("do") == "import":
-        imported, err = desk_roster.import_rows(request.files.get("roster"), P.get("company"), period or None)
+        imported, err = desk_roster.import_rows(request.files.get("roster"), P.get("company"),
+                                                period or current_period(mst))
         if not err:
             rows = imported
             preview = True
@@ -3734,10 +3735,13 @@ def roster_page():
         new = [{"name": n.strip(), "birth": delivery.normalize_birth(b), "phone": ph.strip(), "emp_no": emp.strip()}
                for n, b, ph, emp in zip(f.getlist("name"), f.getlist("birth"), f.getlist("phone"), employees) if n.strip()]
         bad = [r["name"] for r in new if r["phone"] and not delivery.target(None, "카카오 알림톡", r["phone"])]
+        bad_birth = [r["name"] for r in new if r["birth"] and not R.valid_birth(r["birth"], period)]
         duplicates = delivery.duplicate_targets({i: r["phone"] for i, r in enumerate(new)}, "카카오 알림톡")
         rows = new
         if len({(r["name"], r["birth"], r["emp_no"]) for r in new}) < len(new):
             err = "명부에 같은 직원이 두 번 있어요. 생년월일과 사번을 확인해 주세요."
+        elif bad_birth:
+            err = f"{', '.join(bad_birth[:8])} 님의 생년월일을 확인해 주세요. YYYY-MM-DD 형식으로 입력해 주세요."
         elif bad:
             err = f"휴대폰 번호를 확인해 주세요: {', '.join(bad)}"
         elif duplicates:

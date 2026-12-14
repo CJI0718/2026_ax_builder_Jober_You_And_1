@@ -62,7 +62,7 @@ def target(rec, channel, value=""):
     if not value:
         return f"가상 · 010-****-{int(token, 16) % 10000:04d}"
     phone = _phone(value)
-    if not re.fullmatch(r"01[016789][0-9]{7,8}", phone):
+    if not re.fullmatch(r"010[0-9]{8}|01[16789][0-9]{7,8}", phone):
         return None
     return ("시연 · " if value.endswith("(시연용)") else "") + phone[:3] + "-****-" + phone[-4:]
 
@@ -137,51 +137,7 @@ def roster_phone(rec, roster):
 
 
 def read_roster(path, *, workplace=None, period=None):
-    """첫 시트 명부를 미리보기용으로 읽는다. 급여대장 엔진·AI에 전송하지 않는다."""
-    from .grid import load
-    from .headers import norm, secondary_qualifier
-    g = next((sheet for sheet in load(path) if not sheet.hidden_sheet), None)
-    if g is None:
-        raise ValueError("직원 명부 시트를 표시하고 다시 올려 주세요.")
-    aliases = {"name": ("성명", "이름", "직원명", "사원명"), "emp_no": ("사번", "사원번호", "사원코드"),
-               "birth": ("생년월일", "생일"), "phone": ("휴대폰", "휴대폰번호", "휴대전화", "휴대전화번호", "전화번호", "연락처")}
-    scope = {}
-    if workplace:
-        aliases["workplace"] = ("사업장명", "사업장", "회사명", "회사")
-        scope["workplace"] = (workplace, "사업장")
-    if period:
-        aliases["period"] = ("귀속월", "급여귀속월")
-        scope["period"] = (period, "귀속월")
-    def usable(label, names):
-        if norm(label) not in names:
-            return False
-        # norm()은 괄호를 지우므로 '연락처(비상)'까지 본인 번호가 될 수 있다.
-        raw = re.sub(r"[\s·:：_()（）\[\]./\u200b\u2060\ufeff-]", "", str(label)).lower()
-        return not any(secondary_qualifier(raw[len(name):]) for name in names if raw.startswith(name))
-
-    for row in range(1, min(g.nrows, 12) + 1):
-        if row in g.hidden_rows:
-            continue
-        cols = {key: [c for c, v in g.row_values(row) if c not in g.hidden_cols and usable(v, names)]
-                for key, names in aliases.items()}
-        if not (cols["name"] and cols["phone"] and (cols["birth"] or cols["emp_no"])):
-            continue
-        if any(len(ids) > 1 for ids in cols.values()):
-            raise ValueError("같은 종류의 열이 둘 이상이에요. 이름·생년월일·사번·휴대폰을 각각 한 열만 남겨 주세요.")
-        rows = []
-        for r in range(row + 1, g.nrows + 1):
-            if r in g.hidden_rows:
-                continue
-            item = {key: str(g.get(r, ids[0]) or "").strip() if ids else "" for key, ids in cols.items()}
-            if not item["name"]:
-                continue
-            for key, (expected, label) in scope.items():
-                value = item.pop(key)
-                if cols[key] and value != expected:
-                    raise ValueError(f"명부의 {r}행 {label}이 맞지 않거나 비어 있어요. 선택한 {label}만 남겨 주세요.")
-            if cols["birth"]:
-                item["birth"] = normalize_birth(g.get(r, cols["birth"][0]))
-            rows.append(item)
-        if rows:
-            return rows
-    raise ValueError("첫 시트에서 이름·휴대폰과 생년월일 또는 사번이 있는 명부를 찾지 못했어요.")
+    """표의 출처를 확인한 뒤 PC 대조에 필요한 필드만 반환한다."""
+    from .roster import read_table
+    rows, _ = read_table(path, workplace, period, strict=True)
+    return [{k: row[k] or "" for k in ("name", "birth", "emp_no", "phone")} for row in rows]

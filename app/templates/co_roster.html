@@ -6,7 +6,7 @@
 {% if not n %}
 <section class="card roster-intro">
   <h2>이번 달 명부를 준비해 주세요</h2>
-  <p>첫 번째 표시 시트에 <b>이름, 휴대폰, 생년월일 또는 사번</b>이 있어야 해요. 한 회사의 가상 명부만 올려 주세요.</p>
+  <p>한 회사의 명부 시트 한 장에 <b>이름, 본인 휴대폰, 생년월일 또는 사번</b>을 넣어 주세요. 가상 번호만 사용하세요.</p>
   <p class="small muted">양식에는 이번 달 급여 대상 {{ rows|length }}명의 이름과 식별 정보가 들어 있어요. 연두색 칸에 가상 번호를 채우세요.</p>
   <div class="actions">
     <a class="btn ghost" href="{{ url_for('roster_template', wp=wp, period=period) }}">엑셀 양식 받기 ↓</a>

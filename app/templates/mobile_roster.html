@@ -15,14 +15,16 @@
     {% if err %}<div class="mnote merr" role="alert">{{ err }}</div>{% endif %}
     <details class="mwhy" {% if not rows %}open{% endif %}>
       <summary>엑셀·CSV 명부 가져오기</summary>
-      <p class="small">첫 시트에 이름, 휴대폰, 생년월일 또는 사번을 넣어 주세요. 번호의 앞자리 0이 유지되도록 문자로 저장해 주세요.</p>
+      <p class="small">한 회사의 명부 시트 한 장에 이름, 본인 휴대폰, 생년월일 또는 사번을 넣어 주세요. 번호 앞의 0이 남도록 문자로 저장해 주세요.</p>
       <form method="post" enctype="multipart/form-data">
         <input type="hidden" name="do" value="import">
         <input type="file" name="roster" aria-label="명부 파일 선택" accept=".xlsx,.xls,.csv" required>
         <button class="chip">미리보기</button>
       </form>
     </details>
-    {% if preview %}<div class="mnote" role="status">{{ rows|length }}행을 읽었어요. 저장하면 기존 명부를 아래 내용으로 교체해요. <a href="{{ request.full_path }}">취소</a></div>{% endif %}
+    {% if preview %}<div class="mnote" role="status">{{ rows|length }}행을 읽었어요. 저장하면 기존 명부 {{ m.profile.roster|length }}명을 아래 내용으로 교체해요. <a href="{{ request.full_path }}">취소</a>
+      {% set blank = rows|rejectattr('phone')|list|length %}{% if blank %}<p><b>{{ blank }}명은 번호 확인이 필요해요.</b> 번호가 비어 있거나 생년월일·번호를 읽을 수 없는 줄은 전화번호 칸을 비워 두었어요.</p>{% endif %}
+    </div>{% endif %}
     {% if suggested %}<div class="mnote" role="status">이달 대장에서 명부에 없는 직원 {{ suggested|length }}명을 위에 넣었어요. 인적 사항을 확인하고 번호를 채운 다음 저장해 주세요.</div>{% endif %}
     {% if suggested and suggested[0].demo_number %}
     <button type="button" class="chip" id="fill-new">신입 {{ suggested|length }}명 시연용 번호 채우기</button>
