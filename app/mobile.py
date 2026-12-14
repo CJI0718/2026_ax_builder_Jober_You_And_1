@@ -647,6 +647,7 @@ def company_recs(wp, period):
 def review_period(mst, wp, period, fresh_mail=True):
     """이번 달 상태를 보고 다음 말을 고른다: 전원 확정 → 예약, 아니면 질문."""
     recs = company_recs(wp, period)
+    mst.data.setdefault("read_sig", {})[period] = _read_sig(recs)
     if not recs:
         mst.say(f"{month_label(period)} 급여대장에서 직원을 찾지 못했어요. 파일을 확인해 주세요.")
         return
@@ -1193,6 +1194,30 @@ def refresh_alerts(mst, wp, p, ping=True):
     return items
 
 
+def _realert_if_reread(mst):
+    """엔진이 파일을 다시 읽었으면(앱 재시작·엔진 수정) '평소와 다른 점'을 새 결과로 다시 본다.
+    옛 읽기로 만든 경고(예: 못 읽은 사번)가 남지 않게. 확인한 것은 확인한 채로, 알림톡(모의)은 다시 안 보냄."""
+    stamp = R.STATE.get("processed_at")
+    wp = mst.profile.get("company")
+    if not wp or not stamp or mst.data.get("alerts_read_at") == stamp or mst.stage != "ready":
+        return
+    for p in list(mst.data.get("alerts", {})):
+        refresh_alerts(mst, wp, p, ping=False)
+    sigs = mst.data.setdefault("read_sig", {})
+    for p in sorted({m["period"] for m in mst.data.get("mails", []) if m.get("company") == wp and m.get("period")}):
+        if p in mst.data.get("sent", {}) or sigs.get(p) == _read_sig(company_recs(wp, p)):
+            continue                     # 이미 보낸 달은 수정본 흐름으로만, 결과가 같으면 조용히
+        mst.say(f"{month_label(p)} 급여대장을 다시 읽었더니 결과가 바뀌었어요 (읽는 방식이 나아졌어요). 다시 볼게요.")
+        review_period(mst, wp, p, fresh_mail=False)
+    mst.data["alerts_read_at"] = stamp
+    mst.save()
+
+
+def _read_sig(recs):
+    """한 달 읽기 결과의 지문: 누가·확정/보류·실지급. 엔진이 다시 읽어 이게 바뀌면 그달을 다시 본다."""
+    return sorted([r.record_id, r.status.value, str(r.net.value) if r.net and r.net.value is not None else ""] for _, r in recs)
+
+
 def open_alerts(mst, p):
     return [x for x in mst.data.get("alerts", {}).get(p, {}).get("items", []) if x["state"] != "ok"]
 
@@ -1539,6 +1564,7 @@ def home():
     if mst.data.get("reserved") and fire_reservations(mst) is not None:   # 사람이 예약한 시각이 지났으면 그때 보냄
         mst.save()
     auto_check(mst, OPEN_GAP_MIN, "앱 열 때")                # 실제 메일 연결: 마지막 확인이 10분 넘었으면 새 메일 확인
+    _realert_if_reread(mst)
     demo_left = len(demo_files()) - mst.data["demo_next"]
     view = "chat" if mst.stage != "ready" or request.args.get("v") == "chat" else "home"
     bl = blocks(mst)

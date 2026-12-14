@@ -528,6 +528,12 @@ def _columns(g, h):
                 cont[c] = _coldef(v, None)
         else:
             layout, start = "가로표", h + 1
+    label_row = h if layout == "2단헤더" else h - 1
+    if label_row >= 1 and not g.transposed:
+        for c in list(cols):
+            above = g.get(label_row, c)
+            if isinstance(above, str) and H.norm(above) in H.PREV_MONTH_LABELS:
+                cols[c] = (H.INFO, None, f"{above} {cols[c][2]}")     # 지난달 값: 표시만, 이번 달 계산·검산에 안 씀
     if g.transposed:
         layout = "전치형"
         for c, d in cols.items():
@@ -552,7 +558,17 @@ def _row_has_money(g, r):
 
 
 def _coldef(raw, group):
+    if group in (H.PAY, H.DED) and H.norm(raw) in H.GROUP_TOTAL_WORDS:      # 지급 묶음의 '합계' = 지급총액, 공제 묶음 = 공제총액
+        return (H.GROSS, "지급총액", str(raw)) if group == H.PAY else (H.DEDTOT, "공제총액", str(raw))
     hit = H.lookup(raw)
+    if group == H.PAY and (not hit or hit[0] == H.ATT):
+        # 지급 묶음 아래 짧은 이름: '연장'(→ 연장시간으로 읽히던 것)·'기본'은 금액 열이다 — '수당'·'급'을 붙여 사전에 있으면 그 항목
+        for suf in ("수당", "급"):
+            h2 = H.lookup(str(raw).strip() + suf)
+            if h2 and h2[0] == H.PAY:
+                return (H.PAY, h2[1], str(raw))
+        if hit:                                   # 지급 묶음 안의 근태 이름인데 수당 이름이 없으면 묶음을 믿고 지급 항목(이름 미정)
+            return (H.PAY, None, str(raw))
     if hit:
         role, std = hit
         if group == H.DED and role == H.PAY:  # 그룹이 공제인데 지급 이름이면 그룹을 믿는다

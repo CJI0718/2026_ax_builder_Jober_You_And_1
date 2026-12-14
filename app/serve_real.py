@@ -10,7 +10,8 @@
 - 메일은 앱이 켜져 있는 동안 30분마다 + 앱을 열 때 확인 (JOBER_MAIL_POLL_MIN 으로 조정). 읽기만 한다.
 - Google 로그인은 구글 콘솔에 등록한 돌아올 주소(기본 http://localhost:5000/m/mail/google/callback)와
   포트가 같아야 해서 기본 포트가 5000이다. 브라우저 주소도 127.0.0.1 이 아니라 localhost 로 연다.
-- AI 보조(표 배치 해석)는 JOBER_LLM=1 과 OPENAI_API_KEY 가 .env 에 있을 때만 켜진다. 없으면 규칙 엔진만.
+- AI 보조(표 배치 해석, 2026-12-15부터 항상 켬 — docs/05)는 JOBER_LLM=1 과 키(OPENAI_API_KEY 또는
+  JOBER_LLM_ENV_FILE 이 가리키는 .env)가 있을 때 켜진다. 순서는 cascade: Decisions API → 못 읽으면 GPT.
 """
 import os
 import sys
@@ -43,8 +44,14 @@ def _to_app():
 
 
 if __name__ == "__main__":
-    from jober_payroll.llm.config import _env
+    from jober_payroll.llm import config as LC
     PORT = int(os.environ.get("PORT", "5000"))
-    ai = "켜짐" if _env("JOBER_LLM", "") == "1" and _env("OPENAI_API_KEY", "") else "꺼짐 (규칙 엔진만)"
+    try:
+        LC._key()                                  # 키가 있는지만 본다 (값은 출력하지 않음)
+        has_key = True
+    except RuntimeError:
+        has_key = False
+    ai = (f"켜짐 ({LC._env('JOBER_LLM_MODE', 'cascade')})" if LC.enabled() and has_key
+          else "꺼짐 — 키 없음" if LC.enabled() else "꺼짐 (규칙 엔진만)")
     print(f"실사용 모드: http://localhost:{PORT}/m  (상태 폴더 {state} · AI 보조 {ai} · 알림톡 실제 전송 없음)", flush=True)
     run.app.run(host="127.0.0.1", port=PORT)
