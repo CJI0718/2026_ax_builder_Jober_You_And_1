@@ -269,5 +269,12 @@ def run_agent(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
             run.stop += " → 시도 중 최선 사용"
     if run.final_spec:
         run.final_eval = L.evaluate(run.final_spec, tools.views, year)
+        # 제출 직전 열을 잃거나 시작 행을 잘못 옮긴 경우, 이미 시험한 더 온전한 후보를 보존한다.
+        # 동점이면 모델이 항목명 등을 수정한 최종안을 존중한다.
+        best = run.best()
+        if (best and rank(best["eval"]) > rank(run.final_eval)
+                and not best["eval"].get("errors") and not best["eval"].get("unread_money_rows")):
+            run.final_spec, run.final_eval = best["spec"], best["eval"]
+            run.stop += " → 검산이 더 나은 시도 사용"
     run.seconds = time.time() - t0
     return run

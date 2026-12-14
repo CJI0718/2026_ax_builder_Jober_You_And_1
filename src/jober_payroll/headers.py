@@ -28,6 +28,9 @@ def _add(role: str, std: str, *names: str):
 
 def norm(text) -> str:
     s = str(text or "")
+    s = re.sub(r"[\u200b\u2060\ufeff]", "", s)
+    # [천원]·[만원]을 원으로 취급하지 않도록 명시적인 원화 표기만 제거한다.
+    s = re.sub(r"\[\s*(?:원|KRW|₩)\s*\]\s*$", "", s, flags=re.I)
     s = re.sub(r"\(.*?\)", "", s)          # 소득세(3%) → 소득세
     s = re.sub(r"[\s\n\r·:.]", "", s)
     return s.lower()

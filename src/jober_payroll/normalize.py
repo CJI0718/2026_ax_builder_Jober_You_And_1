@@ -35,13 +35,15 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
         return Parsed(None, "invalid", "불리언")
     if isinstance(raw, (int, float, Decimal)):
         d = Decimal(str(raw))
-        if isinstance(raw, float):
+        if not d.is_finite():
+            return Parsed(None, "invalid", "유한한 금액이 아님")
+        if isinstance(raw, float) and d.adjusted() < 27:
             q = d.quantize(Decimal(1))
             if q != d and abs(q - d) < FLOAT_NOISE:
                 return Parsed(_scale(q, unit_multiplier), "number", f"부동소수 오차 보정 {d}→{q}")
         return Parsed(_scale(d, unit_multiplier), "number")
 
-    s = str(raw).strip()
+    s = re.sub(r"[\u200b\u2060\ufeff]", "", str(raw)).strip()
     if s == "":
         return Parsed(None, "blank", "빈칸")
     if s in DASHES:
@@ -75,6 +77,12 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
     if s.startswith("₩"):
         s = s[1:].strip()
         note.append("'₩' 제거")
+    elif re.match(r"^KRW\s*(?=[+\-\d])", s, re.I):
+        s = s[3:].strip()
+        note.append("'KRW' 제거")
+    elif re.search(r"(?<=\d)\s*KRW$", s, re.I):
+        s = s[:-3].strip()
+        note.append("'KRW' 제거")
     s = s.replace(" ", "")
 
     if not _NUM_RE.match(s):

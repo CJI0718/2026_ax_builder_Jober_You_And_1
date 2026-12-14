@@ -69,13 +69,15 @@ def validate(spec: dict, views: dict) -> list[str]:
     if odd:         # 없는 이름을 조용히 무시하면 모델이 이름을 바꿔 가며 호출을 낭비한다 (팀원 시험 08)
         errs.append(f"모르는 키 {odd[:5]} — 쓸 수 있는 키는 {list(SPEC_KEYS)}. 직원 시작 행이 불규칙하면 start_rows")
     vs = spec.get("views") or []
-    if not vs or not isinstance(vs, list):
-        errs.append("views: 보기 id 목록이 필요")
+    if not vs or not isinstance(vs, list) or not all(isinstance(v, str) for v in vs):
+        return errs + ["views: 보기 id 목록이 필요"]
+    if len(set(vs)) != len(vs):
+        errs.append("views: 같은 보기를 두 번 읽을 수 없음")
     for v in vs:
         if v not in views:
             errs.append(f"views: 없는 보기 '{v}'")
     h = spec.get("block_height")
-    if not isinstance(h, int) or not 1 <= h <= MAX_BLOCK:
+    if type(h) is not int or not 1 <= h <= MAX_BLOCK:
         errs.append(f"block_height: 1~{MAX_BLOCK} 정수")
     sr = spec.get("start_rows")
     if sr:
@@ -84,13 +86,19 @@ def validate(spec: dict, views: dict) -> list[str]:
         if not isinstance(sr, dict) or set(sr) != set(vs) or not all(
                 isinstance(x, list) and x and all(type(r) is int and r >= 1 for r in x) for x in sr.values()):
             errs.append('start_rows: {"보기id": [행, ...]} 형식이고 views의 모든 보기가 있어야 함')
-    elif not isinstance(spec.get("first_data_row"), int) or spec["first_data_row"] < 1:
+        elif any(v in views and max(rows) > views[v].nrows for v, rows in sr.items()):
+            errs.append("start_rows: 보기의 마지막 행을 넘은 시작 행이 있음")
+    elif type(spec.get("first_data_row")) is not int or spec["first_data_row"] < 1:
         errs.append("first_data_row: 1 이상 정수 (또는 start_rows)")
+    elif vs and all(v in views and spec["first_data_row"] > views[v].nrows for v in vs):
+        errs.append("first_data_row: 보기의 마지막 행을 넘음")
+    if spec.get("context") is not None and (not isinstance(spec["context"], list)
+                                             or not all(isinstance(t, str) for t in spec["context"])):
+        errs.append("context: 제목·단위 글자 목록이 필요")
     fields = spec.get("fields") or []
-    if not fields:
-        errs.append("fields: 비어 있음")
+    if not fields or not isinstance(fields, list):
+        return errs + ["fields: 비어 있지 않은 칸 목록이 필요"]
     names = 0
-    labels = set()
     for i, f in enumerate(fields):
         if not isinstance(f, dict):
             errs.append(f"fields[{i}]: 객체여야 함"); continue
@@ -100,13 +108,16 @@ def validate(spec: dict, views: dict) -> list[str]:
             errs.append(f"fields[{i}]: 모르는 키 {odd[:5]} — 쓸 수 있는 키는 {list(FIELD_KEYS)}")
         if f.get("part") is not None and (type(f["part"]) is not int or not 0 <= f["part"] <= 9):
             errs.append(f"fields[{i}]: part는 0부터 시작하는 정수")
-        if role not in ROLES:
+        if not isinstance(role, str) or role not in ROLES:
             errs.append(f"fields[{i}]: role '{role}'은(는) {sorted(ROLES)} 중 하나")
-        if not isinstance(f.get("dr"), int) or (isinstance(h, int) and not 0 <= f["dr"] < h):
+        if type(f.get("dr")) is not int or (isinstance(h, int) and not 0 <= f["dr"] < h):
             errs.append(f"fields[{i}]: dr은 0~block_height-1")
-        if not isinstance(f.get("c"), int) or f["c"] < 1:
+        if type(f.get("c")) is not int or f["c"] < 1:
             errs.append(f"fields[{i}]: c는 1 이상 열 번호")
         std = f.get("std")
+        if std is not None and not isinstance(std, str):
+            errs.append(f"fields[{i}]: std는 표준명 또는 null")
+            continue
         if role in ("pay", "ded") and std and std not in BY_CODE:
             errs.append(f"fields[{i}]: std '{std}'는 표준 항목에 없음 (모르면 null)")
         if role in ("pay", "ded") and std in BY_CODE:
@@ -120,14 +131,13 @@ def validate(spec: dict, views: dict) -> list[str]:
         lab = str(f.get("label") or "").strip()
         if not lab:
             errs.append(f"fields[{i}]: label(원본 헤더 글자)이 필요")
-        labels.add(lab)
     # 검산 합계로는 못 잡는 '이름 연결' 실수를 형식 검사에서 막는다 (1차 실측: 정산 열을 본 항목으로 연결)
     stds = {}
     for i, f in enumerate(fields):
         if not isinstance(f, dict):
             continue
         std, lab = f.get("std"), str(f.get("label") or "")
-        if f.get("role") in ("pay", "ded") and std:
+        if f.get("role") in ("pay", "ded") and isinstance(std, str) and std:
             if "정산" in lab.replace(" ", "") and std not in SETTLE_STD:
                 errs.append(f"fields[{i}]: '{lab}'는 정산 열 — std는 {sorted(SETTLE_STD)} 또는 null")
             stds.setdefault(std, []).append(lab)
@@ -200,8 +210,9 @@ def flatten(g: Grid, spec: dict, vid: str | None = None) -> Grid:
     hdr = r
     for i, f in enumerate(fields, 1):
         out.cells[(hdr, i)] = Cell(f["_label"], _ctx_ref(g, f["label"]))
-    out.money_blocks = out.total_blocks = 0
-    out.unread = []                # 금액이 있는데 어느 직원 블록에도 안 들어간 행 (start_rows를 쓸 때)
+    out.unread = list(_earlier_rows(g, fields, first, spec["block_height"]))
+    out.money_blocks = len(out.unread)
+    out.total_blocks = 0
     for top, H_ in _blocks(g, spec, starts):      # 마지막 블록은 짧아도 읽는다 (끝의 구분 빈 줄이 없는 경우, 6차 실측 C3)
         if _has_money(g, top, H_):
             out.money_blocks += 1
@@ -298,7 +309,22 @@ def _pick(cell, f):
 
 def _has_money(g, top, h):
     from ..normalize import parse_amount
-    return any((parse_amount(v).value or 0) >= 1000 for rr in range(top, min(top + h, g.nrows + 1)) for _, v in g.row_values(rr))
+    return any(abs(parse_amount(v).value or 0) >= 1000 for rr in range(top, min(top + h, g.nrows + 1)) for _, v in g.row_values(rr))
+
+
+def _earlier_rows(g, fields, first, h):
+    """첫 직원보다 위에 이름과 복수의 금액이 같은 배치로 있는지 확인. 제목의 연도만으로는 잡지 않는다."""
+    from ..normalize import parse_amount
+    name = next(f for f in fields if f["role"] == "id" and f.get("std") == "성명")
+    money = [f for f in fields if f["role"] in MONEY]
+    for top in range(1, first - h + 1):
+        value = g.get(top + name["dr"], name["c"])
+        if not isinstance(value, str) or not value.strip() or _total_cell(g, top, h):
+            continue
+        coords = {(f["dr"], f["c"]) for f in money
+                  if abs(parse_amount(g.get(top + f["dr"], f["c"])).value or 0) >= 1000}
+        if len(coords) >= 2:
+            yield top
 
 
 def _total_cell(g, top, h):
@@ -326,7 +352,7 @@ def apply(spec: dict, views: dict, year: int = 2026) -> Applied:
     with header_overrides(_overrides(spec["fields"])):
         for vid in spec["views"]:
             flat = flatten(views[vid], spec, vid)
-            out.unread.extend(f"{vid} {r}행" for r in flat.unread)
+            out.unread.extend(f"{vid} {r}행" for r in flat.unread if r not in views[vid].hidden_rows)
             out.grids.append((vid, flat))
             out.money_blocks += flat.money_blocks
             out.total_blocks += flat.total_blocks
@@ -367,8 +393,11 @@ def evaluate(spec: dict, views: dict, year: int = 2026) -> dict:
                      "items": len(r.items), "failed_checks": bad[:3], "questions": r.questions[:3]})
     n = len(ap.records)
     conf = sum(1 for r in ap.records if r.status == Status.CONFIRMED)
-    # '통과'는 실제로 맞춰 본 검산이 있을 때만 (팀원 시험 07: 총액을 못 읽어 비교를 못 했는데 통과로 세던 것)
-    sums_ok = sum(1 for r in ap.records if any(c.ok for c in r.checks) and not any(c.ok is False for c in r.checks))
+    # 일부 합계만 맞고 실지급액은 놓친 후보를 cascade가 성공 처리하지 않도록 한다.
+    # 공제총액 열이 없으면 verify.run_checks가 공제 항목합으로 실지급까지 검산한다.
+    sums_ok = sum(1 for r in ap.records if r.gross and r.gross.value is not None
+                  and r.net and r.net.value is not None and any(c.ok for c in r.checks)
+                  and not any(c.ok is False for c in r.checks))
     # 커버리지: 금액이 있는 블록 중 직원·합계로 읽힌 비율. 검산은 '읽은 사람'만 보므로 덜 읽은 배치표를 못 잡는다
     # (9차 실측: C3에서 5명 중 1명만 읽고도 '검산 전원 통과')
     cov = round(min(1.0, (n + ap.total_blocks) / ap.money_blocks), 3) if ap.money_blocks else 0.0

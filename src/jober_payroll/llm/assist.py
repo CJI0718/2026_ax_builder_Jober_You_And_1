@@ -1,9 +1,8 @@
-"""파이프라인 부착점 — 규칙 엔진이 직원을 0명 읽은 파일에만 LLM 배치표를 시도한다 (docs/22).
+"""파이프라인 부착점 — 직원 0명 또는 여러 줄 배치가 의심되는 파일만 LLM으로 보완한다.
 
 탈부착 계약
 - 꺼짐(JOBER_LLM≠1): pipeline은 이 모듈을 import하지 않는다 → 기존과 완전히 같다.
-- 켜짐: 규칙 엔진이 1명이라도 읽은 파일은 건드리지 않는다 (개선만, 회귀 없음).
-  0명 파일만 배치표 → 기존 규칙 엔진으로 읽고, 결과 레코드를 덧붙인다. 판정은 이후 verify_all이 그대로 한다.
+- 켜짐: 구조가 의심되는 경우 _better를 통과해야 기존 결과를 바꾼다. 판정은 verify_all이 한다.
 - 매 시도는 loop/llm/runs/ 에 남는다 (요약 1줄 runs.jsonl + 전체 기록 json).
 """
 from __future__ import annotations
@@ -13,6 +12,7 @@ import json
 import os
 import re
 import time
+from collections import Counter
 
 from . import config, layout as L, views as V
 
@@ -23,14 +23,15 @@ TRUST_Q = ("LLM 배치표로 읽은 표 — 원본 헤더가 표준 항목에 �
 
 
 def fingerprint(path: str) -> str:
-    """양식 지문: 보기마다 위쪽 8행의 글자(숫자 제거). 다음 달 같은 양식이면 같은 값 → 캐시 재사용."""
+    """양식 지문. 열 이동과 P01/P02 같은 코드 변경은 구분하고 날짜 숫자는 무시한다."""
     parts = []
     for vid, g in sorted(V.views(path).items()):
         words = []
         for r in range(1, min(g.nrows, 8) + 1):
-            for _, v in g.row_values(r):
+            for c, v in g.row_values(r):
                 if isinstance(v, str) and not re.fullmatch(r"[\d,.\-\s/:()]+", v):
-                    words.append(re.sub(r"\s+", " ", re.sub(r"\d", "", v)).strip())
+                    label = v if re.fullmatch(r"[a-zA-Z]+[\w.-]*\d[\w.-]*", v.strip()) else re.sub(r"\d", "", v)
+                    words.append(f"{r},{c}:" + " ".join(label.split()))
         parts.append(vid.split(":")[0] + "|" + "|".join(words))
     return hashlib.sha1("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
@@ -79,9 +80,9 @@ def _better(rule_recs, ev, llm_recs) -> bool:
     """구조 의심 파일에서 LLM 결과를 채택할 조건: 더 많이(같거나) 읽고, 배치표가 쓸 만하고(_good),
     규칙이 의심 없이 읽은 이름을 모두 포함. (의심한 줄은 부서명 등을 직원으로 읽은 것일 수 있어 인원 비교에서 뺀다)"""
     rule_recs = [r for r in rule_recs if not _doubted(r)]
-    names = {r.employee.name for r in llm_recs}
+    names = Counter(r.employee.name for r in llm_recs)
     return (ev.get("n", 0) >= len(rule_recs) and _good(ev)
-            and {r.employee.name for r in rule_recs} <= names)
+            and Counter(r.employee.name for r in rule_recs) <= names)
 
 
 MIN_COVERAGE = 0.9
@@ -109,7 +110,8 @@ def _file_key(path):
 
 def _ok(ev):
     """성공 = 형식 통과 · 1명 이상 · 전원 검산 통과 · 금액 블록의 90% 이상을 직원·합계로 읽음."""
-    return bool(ev and ev.get("ok") and ev.get("n") and ev.get("sums_ok") == ev.get("n")
+    return bool(ev and ev.get("ok") and ev.get("n") and not ev.get("unread_money_rows")
+                and not ev.get("errors") and ev.get("sums_ok") == ev.get("n")
                 and ev.get("coverage", 0) >= MIN_COVERAGE)
 
 
@@ -117,7 +119,8 @@ def _good(ev):
     """배치표로 쓸 만함 = 금액 줄의 90% 이상을 읽고, 3분의 2 이상의 직원이 검산까지 맞음.
     모든 직원이 같은 배치표를 쓰므로 대다수가 맞으면 배치는 맞은 것이고, 나머지는 원본 쪽 문제일 수 있다
     (팀원 시험 08: 일부러 틀린 합계·'190,000×14일'). 검산이 안 맞는 직원은 어차피 보류된다."""
-    return bool(_ok(ev) or (ev and ev.get("ok") and ev.get("sums_ok", 0) >= 2
+    return bool(_ok(ev) or (ev and ev.get("ok") and not ev.get("unread_money_rows")
+                            and not ev.get("errors") and ev.get("sums_ok", 0) >= 2
                             and 3 * ev["sums_ok"] >= 2 * ev["n"] and ev.get("coverage", 0) >= MIN_COVERAGE))
 
 
