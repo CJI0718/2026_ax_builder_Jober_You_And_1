@@ -9,6 +9,7 @@ from jober_payroll.schema import Status
 _OFFICE = {"total_row", "scale", "fraction", "ocr_scan", "color_mark", "hidden_col"}
 _GROUP = dict.fromkeys(("pay_sum", "ded_sum", "net", "total_row", "no_gross"), "sum")
 _TOPICS = {
+    "source_identity": ("사번·생년월일 대조", "해당 열을 이번 달 급여 대상자 기준으로 구분한 수정본을 부탁드립니다."),
     "no_formula_result": ("수식 결과가 없는 칸", "엑셀에서 금액이 표시되는지 확인하고 계산 결과가 저장된 파일을 다시 부탁드립니다."),
     "sum": ("합계가 맞지 않는 곳", "누락된 행과 합계 수식을 확인하고 올바른 금액을 반영한 수정본을 부탁드립니다."),
     "nonnumeric": ("숫자로 필요한 금액", "아래 칸을 최종 금액으로 기재한 파일을 부탁드립니다."),
@@ -53,6 +54,9 @@ def _detail(rec, code, label, q):
         return ("표 합계", m[2] if m else label, m[1] if m else _loc(rec.row_source))
     title = rec.employee.name or "성명 확인"
     src = _loc(rec.row_source)
+    if code == "source_identity" and rec.identity_conflicts:
+        keys = [name for name in rec.identity_conflicts if name in q] or list(rec.identity_conflicts)
+        return title, "·".join(keys), "·".join(_loc(ref) for k in keys for ref in rec.identity_conflicts[k])
     if code == "formula_link":
         cells = re.search(r" ([A-Z]{1,3}\d+) 수식이 다른 직원의 금액 칸\(((?:다른 시트 )?[A-Z]{1,3}\d+)\)", q)
         return title, label, (f"{cells[1]} → {cells[2]}" if cells else src)

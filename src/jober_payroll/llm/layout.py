@@ -189,13 +189,25 @@ def validate(spec: dict, views: dict) -> list[str]:
 
 
 def _fields_with_context(g, spec):
-    """한 행이 직원 한 명일 때, 원본 헤더가 명시한 귀속월·지급일·사업장을 그대로 옮긴다."""
+    """한 행이 직원 한 명일 때, 귀속 정보와 중복된 식별 열까지 원본 헤더대로 옮긴다."""
     fields = [dict(f) for f in spec["fields"]]
     first = spec.get("first_data_row")
     if (g.kind not in ("xlsx", "xls", "csv") or spec["block_height"] != 1
             or spec.get("start_rows") or not first or first < 2):
         return fields
-    row = g.row_values(first - 1)
+    row = list(g.row_values(first - 1))
+    # 제안된 열 하나만 넘기면 생년월일이 두 개여도 원본 내 충돌을 발견할 수 없다.
+    identity = {c: (str(text).strip(), hit) for c, text in row if (hit := H.lookup(text)) and
+                hit in ((H.ID, "사번"), (H.ID, "생년월일"), (H.INFO, "참고용 사번"), (H.INFO, "참고용 생년월일"))}
+    if identity:
+        if any(f["c"] in identity and (f["role"] not in ("id", "info", "ignore")
+               or f.get("std") == "성명") for f in fields):
+            raise SpecError("생년월일·사번 열을 이름이나 금액으로 사용할 수 없음")
+        explicit = {hit[1] for _, hit in identity.values() if hit[0] == H.ID}
+        fields = [f for f in fields if f["c"] not in identity
+                  and not (f["role"] == "id" and f.get("std") in explicit)]
+        for c, (label, (role, std)) in identity.items():
+            fields.append({"c": c, "dr": 0, "role": "id" if role == H.ID else "info", "label": label, "std": std})
     labels = {c: (str(text).strip(), hit[1]) for c, text in row if (hit := H.row_context(text))}
     if not labels:
         return fields

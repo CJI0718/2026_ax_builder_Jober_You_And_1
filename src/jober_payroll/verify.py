@@ -355,12 +355,12 @@ def judge(rec: PayrollRecord, same_name_count: int = 1):
     e = rec.employee
     if e.birth and not valid_birth(e.birth, rec.period):
         rec.questions.append("생년월일 형식이 맞지 않거나 귀속월보다 늦음 — 직원 명부와 대조해 입력 필요")
-    elif not e.birth and not e.emp_no:
+    elif not e.birth and not e.emp_no and not any("직원 식별 정보가" in q for q in rec.questions):
         if same_name_count > 1:
             rec.questions.append("같은 이름이 둘 이상인데 생년월일·사번이 없어 구분 불가")
         else:
             rec.notes.append("생년월일·사번 없음 — 사업장 내 동명이인이 없어 성명으로 식별")
-    elif same_name_count > 1:
+    elif same_name_count > 1 and (e.birth or e.emp_no):
         rec.notes.append(f"동명이인 {same_name_count}명 — 생년월일/사번으로 구분 ({e.birth or e.emp_no})")
     if rec.period and not calendar_date(rec.period + "-01"):
         rec.questions.append("귀속월 근거 확인 필요 — 달력에 없는 귀속월")

@@ -127,7 +127,7 @@ def roster_phone(rec, roster):
 def read_roster(path, *, workplace=None, period=None):
     """첫 시트 명부를 미리보기용으로 읽는다. 급여대장 엔진·AI에 전송하지 않는다."""
     from .grid import load
-    from .headers import norm
+    from .headers import norm, secondary_qualifier
     g = next((sheet for sheet in load(path) if not sheet.hidden_sheet), None)
     if g is None:
         raise ValueError("직원 명부 시트를 표시하고 다시 올려 주세요.")
@@ -140,10 +140,17 @@ def read_roster(path, *, workplace=None, period=None):
     if period:
         aliases["period"] = ("귀속월", "급여귀속월")
         scope["period"] = (period, "귀속월")
+    def usable(label, names):
+        if norm(label) not in names:
+            return False
+        # norm()은 괄호를 지우므로 '연락처(비상)'까지 본인 번호가 될 수 있다.
+        raw = re.sub(r"[\s·:：_()（）\[\]./\u200b\u2060\ufeff-]", "", str(label)).lower()
+        return not any(secondary_qualifier(raw[len(name):]) for name in names if raw.startswith(name))
+
     for row in range(1, min(g.nrows, 12) + 1):
         if row in g.hidden_rows:
             continue
-        cols = {key: [c for c, v in g.row_values(row) if c not in g.hidden_cols and norm(v) in names]
+        cols = {key: [c for c, v in g.row_values(row) if c not in g.hidden_cols and usable(v, names)]
                 for key, names in aliases.items()}
         if not (cols["name"] and cols["phone"] and (cols["birth"] or cols["emp_no"])):
             continue

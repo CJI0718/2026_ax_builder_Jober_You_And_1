@@ -66,6 +66,16 @@
     엑셀에서 금액이 보이는지 확인한 뒤 저장한 파일로 교체해 주세요.
   </div>
   {% endif %}
+  {% if rec.identity_conflicts %}
+  <div class="flash hold formula-note">
+    <b>같은 직원의 식별 정보가 두 가지 이상이에요.</b>
+    <div>{% for key, refs in rec.identity_conflicts.items() %}{% for ref in refs %}
+      {% if ref in win.positions %}<a class="cell-link" href="#{{ win.positions[ref] }}">{{ key }} {{ ref.short() }}</a>
+      {% else %}<span>{{ key }} {{ ref.short() }}</span>{% endif %}
+    {% endfor %}{% endfor %}</div>
+    어느 값도 선택하지 않았어요. 작성처에서 해당 열을 구분한 급여대장을 받아 교체해 주세요.
+  </div>
+  {% endif %}
   <details class="context-proof" {% if rec.context_refs %}open{% endif %}>
     <summary>사업장·귀속월·지급일 근거</summary>
     {% for k, label, value, source in [('사업장명', '사업장', rec.workplace, rec.workplace_source), ('귀속기간', '귀속월', rec.period, rec.period_source), ('지급일', '지급일', rec.pay_date, rec.pay_date_source)] %}

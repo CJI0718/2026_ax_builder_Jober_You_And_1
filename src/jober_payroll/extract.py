@@ -1382,16 +1382,18 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
             rec.workplace, rec.workplace_source = row_field(std, cells, workplace, wp_src)
     if period_assumed and "귀속기간" not in row_fields:
         rec.notes.append(f"귀속연도 가정: {period_src}")
+    keys = {}
+    secondary = False
     for c, (role, std, raw) in cols.items():
         cell = g.cell(r, c)
         if cell is None or c == name_col:
             continue
         v = cell.value
         if role == H.ID:
-            if std == "생년월일":
-                emp.birth = _norm_birth(v)
-            elif std == "사번":
-                emp.emp_no = str(v).strip()
+            if std in ("생년월일", "사번"):
+                value = _norm_birth(v) if std == "생년월일" else str(v).strip()
+                if value and value not in ("-", "—", "–"):
+                    keys.setdefault(std, []).append((value, cell.ref))
             elif std == "직위":
                 emp.position = str(v).strip()
             elif std == "부서":
@@ -1432,11 +1434,29 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
         elif role == H.CTX:
             continue
         elif role == H.INFO:
+            if std in ("참고용 생년월일", "참고용 사번"):
+                secondary = True
+                continue
             rec.notes.append(f"{raw}: {v}")
         else:
             p = parse_amount(v)
             if p.value is not None and p.value != 0:
                 rec.questions.append(f"분류 못 한 열 '{raw}' = {v} ({cell.ref.label()}) — 지급/공제 어느 쪽인지 확인 필요")
+    for key, candidates in keys.items():
+        values = {value for value, _ in candidates}
+        if len(values) > 1:
+            refs = [ref for _, ref in candidates]
+            rec.identity_conflicts[key] = refs
+            locations = ", ".join(ref.label() for ref in refs[:4])
+            rec.questions.append(f"직원 식별 정보가 서로 다름 — {key} 원본 {locations}. 작성처에 현재 직원의 정보 확인 필요")
+            if key == "사번":
+                emp.emp_no = rec.name_code = None
+        elif key == "생년월일":
+            emp.birth = candidates[0][0]
+        else:
+            emp.emp_no = candidates[0][0]
+    if secondary and not (emp.emp_no or emp.birth or rec.identity_conflicts):
+        rec.questions.append("직원 식별 정보가 없고 참고용 열만 있음 — 현재 직원의 생년월일 또는 사번 확인 필요")
     # 수식만 있고 계산 결과가 저장되지 않은 칸 (프로그램이 만든 뒤 엑셀에서 저장한 적 없는 파일) — 빈칸으로 조용히 넘기지 않는다
     for c, (role, std, raw) in cols.items():
         if role in _MONEY_ROLES and (r, c) in g.uncached:

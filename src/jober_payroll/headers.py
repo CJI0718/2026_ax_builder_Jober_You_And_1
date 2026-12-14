@@ -142,6 +142,37 @@ def other_person(text) -> bool:
                    "accountowner", "accountholder", "accountholdername", "supervisorname"}
 
 
+_SECONDARY_ID = re.compile(
+    r"부양가족|피부양자|가족|자녀|배우자|보호자|대리인|담당자|대표자?|검토자|결재자|승인자|"
+    r"작성자|예금주|계좌주|수취인|팀장|이전|기존|변경전|종전|과거|참고용?|비상|긴급|"
+    r"old|previous|former|dependent|spouse|reviewer|manager|emergency")
+_IDENTITY_WORD = re.compile(r"번|코드|생|dob|emp|birth", re.I)
+
+
+def secondary_qualifier(text):
+    """다른 사람 또는 이전 시점의 칸은 이번 달 본인의 연락처나 식별 정보로 쓰지 않는다."""
+    return text in {"구", "옛"} or bool(_SECONDARY_ID.search(text))
+
+
+def identity_header(text):
+    """괄호를 지우기 전에 다른 사람·이전 기록을 표시하는 한정어부터 대조한다."""
+    if not isinstance(text, str) or len(text) > 96:
+        return None
+    if not _IDENTITY_WORD.search(text):
+        return None
+    raw = re.sub(r"[\s·:：_()（）\[\]./\u200b\u2060\ufeff-]", "", text).lower()
+    match = re.search(r"생년월일|dob|dateofbirth|사번|사원번호|사원코드|empno|employeeid", raw)
+    if not match:
+        return None
+    key = "생년월일" if match[0] in ("생년월일", "dob", "dateofbirth") else "사번"
+    qualifier = raw[:match.start()] + raw[match.end():]
+    if secondary_qualifier(qualifier):
+        return INFO, "참고용 " + key
+    if qualifier in ("본인", "근로자", "급여대상자", "직원", "현재", "변경후", "신"):
+        return ID, key
+    return None
+
+
 def lookup(text) -> tuple[str, str] | None:
     overrides = _OVERRIDE.get()
     if overrides:
@@ -150,6 +181,8 @@ def lookup(text) -> tuple[str, str] | None:
             return hit
     if isinstance(text, str) and "(" in text and other_person(text):
         return INFO, "참고인"
+    if qualified := identity_header(text):
+        return qualified
     hit = _SYN.get(norm(text))
     if hit and hit[0] == CTX and not row_context(text):
         return INFO, "참고용 " + hit[1]

@@ -1311,7 +1311,7 @@ def review_view(rid):
                            balance=worklist.check_amounts(rec),
                            legal=legal_checklist(rec), Status=Status, cands=_memo_cands(rec),
                            std_cands=SG.candidates_for(rec), revision=_review_revision(rec),
-                           can_remember=bool(valid_birth(rec.employee.birth, rec.period) or rec.employee.emp_no),
+                           can_remember=not rec.identity_conflicts and bool(valid_birth(rec.employee.birth, rec.period) or rec.employee.emp_no),
                            calc_items=[i for i in rec.pay_items() if i.amount.value],
                            msg=request.args.get("msg"), msgkind=request.args.get("k", ""),
                            linked=RV.linked_candidates(rec), ledger=RV.same_ledger(STATE["results"]).get(key),
@@ -1367,6 +1367,8 @@ def review_act(rid):
                 raise ValueError("귀속월을 1월부터 12월 사이로 입력해 주세요. 예시 2026-08")
             STORE.add_action(op, target, {"value": v}, by, reason, ctx)
         elif op == "set_birth":
+            if "생년월일" in rec.identity_conflicts:
+                raise ValueError("원본의 생년월일이 서로 달라요. 작성처에서 수정한 파일로 교체해 주세요.")
             v = (f.get("value") or "").strip()
             if not valid_birth(v, rec.period):
                 raise ValueError("생년월일을 확인해 주세요. 달력에 있는 날짜이고 귀속월보다 늦지 않아야 해요.")

@@ -82,6 +82,8 @@ KINDS = [
          "다른 직원과 항목 위치가 같은지 원본을 보고 근거를 남겨 주세요. 실제 금액 오류는 별도로 고쳐야 합니다."),
     Kind("block_layout", r"여러 줄 급여대장 배치 확인|한 칸에 여러 값이 있음", OWNER_STAFF, "ack", "직원별 여러 줄 대조",
          "직원 한 명의 지급·공제와 실지급액이 어느 줄까지 이어지는지 원본과 나란히 확인하세요."),
+    Kind("source_identity", r"직원 식별 정보가 서로 다름|직원 식별 정보가 없고 참고용", OWNER_OFFICE, "none", "직원 식별 정보 대조",
+         "현재 직원의 생년월일과 사번이 어떤 칸인지 작성처에 물어보고, 식별 정보가 분명한 원본으로 교체하세요."),
     Kind("layout_identity", r"새 양식에서 생년월일·사번|생년월일 형식이 맞지", OWNER_STAFF, "identity", "직원 식별 정보",
          "직원 명부에서 생년월일을 확인한 뒤 입력하세요. 이름만으로 다른 달의 기록과 연결하지 않아요."),
     Kind("dup_name", r"같은 이름이 둘", OWNER_STAFF, "identity", "동명이인 구분",
@@ -454,6 +456,8 @@ def _apply_op(rec: PayrollRecord, a: dict) -> bool:
     elif op == "set_period":
         rec.period, rec.period_source = args["value"], f"담당자 입력 ({tag})"
     elif op == "set_birth":
+        if "생년월일" in rec.identity_conflicts:
+            return False
         rec.employee.birth = args["value"]
         rec.questions = [q for q in rec.questions if classify(q).code not in ("layout_identity", "missing_id")]
     elif op == "set_att":
@@ -841,6 +845,7 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
     for k, a in rec.attendance.items():
         want.setdefault(a.source, f"근태 · {k}")
     metadata = {ref: k for k, locations in rec.context_refs.items() for ref in locations}
+    metadata.update({ref: k for k, locations in rec.identity_conflicts.items() for ref in locations})
     formulas = {ref: k for k, locations in rec.formula_refs.items() for ref in locations}
     for ref, key in formulas.items():
         want[ref] = key + " · 수식 결과 없음"

@@ -43,6 +43,9 @@ def evidence(path, rec, tables, marks=()):
 
     # 성명과 사번·부서가 한 칸에 들어 있는 양식이 있어 성명 부분만 쓴다.
     add("성명", rec.employee.name, _address(rec.row_source))
+    for key, refs in rec.identity_conflicts.items():
+        for ref in refs:
+            add(key, "직원 정보 대조 필요", _address(ref), warning=True)
     for label, refs in rec.formula_refs.items():
         for ref in refs:
             if ref in positions:

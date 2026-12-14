@@ -69,7 +69,7 @@ def reading(result):
 
 def review_title(rec):
     """직원마다 다른 오류가 전체 자료에 반복되는 안내에 가려지지 않게 한다."""
-    order = {"nonnumeric": 0, "no_formula_result": 0, "pay_sum": 1, "ded_sum": 1, "net": 2,
+    order = {"source_identity": 0, "nonnumeric": 0, "no_formula_result": 0, "pay_sum": 1, "ded_sum": 1, "net": 2,
              "no_gross": 2, "prorate": 3, "hours": 3, "negative": 3, "total_row": 6,
              "color_mark": 7, "block_layout": 7, "legal": 8}
     q = min(rec.questions, key=lambda item: order.get(review.classify(item).code, 4))
