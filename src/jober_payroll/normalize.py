@@ -43,7 +43,7 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
                 return Parsed(_scale(q, unit_multiplier), "number", f"부동소수 오차 보정 {d}→{q}")
         return Parsed(_scale(d, unit_multiplier), "number")
 
-    s = re.sub(r"[\u200b\u2060\ufeff]", "", str(raw)).strip()
+    s = re.sub(r"[\u200b\u200e\u200f\u2060\ufeff]", "", str(raw)).strip()
     if s == "":
         return Parsed(None, "blank", "빈칸")
     if s in DASHES:
@@ -76,6 +76,9 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
         note.append("'원' 제거")
     if s.startswith("₩"):
         s = s[1:].strip()
+        note.append("'₩' 제거")
+    elif re.search(r"(?<=\d)\s*₩$", s):
+        s = s[:-1].strip()
         note.append("'₩' 제거")
     elif re.match(r"^KRW\s*(?=[+\-\d])", s, re.I):
         s = s[3:].strip()

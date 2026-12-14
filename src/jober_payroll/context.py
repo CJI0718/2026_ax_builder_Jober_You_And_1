@@ -31,19 +31,24 @@ def find_period(texts: list[tuple[str, str]], default_year=DEFAULT_YEAR):
         if m and year_hint is None:
             year_hint = (m.group(1), label)
     pats = [
-        (r"귀속\s*(?:연월)?\s*[:：]?\s*(20\d{2})\s*[-.년]\s*(\d{1,2})", "귀속"),
+        (r"귀속\s*(?:연월|년월|월)?\s*[:：]?\s*(20\d{2})\s*[-./년]\s*(\d{1,2})(?!\d)", "귀속"),
+        (r"귀속\s*(?:연월|년월|월)?\s*[:：]?\s*(20\d{2})(\d{2})(?!\d)", "귀속"),
         (r"임금산정기간\s*[:：]?\s*(20\d{2})\s*[.\-]\s*(\d{1,2})\s*[.\-]\s*\d{1,2}", "임금산정기간"),
         (r"(20\d{2})\s*년(?:도)?\s*(\d{1,2})\s*월", "연월"),
-        (r"^(20\d{2})[.\-](\d{1,2})$", "연월"),
+        (r"^(20\d{2})[./\-](\d{1,2})$", "연월"),
     ]
     for label, t in texts:
+        # 귀속월을 못 찾았을 때 '지급일 2027년 1월 5일'이 귀속 1월로 들어가지 않게 한다.
+        period_text = re.sub(r"(?:지급일(?:자)?|급여일)\s*[:：]?\s*20\d{2}\s*년\s*\d{1,2}\s*월"
+                             r"(?:\s*\d{1,2}\s*일)?", "", t)
+        period_text = re.sub(r"20\d{2}\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일\s*지급", "", period_text)
         for p, kind in pats:
-            m = re.search(p, t)
+            m = re.search(p, period_text)
             if m:
                 ym = _ym(m.group(1), m.group(2))
                 if ym:
                     return ym, f"{label}: '{_clip(t)}'", False
-        m = re.search(r"(?<!\d)(\d{1,2})\s*월\s*(?:분|급여)", t)
+        m = re.search(r"(?<!\d)(\d{1,2})\s*월\s*(?:분|급여)", period_text)
         if m:
             if year_hint:
                 ym = _ym(year_hint[0], m.group(1))
@@ -62,6 +67,9 @@ def parse_date(text, default_year=DEFAULT_YEAR):
     if isinstance(text, (dt.date, dt.datetime)):
         return text.strftime("%Y-%m-%d"), False, ""
     s = str(text)
+    m = re.search(r"(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)", s)
+    if m:
+        return _ymd(*m.groups()), False, ""
     m = re.search(r"(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})", s)
     if m:
         return _ymd(m.group(1), m.group(2), m.group(3)), False, ""
@@ -102,13 +110,29 @@ def find_pay_date(texts, default_year=DEFAULT_YEAR):
     return None, None
 
 
-_UNIT_RE = re.compile(r"단위\s*[:：]?\s*천\s*원|\(천원\)|천원\s*단위")
+_UNIT_RE = re.compile(r"(?:단위\s*[:：]?\s*|(?<=[(\[]))"
+                      r"(10,?000|1,?000|일?\s*[천만])?\s*원(?![가-힣])"
+                      r"|(?<![가-힣\d])([천만])\s*원\s*단위")
+_OTHER_UNIT = re.compile(r"단위\s*[:：]?\s*(?:백만\s*원|억\s*원|USD\b|EUR\b|JPY\b|달러|엔화|유로)"
+                         r"|(?:백만\s*원|억\s*원|달러|엔화|유로)\s*단위", re.I)
+UNIT_LABELS = {1: "원", 1000: "천원", 10000: "만원"}
 
 
 def find_unit(texts):
+    """표시된 단위만 사용한다. 서로 다르면 배율을 적용하지 않고 사람이 확인한다."""
+    evidence = {}
     for label, t in texts:
-        if _UNIT_RE.search(t):
-            return 1000, f"{label}: '{_clip(t)}'"
+        if _OTHER_UNIT.search(t):
+            return 1, f"지원하지 않는 금액 단위 — {label}: '{_clip(t)}'"
+        for m in _UNIT_RE.finditer(t):
+            raw = (m.group(1) or m.group(2) or "").replace(",", "").strip()
+            unit = 10000 if raw.endswith("만") or raw == "10000" else 1000 if raw else 1
+            evidence.setdefault(unit, f"{label}: '{_clip(t)}'")
+    if len(evidence) > 1:
+        return 1, "금액 단위 표기가 서로 다름 — " + " / ".join(evidence.values())
+    for unit in (1000, 10000):
+        if unit in evidence:
+            return unit, evidence[unit]
     return 1, None
 
 

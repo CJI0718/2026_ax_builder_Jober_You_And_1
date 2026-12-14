@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal, ROUND_HALF_UP
 
 from . import headers as H
-from .context import (DEFAULT_YEAR, find_pay_date, find_period, find_unit,
+from .context import (DEFAULT_YEAR, UNIT_LABELS, find_pay_date, find_period, find_unit,
                       find_workplace, parse_date)
 from .grid import Grid, load
 from .normalize import parse_amount, parse_hours
@@ -71,7 +71,9 @@ def _norm_birth(v) -> str | None:
     if isinstance(v, (dt.date, dt.datetime)):
         return v.strftime("%Y-%m-%d")
     s = str(v).strip()
-    m = re.fullmatch(r"(19\d{2}|20\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})\.?", s)
+    m = (re.fullmatch(r"((?:19|20)\d{2})(\d{2})(\d{2})", s)
+         or re.fullmatch(r"((?:19|20)\d{2})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일", s)
+         or re.fullmatch(r"((?:19|20)\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})\.?", s))
     if m:
         return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
     m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", s)
@@ -104,13 +106,20 @@ def _money(cell, unit) -> Amount | None:
         return Amount(None, cell.ref, note=p.note)
     v, note = p.value, [p.note] if p.note else []
     if unit != 1:
-        note.append(f"천원×{unit}")
+        note.append(f"{UNIT_LABELS[unit]}×{unit}")
         q = v.quantize(Decimal(1), rounding=ROUND_HALF_UP)
-        if q != v:
+        if q != v and abs(q - v) < Decimal("0.000001"):
             note.append(f"부동소수 오차 보정 {v}→{q}")
             v = q
-    return Amount(v, cell.ref, unit="천원" if unit == 1000 else "원",
+    return Amount(v, cell.ref, unit=UNIT_LABELS[unit],
                   note=", ".join(n for n in note if n) or None)
+
+
+def _record_unit(rec, unit, source):
+    if unit != 1:
+        rec.notes.append(f"금액 단위 {UNIT_LABELS[unit]} → 원 환산 (근거 {source})")
+    elif source:
+        rec.questions.append(f"{source}. 원본에서 단위를 통일한 후 다시 확인")
 
 
 def _hours(cell) -> Amount | None:
@@ -707,7 +716,7 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
     recs = [rec for _, rec in built]
     res.records.extend(recs)
     res.tables.append(TableInfo(g.sheet, layout, h, len(recs), period,
-                                note=("단위 천원" if unit == 1000 else "") + (f" · {income.value}" if income != IncomeType.WAGE else "")
+                                note=(f"단위 {UNIT_LABELS[unit]}" if unit != 1 else "") + (f" · {income.value}" if income != IncomeType.WAGE else "")
                                 + (f" · 열 역할 추론 {len(inferred)}개" if inferred else "")))
 
 
@@ -820,8 +829,8 @@ def _check_scale(built, unit, unit_src):
         a = rec.gross or rec.net
         if a is None or a.value is None or a.value < MONTHLY_GROSS_CEILING:
             continue
-        why = (f"제목·각주의 '천원' 표기({unit_src})로 1000배 했는데 원본 금액이 이미 원 단위일 수 있음"
-               if unit == 1000 else "자릿수를 잘못 적었거나 읽었을 수 있음")
+        why = (f"제목·각주의 '{UNIT_LABELS[unit]}' 표기({unit_src})로 {unit}배 했는데 원본 금액이 이미 원 단위일 수 있음"
+               if unit != 1 else "자릿수를 잘못 적었거나 읽었을 수 있음")
         rec.questions.append(f"월 지급액 {_w(a.value)}원이 1억 원 이상 — {why}. 금액 단위를 원본과 확인")
 
 
@@ -1297,8 +1306,7 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
         rec.name_code = code       # 근태 보조 시트와 맞출 때 쓴다 (사번 열 값과 다를 수 있음)
     if _MASKED_RE.search(emp.name):
         rec.questions.append(f"성명 일부가 가려져 있음('{emp.name}') — 명세서에는 실명이 필요하므로 원본 작성자에게 실명 확인")
-    if unit_src:
-        rec.notes.append(f"금액 단위 천원 → 원 환산 (근거 {unit_src})")
+    _record_unit(rec, unit, unit_src)
     if period_assumed:
         rec.notes.append(f"귀속연도 가정: {period_src}")
     for c, (role, std, raw) in cols.items():
@@ -1409,6 +1417,8 @@ def _parse_card(g: Grid, res: FileResult, year):
                 pos.setdefault(H.norm(hit[1]), (r, c))
     title = [(f"제목({g.sheet} 1행)", _row_text(g, 1))]
     texts = title + [("파일명", g.file)]
+    unit, unit_src = find_unit(texts + [(f"{g.sheet} {r}행", _row_text(g, r)) for r in range(2, g.nrows + 1)
+                                       if _row_text(g, r).startswith("※") or "단위" in _row_text(g, r)])
     period, psrc, passumed = find_period(texts, year)
     workplace, wsrc = find_workplace(texts, g.file)
 
@@ -1440,6 +1450,7 @@ def _parse_card(g: Grid, res: FileResult, year):
                         period_source=psrc, pay_date=pay_date,
                         pay_date_source=f"'{g.sheet}'!{pd_cell.ref.cell}" if pd_cell else None,
                         employee=emp, row_source=name_cell.ref)
+    _record_unit(rec, unit, unit_src)
     for label, std in (("근무일수", "근무일수"), ("연장근로시간", "연장시간"), ("야간·휴일", "야간·휴일시간")):
         c = right(label)
         if c is not None:
@@ -1457,7 +1468,7 @@ def _parse_card(g: Grid, res: FileResult, year):
                 r += 1
                 continue
             hit = H.lookup(lab)
-            amt = _money(g.cell(r, hc + 1), 1)
+            amt = _money(g.cell(r, hc + 1), unit)
             if hit and hit[0] in (H.GROSS, H.DEDTOT, H.NET):
                 if hit[0] == H.GROSS:
                     rec.gross = amt
@@ -1480,6 +1491,8 @@ def _parse_card(g: Grid, res: FileResult, year):
     # 실지급액이 공제 쪽 열에 있음
     if rec.net is None:
         c = right("실지급액")
-        rec.net = _money(c, 1) if c else None
+        rec.net = _money(c, unit) if c else None
+    _check_scale([(1, rec)], unit, unit_src)
+    _check_fraction([(1, rec)])
     res.records.append(rec)
     res.tables.append(TableInfo(g.sheet, "카드형", 1, 1, period))

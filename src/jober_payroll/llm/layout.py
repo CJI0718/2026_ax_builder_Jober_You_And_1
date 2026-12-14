@@ -182,7 +182,7 @@ def _unique_labels(fields):
         f["_label"] = lab if seen[lab] == 1 else f"{lab} #{seen[lab]}"
 
 
-_CTX_WORDS = re.compile(r"귀속|지급일|사업장|회사명|단위\s*:")
+_CTX_WORDS = re.compile(r"귀속|지급일|사업장|회사명|단위\s*[:：]")
 
 
 def flatten(g: Grid, spec: dict, vid: str | None = None) -> Grid:
@@ -198,9 +198,18 @@ def flatten(g: Grid, spec: dict, vid: str | None = None) -> Grid:
               if len(v) == 1 and isinstance(v[0][1], str)]
     # 여러 칸짜리 줄이라도 '귀속연월 : …'·'지급일자 : …'처럼 이름과 값이 한 칸에 있는 것은 옮긴다
     titles += [v for rr in range(1, first) if len(g.row_values(rr)) > 1 for _, v in g.row_values(rr)
-               if isinstance(v, str) and ":" in v and len(v) <= 80 and _CTX_WORDS.search(v)]
+               if isinstance(v, str) and (":" in v or "：" in v) and len(v) <= 80 and _CTX_WORDS.search(v)]
+    # 배치표에 없는 단위 각주도 옮긴다. 각주 위치와 관계없이 표 전체가 같은 배율이어야 한다.
+    titles += [str(v).strip() for rr in range(first, g.nrows + 1) for _, v in g.row_values(rr)
+               if isinstance(v, str) and v.lstrip().startswith("※") and "단위" in v]
+    original = list(getattr(g, "context", []) or []) + titles
+    chosen = list(spec.get("context") or [])
+    if chosen:
+        # 과거 배치표의 귀속월이나 모델이 지어낸 단위를 현재 월에 붙이지 않는다.
+        evidence = original + [" ".join(str(v) for _, v in g.row_values(rr)) for rr in range(1, g.nrows + 1)]
+        chosen = [t for t in chosen if t.strip() and any(t.strip() == text.strip() for text in evidence)]
     ctx = []
-    for t in list(spec.get("context") or []) + list(getattr(g, "context", []) or []) + titles:
+    for t in original + chosen:
         if t not in ctx:
             ctx.append(t)
     for t in ctx:
@@ -210,11 +219,13 @@ def flatten(g: Grid, spec: dict, vid: str | None = None) -> Grid:
     hdr = r
     for i, f in enumerate(fields, 1):
         out.cells[(hdr, i)] = Cell(f["_label"], _ctx_ref(g, f["label"]))
-    out.unread = list(_earlier_rows(g, fields, first, spec["block_height"]))
+    from ..context import find_unit
+    unit, _ = find_unit([("제목", t) for t in ctx])
+    out.unread = list(_earlier_rows(g, fields, first, spec["block_height"], unit))
     out.money_blocks = len(out.unread)
     out.total_blocks = 0
-    for top, H_ in _blocks(g, spec, starts):      # 마지막 블록은 짧아도 읽는다 (끝의 구분 빈 줄이 없는 경우, 6차 실측 C3)
-        if _has_money(g, top, H_):
+    for top, H_ in _blocks(g, spec, starts, unit):      # 마지막 블록은 짧아도 읽는다 (끝의 구분 빈 줄이 없는 경우, 6차 실측 C3)
+        if _has_money(g, top, H_, unit):
             out.money_blocks += 1
             if starts and top not in starts and _total_cell(g, top, H_) is None:
                 out.unread.append(top)
@@ -254,7 +265,7 @@ def _starts(g, spec, vid) -> list:
     return sorted({r for r in (sr if isinstance(sr, list) else sr[vid]) if r <= g.nrows})
 
 
-def _blocks(g, spec, starts):
+def _blocks(g, spec, starts, unit=1):
     """(시작 행, 줄 수). start_rows가 있으면 그 행들, 그 사이의 다른 행(소계·합계·빠뜨린 줄)은 한 줄짜리로."""
     h = spec["block_height"]
     if not starts:
@@ -266,7 +277,7 @@ def _blocks(g, spec, starts):
         used |= set(range(s, s + n))
     runs = []          # 직원 블록 밖의 금액 줄을 이어진 것끼리 묶는다
     for r in range(starts[0], g.nrows + 1):
-        if r not in used and _has_money(g, r, 1):
+        if r not in used and _has_money(g, r, 1, unit):
             if runs and r == runs[-1][-1] + 1:
                 runs[-1].append(r)
             else:
@@ -307,12 +318,13 @@ def _pick(cell, f):
     return replace(cell, value=v, ref=replace(cell.ref, raw_text=cell.value))
 
 
-def _has_money(g, top, h):
+def _has_money(g, top, h, unit=1):
     from ..normalize import parse_amount
-    return any(abs(parse_amount(v).value or 0) >= 1000 for rr in range(top, min(top + h, g.nrows + 1)) for _, v in g.row_values(rr))
+    return any(abs(parse_amount(v, unit_multiplier=unit).value or 0) >= 1000
+               for rr in range(top, min(top + h, g.nrows + 1)) for _, v in g.row_values(rr))
 
 
-def _earlier_rows(g, fields, first, h):
+def _earlier_rows(g, fields, first, h, unit=1):
     """첫 직원보다 위에 이름과 복수의 금액이 같은 배치로 있는지 확인. 제목의 연도만으로는 잡지 않는다."""
     from ..normalize import parse_amount
     name = next(f for f in fields if f["role"] == "id" and f.get("std") == "성명")
@@ -322,7 +334,7 @@ def _earlier_rows(g, fields, first, h):
         if not isinstance(value, str) or not value.strip() or _total_cell(g, top, h):
             continue
         coords = {(f["dr"], f["c"]) for f in money
-                  if abs(parse_amount(g.get(top + f["dr"], f["c"])).value or 0) >= 1000}
+                  if abs(parse_amount(g.get(top + f["dr"], f["c"]), unit_multiplier=unit).value or 0) >= 1000}
         if len(coords) >= 2:
             yield top
 

@@ -80,7 +80,7 @@ def make_case(folder, rng, index, *, coded):
 
 def _script(spec, fault):
     missing = {"실지급 누락": {"net"}, "공제만 인식": {"pay", "gross", "net"}}.get(fault, set())
-    flawed = {**spec, "first_data_row": 4 if fault == "첫 직원 누락" else 3,
+    flawed = {**spec, "first_data_row": spec["first_data_row"] + (1 if fault == "첫 직원 누락" else 0),
               "fields": [f for f in spec["fields"] if f["role"] not in missing]}
     want = {f["c"]: f["role"] + (":" + f["std"] if f["std"] else "") for f in flawed["fields"]}
 
