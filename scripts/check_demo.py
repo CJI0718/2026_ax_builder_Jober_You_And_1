@@ -21,7 +21,8 @@ from werkzeug.serving import make_server
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(browser, base, shots, pt=False, story=False, history=None, backup=None, corrections=False, formula=False):
+def check(browser, base, shots, pt=False, story=False, history=None, backup=None, corrections=False, formula=False,
+          company=False):
     errors = []
     context = browser.new_context(viewport={"width": 1366, "height": 768}, locale="ko-KR")
     context.set_default_timeout(8000)
@@ -68,6 +69,42 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
 
     page.goto(base + "/")
     demo = sorted((ROOT / "data" / "demo").glob("*.csv"))
+    if company:
+        team = ROOT / "data" / "test_ledgers_20261214" / "엔진입력_8종"
+        page.set_viewport_size({"width": 320, "height": 680})
+        page.goto(base + "/m")
+        click("직접 설정")
+        click("파일을 직접 올릴게요")
+        with page.expect_navigation(timeout=30000):
+            page.locator('.mupload input[type="file"]').set_input_files(next(team.glob("06_*.xlsx")))
+        link = page.get_by_role("link", name="사업장명 확인하고 계속하기")
+        snap("company-start", target=link)
+        link.click()
+        assert not page.locator("[name=company]").input_value()
+        snap("company-empty")
+        page.locator(".company-preview summary").click()
+        assert "이서연" in page.locator(".company-preview").inner_text()
+        page.locator("[name=company]").fill("가상 푸른상점")
+        page.locator("[name=source]").select_option(label="작성처 회신")
+        page.get_by_role("checkbox").check()
+        snap("company-checked", target=page.get_by_role("button", name="사업장명 저장하고 계속하기"))
+        click("사업장명 저장하고 계속하기")
+        assert "가상 푸른상점" in page.locator(".mco").first.inner_text()
+        click("시연용 연락처로 채우기")
+        click("시연용 번호로 채우기")
+        click("좋아요")
+        page.locator("#tskip0").click()
+        assert "확인할 것 4명" in page.locator("#hero").inner_text()
+        assert not page.locator("#hero").get_by_text("발송 대상 확인").count()
+        snap("company-hold")
+        page.set_viewport_size({"width": 1366, "height": 768})
+        page.goto(base + "/admin")
+        assert page.locator(".client-row").filter(has_text="가상 푸른상점").count() == 1
+        snap("company-admin")
+        assert not history.exists() or not history.read_bytes()
+        if errors:
+            raise AssertionError(errors)
+        return
     if formula:
         team = ROOT / "data" / "test_ledgers_20261214" / "엔진입력_8종"
         page.set_viewport_size({"width": 320, "height": 720})
@@ -851,11 +888,12 @@ def main():
     parser.add_argument("--backup", action="store_true", help="실제 화면으로 오프라인 시연 HTML 만들기")
     parser.add_argument("--corrections", action="store_true", help="연속 세 번의 수정본과 오래 열린 정정 확인 화면 검사")
     parser.add_argument("--formula", action="store_true", help="계산 결과가 없는 한영 혼용 대장과 사무소 문의 확인")
+    parser.add_argument("--company", action="store_true", help="사업장명이 없는 06번 가상 급여대장 초기 설정")
     args = parser.parse_args()
     args.story = args.story or args.backup
-    if sum((args.story, args.corrections, args.formula)) > 1:
-        parser.error("발표 시연, 정정본, 수식 시험은 따로 실행하세요.")
-    args.pt = args.pt or args.story or args.corrections or args.formula
+    if sum((args.story, args.corrections, args.formula, args.company)) > 1:
+        parser.error("발표 시연, 정정본, 수식, 사업장 설정 시험은 따로 실행하세요.")
+    args.pt = args.pt or args.story or args.corrections or args.formula or args.company
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -876,7 +914,7 @@ def main():
             assert history.resolve() == Path(run.SEND_LOG).resolve()
             backup = ROOT / "outputs" / "final" / "PT_오프라인_시연.html" if args.backup else None
             check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story, history, backup,
-                  corrections=args.corrections, formula=args.formula)
+                  corrections=args.corrections, formula=args.formula, company=args.company)
         finally:
             browser.close()
             server.shutdown()

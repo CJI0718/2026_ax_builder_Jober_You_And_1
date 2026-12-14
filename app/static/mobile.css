@@ -352,3 +352,15 @@
   .welcome-steps { align-self: end; }
   .welcome-actions { align-self: start; margin: 0; }
 }
+
+.company-preview { background: #eef1ff; border-radius: 18px; padding: 16px; overflow-wrap: anywhere; }
+.company-preview .small { margin-top: 4px; color: #344372; }
+.company-preview summary { padding: 12px 0 2px; font-size: 14px; cursor: pointer; }
+.company-preview details > div { padding: 6px 0; border-bottom: 1px solid #d9dff5; }
+.company-form { display: grid; gap: 14px; margin: 6px 0 0; grid-template-columns: minmax(0, 1fr); }
+.company-form label { font-weight: 650; font-size: 15px; line-height: 1.45; word-break: keep-all; }
+.company-form .minp { display: block; width: 100%; background: white; min-height: 46px; margin-top: 6px; font-size: 16px; }
+.company-form .company-consent { display: flex; align-items: center; gap: 9px; font-weight: 500; min-height: 44px; }
+.company-consent input { width: 20px; height: 20px; margin: 0; flex-shrink: 0; }
+.company-setup > .mlink { display: block; min-height: 44px; font-size: 14px; }
+.company-setup > p { margin: 2px 0; line-height: 1.55; }

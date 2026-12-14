@@ -1690,12 +1690,89 @@ def inbox_page():
                            sms=f"sms:{phone}?&body={quote(text)}", setup=request.args.get("setup") == "1", m=mst.data)
 
 
+def _missing_company(mst, name):
+    """직접 올린 단일 표에서 회사명만 비어 있는 경우에 한해 일괄 지정할 수 있다."""
+    if mst.stage != "upload" or mst.profile.get("company") or not _mobile_owned(mst, name):
+        return None
+    key = R._key("upload", name)
+    res = R.STATE["results"].get(key)
+    if not res or res.errors or not res.records or len(res.tables) != 1 or pdf_issue(res):
+        return None
+    periods = {r.period for r in res.records}
+    if len(periods) != 1 or not AS.valid_period(res.records[0].period):
+        return None
+    if any(r.workplace_source or not missing_workplace(r.workplace) for r in res.records):
+        return None
+    if not any(r.status != Status.EXCLUDED for r in res.records):
+        return None
+    snapshot = [name, res.sha, [R._review_revision(r) for r in res.records]]
+    revision = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False).encode()).hexdigest()
+    return dict(key=key, file=name, period=res.records[0].period, revision=revision, result=res)
+
+
+@bp.route("/m/company/<token>", methods=["GET", "POST"])
+def company_setup(token):
+    """회사명을 빈칸으로 제시하고 담당자가 확인한 근거를 파일 판본에 남긴다."""
+    R._ensure()
+    mst = M()
+    prompt = mst.data.get("company_prompt") or {}
+    back = url_for("mobile.home", _anchor="end")
+    if prompt.get("token") != token:
+        return redirect(back) if request.method == "GET" else (
+            render_template("message.html", title="이전 설정 화면이에요", body="모바일 비서에서 현재 파일을 다시 확인해 주세요."), 409)
+    R.load_all()
+    case = _missing_company(mst, prompt["file"])
+    if (not case or prompt["revision"] != case["revision"]
+            or request.method == "POST" and request.form.getlist("revision") != [case["revision"]]):
+        return render_template("message.html", title="파일이나 검토 내용이 달라졌어요",
+                               body="사업장명을 저장하지 않았어요. 모바일 비서에서 파일을 다시 올려 주세요."), 409
+    sources = ("작성처 회신", "거래처 목록", "근로계약서", "사업자등록증")
+    def show(msg="", code=200):
+        return render_template("mobile_company.html", case=case, back=back, sources=sources, error=msg), code
+    if request.method == "GET":
+        return show()
+    wp = request.form.get("company", "").strip()
+    reason = request.form.get("source")
+    if (missing_workplace(wp) or wp in {"미상", "미입력", "회사명", "사업장명", "중소기업", "소상공인"}
+            or len(wp) > 80 or not re.search(r"[^\W_]", wp) or re.search(r"[\x00-\x1f\x7f]", wp)):
+        return show("확인한 사업장명을 80자 이내로 입력해 주세요.", 400)
+    if reason not in sources or request.form.get("confirm") != "yes":
+        return show("확인한 자료와 파일 전체가 같은 회사인지 확인해 주세요.", 400)
+    if R._co_files(wp, case["period"]):
+        return show("같은 회사·같은 달의 대장이 이미 있어요. 두 파일이 섞이지 않도록 PC 자료함에서 확인해 주세요.", 409)
+    res = case["result"]
+    entry = R.STORE.add_action("set_workplace", {"file": res.file, "sha": res.sha}, {"value": wp},
+                               R.reviewer(), reason, {"file": res.file, "period": case["period"], "workplace": wp})
+    R.load_all()
+    rows = R.STATE["results"][case["key"]].records
+    if len(rows) != len(res.records) or not all((r.workplace, r.period) == (wp, case["period"]) for r in rows):
+        R.STORE.undo_action(entry["id"], R.reviewer())
+        R.load_all()
+        return show("모든 행에 같은 회사를 적용하지 못해 되돌렸어요. 원본을 다시 확인해 주세요.", 409)
+    mst.data.pop("company_prompt", None)
+    mst.data["mails"].append({"at": AS._now(), "from": UPLOAD_SENDER, "file": res.file,
+                              "company": wp, "period": case["period"], "revision_of": None})
+    mst.me(f"{reason}에서 사업장명 ‘{wp}’ 확인")
+    _upload_found(mst, wp, case["period"], res.file)
+    mst.save()
+    return redirect(back)
+
+
 def _upload_found(mst, wp, period, name):
     """초기 설정 '직접 올리기': 올린 파일에서 회사를 찾으면 연락처 단계로, 못 찾으면 다시 올리게 한다."""
     P = mst.profile
+    mst.data.pop("company_prompt", None)
     if not wp:
         if mst.data["mails"] and mst.data["mails"][-1].get("file") == name:
             mst.data["mails"].pop()
+        case = _missing_company(mst, name)
+        if case:
+            token = secrets.token_hex(12)
+            mst.data["company_prompt"] = dict(file=name, token=token, revision=case["revision"])
+            mst.say(f"‘{name}’에서 {month_label(case['period'])} 급여 내역 {len(case['result'].records)}건을 읽었어요. "
+                    "사업장명이 없어 확인이 필요해요.", kind="upload",
+                    link={"href": url_for("mobile.company_setup", token=token), "label": "사업장명 확인하고 계속하기"})
+            return
         why = pdf_issue(R.STATE["results"].get(R._key("upload", name)))
         mst.say(f"‘{name}’ {why}" if why else
                 f"‘{name}’에서 직원과 회사·귀속월을 함께 확인하지 못했어요. 회사와 귀속월이 한 가지인 급여대장을 올려 주세요.",
@@ -2233,7 +2310,14 @@ def upload():
                 if not wp and hit:
                     mst.say(f"‘{name}’에서는 직원과 회사·귀속월을 함께 확인하지 못했어요. 나머지 파일로 이어갈게요.")
             wp, period, name = max(hit, key=lambda g: g[1]) if hit else got[-1]
-            _upload_found(mst, wp, period, name)
+            if len(got) == 1 or hit:
+                _upload_found(mst, wp, period, name)
+            else:
+                mst.data.pop("company_prompt", None)
+                for _, _, item in got:
+                    _drop_mail(mst, item)
+                mst.say("회사와 귀속월을 확인하기 어려운 파일이 여러 개예요. 한 번에 한 파일씩 올려 주세요.",
+                        kind="upload")
         mst.save()
         return redirect(url_for("mobile.home") + "#end")
     if mst.stage != "ready":

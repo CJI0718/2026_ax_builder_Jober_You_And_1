@@ -305,10 +305,11 @@
     {% for x in m.messages %}
     <div class="mrow {{ x.who }}">
       <div class="mbubble">{{ x.text }}</div>
-      {% if x.link %}<a class="mlink" href="{{ x.link.href }}">{{ x.link.label }} →</a>{% endif %}
+      {% set choose_company = x.kind == 'upload' and x.link and stage == 'upload' and loop.last and m.company_prompt %}
+      {% if x.link %}<a class="{{ 'chip dark' if choose_company else 'mlink' }}" href="{{ x.link.href }}">{{ x.link.label }} →</a>{% endif %}
       {% if x.kind == 'upload' and stage == 'upload' and loop.last %}
       <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mupload">
-        <label class="chip dark">📎 급여대장 파일 고르기
+        <label class="chip {{ '' if choose_company else 'dark' }}">{{ '다른 파일 올리기' if choose_company else '📎 급여대장 파일 고르기' }}
           <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwp,.hwpx,.png,.jpg,.jpeg,.tif,.tiff,.bmp" onchange="this.form.submit()" hidden></label>
       </form>
       {% endif %}
