@@ -438,11 +438,15 @@ def _unverified_codes(g, spec):
     if (g.kind not in ("xlsx", "csv", "xls") or spec["block_height"] != 1
             or spec.get("start_rows") or not top or top < 2):
         return []
+    from ..period_columns import split
     codes = []
     for f in spec["fields"]:
         if f["role"] not in ("pay", "ded"):
             continue
         raw = str(g.get(top - 1, f["c"]) or "").strip()
+        tag, base = split(raw)
+        if tag and re.fullmatch(r"[a-z]+[\w.-]*\d[\w.-]*", base):
+            raw = base
         if re.fullmatch(r"[a-zA-Z]+[\w.-]*\d[\w.-]*", raw) and not H.lookup(raw):
             codes.append(raw)
     if not codes:
@@ -477,12 +481,19 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
         if sum(f["role"] == role for f in spec["fields"]) > 1:
             raise SpecError(f"{label}은 한 칸만 선택")
     out = Applied()
-    codes = {v: _unverified_codes(views[v], spec) if not rule else [] for v in spec["views"]}
     for vid in spec["views"]:
         if views[vid].separate_table:
             out.skipped.append(views[vid].separate_table)
         fields = _fields_with_context(views[vid], spec)
         paired_note, paired_warning = bilingual.apply_fields(views[vid], spec, fields)
+        period_note = None
+        if spec["block_height"] == 1 and not spec.get("start_rows") and spec.get("first_data_row"):
+            from ..period_columns import retarget
+            try:
+                fields, period_note = retarget(views[vid], spec["first_data_row"], fields)
+            except ValueError as exc:
+                raise SpecError(str(exc)) from exc
+        codes = _unverified_codes(views[vid], {**spec, "fields": fields}) if not rule else []
         shared_amounts = not rule and any(f["role"] in MONEY and f.get("part") is not None for f in fields)
         _unique_labels(fields)
         with header_overrides(_overrides(fields)):
@@ -512,8 +523,10 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
                     rec.questions.append(paired_warning)
                 if shared_amounts:
                     rec.questions.append("한 칸에 여러 값이 있음 — 금액 합이 맞아도 각 금액의 항목과 순서가 원본과 같은지 확인")
-                if codes[vid]:
-                    rec.questions.append("원본 코드에 항목명 범례가 없음 (" + ", ".join(codes[vid][:8])
+                if period_note:
+                    rec.notes.append(period_note)
+                if codes:
+                    rec.questions.append("원본 코드에 항목명 범례가 없음 (" + ", ".join(codes[:8])
                                          + ") — 합계가 일치해도 코드별 지급·공제 항목명을 작성처와 대조 필요")
                 if not rule:
                     rec.notes.append(f"LLM 배치표로 읽음 (보기 {vid}, 블록 {spec['block_height']}행) — 금액은 원본 셀 그대로")

@@ -578,6 +578,13 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
     if pairs and not warning:
         for c, (role, std) in pairs.items():
             cols[c] = (role, std, str(g.get(h, c)))
+    from .period_columns import references as reference_amounts
+    refs = reference_amounts(g, h + 1 if layout == "2단헤더" else h)
+    for c in refs:
+        if c in cols:
+            cols[c] = (H.INFO, "비교용 금액", cols[c][2])
+    if refs:
+        res.skipped.append(f"'{g.sheet}' {h}행 머리글 · 전월·누계 등 비교용 금액 {len(refs)}열을 당월 급여에서 제외")
     name_col = next((c for c, d in cols.items() if d[1] == "성명"), None)
     names = [c for c, d in cols.items() if d[1] == "성명" or H.lookup(d[2]) == (H.ID, "성명")]
     if name_col is None and names:
@@ -1434,6 +1441,8 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
         elif role == H.CTX:
             continue
         elif role == H.INFO:
+            if std == "비교용 금액":
+                continue
             if std in ("참고용 생년월일", "참고용 사번"):
                 secondary = True
                 continue

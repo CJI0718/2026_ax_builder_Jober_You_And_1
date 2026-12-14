@@ -21,6 +21,8 @@ import bench_suite as bench
     ("row", {"scenario": "행의 지급일 공란", "exact": 0, "blocked": 3}, "conflict", {"blocked": 2}),
     ("header", {"scenario": "코드만", "exact": 0}, "unlabelled", {"confirmed": 1}),
     ("sheet", {"scenario": "다른 코드", "exact": 2, "read": 2, "missing": 1, "warning": 1}, "unmapped", {"warning": 0}),
+    ("period", {"reference_only": True, "read": 0, "exact": 0}, "reference_only", {"read": 1}),
+    ("period", {"reference_only": False}, "normal", {"exact": 2}),
 ])
 def test_expected_outcome(family, extra, expected, broken):
     row = {"mode": "rule", "read": 3, "exact": 3, "target": 3, "confirmed": 0, **extra}

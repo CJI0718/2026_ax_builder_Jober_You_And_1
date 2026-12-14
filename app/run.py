@@ -251,8 +251,8 @@ def _unread():
         if res.records or k.startswith("sample:"):
             continue
         log = " ".join(res.skipped + res.errors)
-        if pdf_issue := worklist.pdf_issue(res):
-            why = pdf_issue
+        if issue := worklist.upload_issue(res):
+            why = issue
         elif "호출 실패" in log:
             code = re.search(r"HTTP (\d{3})", log)
             why = {"401": "AI 키가 맞지 않아요 (OPENAI_API_KEY 확인)", "403": "AI 키에 이 모델을 쓸 권한이 없어요",

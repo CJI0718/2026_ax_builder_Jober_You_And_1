@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from contextlib import nullcontext
+from itertools import islice
 import json
 import math
 import os
@@ -13,7 +14,8 @@ import tempfile
 from time import perf_counter
 
 ROOT = Path(__file__).resolve().parents[1]
-FAMILIES = ("csv", "book", "header", "sheet", "agent", "column", "context", "row", "paired", "numbered", "bilingual", "leave")
+FAMILIES = ("csv", "book", "header", "sheet", "agent", "column", "context", "row", "paired", "numbered",
+            "bilingual", "leave", "period")
 
 
 def trials(family, folder, seed, count):
@@ -26,6 +28,11 @@ def trials(family, folder, seed, count):
         return agent_trials.run(folder, seed, math.ceil(count / size))
     if family == "column":
         return column_trials.iter_trials(folder, seed, count, column_trials.TRAPS)
+    if family == "period":
+        import bench_period_columns as periods
+        tests = periods.run(folder, seed, math.ceil(count / len(periods.STYLES)))
+        return (dict(row, scenario=style, reference_only=style in periods.ONLY)
+                for style, _, row in islice(tests, count * 3))
     module = {"csv": random_ledgers, "book": workbook_trials, "header": header_trials,
               "sheet": sheet_trials, "context": context_trials, "row": row_trials,
               "paired": paired_trials, "numbered": numbered_trials, "bilingual": bilingual_trials,
@@ -46,6 +53,8 @@ def category(family, row):
         return "unmapped"
     if family == "agent" and row["fault"] in agent_trials.CONTROLS:
         return "abstain"
+    if family == "period" and row.get("reference_only"):
+        return "reference_only"
     return "normal"
 
 
@@ -64,6 +73,8 @@ def failure(family, row, kind):
         return "철회 뒤 직원 생성" if n or read or exact else None
     if n <= 0:
         return "정답 직원 누락"
+    if kind == "reference_only":
+        return "전월 자료를 당월 급여로 읽음" if read or exact else None
     if kind == "unmapped":
         if not (0 < exact == read < n and row["warning"] and row["missing"] == n - read):
             return "다른 코드의 시트 범위 또는 미인식 경고 누락"

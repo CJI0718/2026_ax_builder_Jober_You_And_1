@@ -44,6 +44,15 @@ def pdf_issue(result):
     return ""
 
 
+def upload_issue(result):
+    """직원 표를 쓰지 못한 원인과 원본에서 고칠 부분을 알려 준다."""
+    if result and not result.records and any("비교용 금액" in s and "당월 급여에서 제외" in s
+                                             for s in result.skipped):
+        return ("전월·누계 등 비교용 금액을 제외하니 이번 달 급여를 확인할 수 없어요. "
+                "당월 지급·공제·실지급액이 표시된 원본을 다시 올려 주세요.")
+    return pdf_issue(result)
+
+
 def reading(result):
     """화면에는 채택한 배치와 확인할 것만 보인다. 모델 응답·오류 전문은 노출하지 않는다."""
     info = result.llm or {}
@@ -55,7 +64,7 @@ def reading(result):
             name = "Cascade · " + name
         return name, "AI가 연결한 열을 사용했어요. 금액은 원본에서 읽고 프로그램이 검산했어요."
     if not result.records:
-        return "인식 보류", pdf_issue(result) or "직원 표를 찾지 못했어요. 형식과 원본을 확인해 주세요."
+        return "인식 보류", upload_issue(result) or "직원 표를 찾지 못했어요. 형식과 원본을 확인해 주세요."
     if info:
         return "기본 규칙 유지", "AI가 제안한 배치표를 채택하지 않았어요. 원본에서 직원 수를 확인해 주세요."
     for table in result.tables:

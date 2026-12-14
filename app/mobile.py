@@ -36,7 +36,7 @@ import alert_review as AR
 import mailconn as MC
 import monthly_inquiry as MI
 import revision_match as RM
-from worklist import pdf_issue
+from worklist import pdf_issue, upload_issue
 import rosterfile as RF
 
 bp = Blueprint("mobile", __name__)
@@ -1899,7 +1899,7 @@ def _upload_found(mst, wp, period, name):
                     "사업장명이 없어 확인이 필요해요.", kind="upload",
                     link={"href": url_for("mobile.company_setup", token=token), "label": "사업장명 확인하고 계속하기"})
             return
-        why = pdf_issue(R.STATE["results"].get(R._key("upload", name)))
+        why = upload_issue(R.STATE["results"].get(R._key("upload", name)))
         mst.say(f"‘{name}’ {why}" if why else
                 f"‘{name}’에서 직원과 회사·귀속월을 함께 확인하지 못했어요. 회사와 귀속월이 한 가지인 급여대장을 올려 주세요.",
                 [chip("시연 파일로 해 보기", "upload_demo"), chip("메일 연결로 바꿀래요", "way_mail")], kind="upload")
@@ -2535,7 +2535,7 @@ def upload():
             mst.say(f"‘{name}’은 이미 받은 파일이에요. 한 번만 반영했어요.")
             continue
         wp, period, _ = _after_saved(mst, name, "직접 올림")
-        reason = pdf_issue(R.STATE["results"].get(R._key("upload", name)))
+        reason = upload_issue(R.STATE["results"].get(R._key("upload", name)))
         why = reason or misplaced(mst, wp, period)
         if why:
             _drop_mail(mst, name)
