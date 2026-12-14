@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 from flask import (Flask, Response, abort, redirect, render_template, request,  # noqa: E402
                    url_for)
 from werkzeug.utils import secure_filename  # noqa: E402
+import worklist  # noqa: E402
 
 from jober_payroll import offices as OF  # noqa: E402
 from jober_payroll import delivery  # noqa: E402
@@ -248,11 +249,17 @@ def _summary(recs):
     ex = [r for _, r in recs if r.status == Status.EXCLUDED]
     net = sum((r.net.value for r in ok + hold if r.net and r.net.value is not None), Decimal(0))
     dates = sorted({r.pay_date for _, r in recs if r.pay_date and r.status != Status.EXCLUDED})
-    return {"n": len(recs), "hold": hold, "ok": ok, "ex": ex, "net": net, "dates": dates}
+    missing = sum(1 for r in ok + hold if not r.net or r.net.value is None)
+    return {"n": len(recs), "hold": hold, "ok": ok, "ex": ex, "net": net, "dates": dates, "missing": missing}
 
 
 def _co_sent(wp, period):
     return [x for x in read_log() if x.get("workplace") == wp and (x.get("period") or "미상") == period]
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return app.send_static_file("payroll.svg")
 
 
 @app.route("/")
@@ -266,7 +273,7 @@ def home_root():
         return redirect(url_for("co_home", wp=last, period=p if p in cos[last]["periods"] else cos[last]["periods"][-1]))
     rows = sorted(cos.items(), key=lambda kv: (kv[0].startswith("("), kv[0]))
     # 전에 보던 회사가 있는데 파일이 하나도 없다 = 파일을 뺐거나 서버가 다시 켜지며 지워짐 (처음 상태로 버튼은 쿠키도 지운다)
-    return render_template("picker.html", rows=rows, msg=request.args.get("msg"), unread=_unread(),
+    return render_template("picker.html", rows=rows, msg=request.args.get("msg"), unread=_unread(), has_demo=bool(_mobile.demo_files()),
                            lost=last if last and not STATE["results"] else None)
 
 
@@ -280,30 +287,18 @@ def co_home(wp, period):
     locked = [(k, STATE["results"][k]) for k in _locked_files(keys)]
     asked = {k: [x for x in STORE.inquiries_for(STATE["results"][k].file) if x.get("kind") == "확정본 요청"] for k in keys}
 
-    def todo_key(r):
-        owners = {RV.OWNER_OFFICE if RV.classify(q).code in r.escalated else RV.classify(q).owner for q in r.questions}
-        return (RV.OWNER_STAFF not in owners, r.employee.name)
-    todos = sorted(s["hold"], key=todo_key)
+    todos = worklist.topics(s["hold"])
     # 금액 근거로 쓰지 않은 메모만 '참고'로 (메모로 항목을 추가한 직원은 제외)
     memos = [r for r in s["ok"] if r.memo and not any(i.synthetic and (i.amount.source.cell or "").startswith("메모 근거")
                                                         for i in r.items)]
-    locked_n = sum(1 for k, r in recs if r.status == Status.CONFIRMED and k in {x for x, _ in locked})
     sent = _co_sent(wp, period)
     done = delivery.completed(sent)
     sent_ok = {delivery.version(r) for r in s["ok"] if delivery.version(r) in done}
     ready = [r for k, r in recs if r.status == Status.CONFIRMED
              and k not in {key for key, _ in locked} and delivery.version(r) not in done]
     ledgers = {k: v for k, v in RV.same_ledger(STATE["results"]).items() if k in keys}
-    office = sum(RV.office_inquiry(STATE["results"][k])["n"] for k in keys)
-    check_done = not s["hold"] and not locked
-    steps = [
-        ("자료 받기", f"파일 {len(keys)}개", "done"),
-        ("확인", "완료" if check_done else f"남은 확인 {len(s['hold']) + len(locked)}건", "done" if check_done else "now"),
-        ("명세서", f"{len(s['ok'])}/{s['n'] - len(s['ex'])}명 준비", "done" if check_done else "todo"),
-        ("발송", f"{len(sent_ok)}건 완료" if sent_ok else "대기", "done" if sent_ok and not ready and check_done else ("now" if ready else "todo")),
-        ("보관", "결과 저장 가능" if s["ok"] else "대기", "todo"),
-    ]
-    # docs/20: 4대보험 맞춰보기 요약 — 확인 필요만 할 일로 올리고, 나머지는 숫자로
+    office = sum(g["count"] for g in todos if g["owner"] == RV.OWNER_OFFICE)
+    # 보험료 확인은 발송 잠금과 별도로 요약한다.
     from collections import Counter as _C
     _ln, _nn, _nr, _saved, _rows = _notice_lines(wp, period, recs)
     ins_layers = ("공제검산", "유형신호", "법정하한", "고지대조")
@@ -316,7 +311,7 @@ def co_home(wp, period):
     has_notice = bool(_saved)
     return _co_render("co_home.html", wp, period, s=s, keys=keys, locked=locked, asked=asked, todos=todos, memos=memos,
                       ins=ins, ins_checks=ins_checks, has_notice=has_notice, ready=ready, sent_count=len(sent_ok),
-                      steps=steps, ledgers=ledgers, office=office, classify=RV.classify, staff=RV.OWNER_STAFF, locked_n=locked_n,
+                      ledgers=ledgers, office=office,
                       msg=request.args.get("msg"))
 
 
@@ -368,7 +363,12 @@ def co_check(wp, period):
         return recs
     order = {Status.REVIEW: 0, Status.CONFIRMED: 1, Status.EXCLUDED: 2}
     rows = sorted((r for _, r in recs), key=lambda r: (order.get(r.status, 3), r.section or "", r.employee.name))
-    return _co_render("co_check.html", wp, period, rows=rows, s=_summary(recs), classify=RV.classify)
+    groups = worklist.topics(rows)
+    group = next((g for i, g in enumerate(groups) if str(i) == request.args.get("topic")), None)
+    if group:
+        rows = [r for r in rows if r.record_id in group["records"]]
+    return _co_render("co_check.html", wp, period, rows=rows, s=_summary(recs), classify=RV.classify,
+                      groups=groups, group=group)
 
 
 def _notice_lines(wp, period, recs):
@@ -548,8 +548,11 @@ def dashboard():
         rows.append(s)
     tot = {x: sum(r[x] for r in rows) for x in ("n", "확정", "보류", "제외")}
     allrecs = [r for res in STATE["results"].values() for r in res.records]
+    log = read_log()
+    clients, counts = worklist.clients(STATE["results"], set(_locked_files(STATE["results"])), log)
     return render_template("dashboard.html", rows=rows, tot=tot, processed_at=STATE["processed_at"],
-                           nsent=len(read_log()), how=_breakdown(allrecs), owners=_owners(allrecs))
+                           clients=clients, counts=counts, unread=_unread(),
+                           nsent=len(delivery.completed(log)), how=_breakdown(allrecs), owners=_owners(allrecs))
 
 
 @app.post("/reload")
@@ -573,6 +576,30 @@ def reset():
     resp.delete_cookie("co_wp")
     resp.delete_cookie("co_period")
     return resp
+
+
+@app.post("/demo")
+def demo():
+    """데모카페 시연 파일 한 개를 같은 처리 경로로 읽는다. 기존 동명 파일은 보존한다."""
+    month = request.form.get("month")
+    if month not in ("07", "08"):
+        abort(400)
+    path = next((p for p in _mobile.demo_files() if f"2026-{month}_" in os.path.basename(p)), None)
+    if not path:
+        return redirect(url_for("home_root", pick=1, msg="시연 파일이 없어요. 급여대장을 직접 올려 주세요."))
+    name = os.path.basename(path)
+    target = os.path.join(UPLOADS, name)
+    os.makedirs(UPLOADS, exist_ok=True)
+    if not os.path.exists(target):
+        shutil.copyfile(path, target)
+    elif RV.file_sha(path) != RV.file_sha(target):
+        return redirect(url_for("home_root", pick=1, msg="같은 이름의 다른 파일이 있어요. 자료함에서 먼저 확인해 주세요."))
+    load_all()
+    records = STATE["results"][_key("upload", name)].records
+    if not records:
+        return redirect(url_for("home_root", pick=1))
+    r = records[0]
+    return redirect(url_for("co_home", wp=r.workplace, period=_pkey(r)))
 
 
 @app.post("/upload")
@@ -1060,6 +1087,11 @@ def next_review():
     _ensure()
     after = request.args.get("after")
     wp, period = _cookie("co_wp"), _cookie("co_period")
+    if request.args.get("scope") == "all":
+        wp, period = None, None
+    elif after in STATE["index"]:
+        previous = STATE["index"][after][1]
+        wp, period = previous.workplace, _pkey(previous)
     recs = [r for res in STATE["results"].values() for r in res.records if r.status == Status.REVIEW
             and (not wp or (r.workplace == wp and _pkey(r) == period))]
     recs.sort(key=lambda r: (any(RV.classify(q).owner == RV.OWNER_OFFICE for q in r.questions), r.file, r.record_id))

@@ -3,6 +3,14 @@
 {% block body %}
 <h1>확인 <span class="muted small">{{ wp }} · {{ period }} · 확인 필요 {{ s.hold|length }}명 · 확정 {{ s.ok|length }}명</span></h1>
 <p class="muted small">확인이 필요한 직원을 먼저 보여 줘요. 확정된 직원도 ‘원본 대조’로 원본 급여대장 칸과 나란히 볼 수 있어요.</p>
+{% if groups %}
+<nav class="filter-list" aria-label="확인 사유">
+  <a href="{{ url_for('co_check', wp=wp, period=period) }}" {% if not group %}aria-current="page"{% endif %}>전체 {{ s.n }}</a>
+  {% for t in groups %}
+  <a href="{{ url_for('co_check', wp=wp, period=period, topic=loop.index0) }}" {% if t is sameas group %}aria-current="page"{% endif %}>{{ t.label }} · {{ t.records|length }}명</a>
+  {% endfor %}
+</nav>
+{% endif %}
 <div class="tablebox">
 <table class="grid">
 <thead><tr><th>상태</th><th>직원</th><th class="r">지급총액</th><th class="r">공제총액</th><th class="r">실지급액</th><th>확인할 것</th><th></th></tr></thead>
