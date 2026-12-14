@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(browser, base, shots, pt=False, story=False, history=None, backup=None, corrections=False, formula=False,
-          company=False, alerts=False, balance=False, contacts=False):
+          company=False, alerts=False, balance=False, contacts=False, agency=False):
     errors = []
     context = browser.new_context(viewport={"width": 1366, "height": 768}, locale="ko-KR")
     context.set_default_timeout(8000)
@@ -69,6 +69,53 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
 
     page.goto(base + "/")
     demo = sorted((ROOT / "data" / "demo").glob("*.csv"))
+    if agency:
+        page.goto(base + "/admin")
+        with page.expect_navigation(timeout=30000):
+            click("가상 거래처 불러오기")
+        snap("queue-start")
+        page.locator('[data-state="ready"]').click()
+        assert "회사·귀속월 15개 · 발송 가능 47건" in page.locator("#client-count").inner_text()
+        assert page.locator(".client-row:visible .ready-link").count() == 15
+        page.locator("#client-find").fill("든든결정육점")
+        assert "회사·귀속월 1개 · 발송 가능 1건" in page.locator("#client-count").inner_text()
+        snap("queue-filter")
+        with page.expect_navigation(timeout=30000):
+            page.locator(".client-row:visible .ready-link").click()
+        page.locator(".pick:enabled").first.wait_for()
+        assert page.locator(".pick:enabled").count() == 1, (page.url, page.locator("body").inner_text()[:500])
+        page.goto(base + "/admin")
+        page.get_by_role("link", name="사무소 검토 7건").click()
+        nav = page.locator(".agency-review")
+        assert "1 / 7" in nav.inner_text() and "queue=office" in page.url
+        first = page.url
+        snap("queue-review")
+        page.get_by_role("link", name="명세서 미리보기").click()
+        page.get_by_role("link", name="원본 대조·수정").click()
+        assert page.url == first
+        page.set_viewport_size({"width": 320, "height": 720})
+        nav.get_by_text("이전 건").click()
+        assert "7 / 7" in nav.inner_text()
+        snap("queue-last", target=nav)
+        nav.get_by_text("처음으로").click()
+        assert page.url == first
+        nav.get_by_text("거래처 현황").click()
+        snap("queue-small", target=page.locator(".desk-summary"))
+        page.get_by_role("link", name="거래처 전체 31건 검토").click()
+        assert "1 / 31" in nav.inner_text() and "queue=all" in page.url
+        page.set_viewport_size({"width": 1366, "height": 768})
+        businesses = set()
+        for pos in range(1, 32):
+            assert f"{pos} / 31" in nav.inner_text()
+            businesses.add(page.locator(".top .co b").inner_text())
+            if pos < 31:
+                nav.get_by_text("다음 보류 건").click()
+        assert len(businesses) == 9
+        snap("queue-all")
+        if errors:
+            raise AssertionError(errors)
+        assert not history.exists() or not history.read_bytes()
+        return
     if contacts:
         page.goto(base + "/m")
         click("데모카페로 바로 체험하기")
@@ -1028,9 +1075,11 @@ def main():
     parser.add_argument("--alerts", action="store_true", help="예약 후 같은 이름의 미확인 첨부 두 건과 이전 탭 검사")
     parser.add_argument("--balance", action="store_true", help="잘못 적힌 총액을 두 차례 수정한 뒤 직원 PDF와 모의 발송 이력 검사")
     parser.add_argument("--contacts", action="store_true", help="명부와 직접 입력한 중복 수신처, 이전 PC 발송 이력 확인")
+    parser.add_argument("--agency", action="store_true", help="대리인용 사무소 확인 7건과 거래처 전체 보류 31건 순회")
     args = parser.parse_args()
     args.story = args.story or args.backup
-    scenarios = (args.story, args.corrections, args.formula, args.company, args.alerts, args.balance, args.contacts)
+    scenarios = (args.story, args.corrections, args.formula, args.company, args.alerts, args.balance, args.contacts,
+                 args.agency)
     if sum(scenarios) > 1:
         parser.error("각 시연 시험은 따로 실행하세요.")
     args.pt = args.pt or any(scenarios)
@@ -1060,7 +1109,7 @@ def main():
             backup = ROOT / "outputs" / "final" / "PT_오프라인_시연.html" if args.backup else None
             check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story, history, backup,
                   corrections=args.corrections, formula=args.formula, company=args.company, alerts=args.alerts,
-                  balance=args.balance, contacts=args.contacts)
+                  balance=args.balance, contacts=args.contacts, agency=args.agency)
         finally:
             browser.close()
             server.shutdown()

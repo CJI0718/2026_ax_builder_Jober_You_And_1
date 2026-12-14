@@ -3,6 +3,20 @@
 {% block body %}
 {% set e = rec.employee %}
 {% set nlegal = legal|selectattr(2, 'equalto', 'ok')|list|length %}
+{% if agency_queue %}
+<nav class="agency-review" aria-label="거래처 연속 검토">
+  <a href="{{ url_for('dashboard') }}">← 거래처 현황</a>
+  <b>{{ '사무소 확인' if agency_queue == 'office' else '전체 거래처' }}
+    {% if position %} · {{ position }} / {{ remaining }}{% else %} · 남은 보류 {{ remaining }}건{% endif %}</b>
+  <div>
+    {% if more %}
+    <a class="btn small ghost" href="{{ url_for('next_review', after=rec.record_id, direction='prev') }}">← 이전 건</a>
+    <a class="btn small" href="{{ url_for('next_review', after=rec.record_id) }}">{{ '처음으로' if position == remaining else '다음 보류 건' }} →</a>
+    {% elif position %}<span class="small">마지막 1건입니다</span>
+    {% else %}<a class="btn small" href="{{ url_for('dashboard') }}">목록으로 돌아가기</a>{% endif %}
+  </div>
+</nav>
+{% endif %}
 <div class="toolbar">
   {% if co %}<a href="{{ url_for('co_check', wp=co.wp, period=co.period) }}">← 확인 목록</a>{% else %}<a href="{{ url_for('file_view', key=key) }}">← {{ rec.file }}</a>{% endif %}
   <span class="spacer"></span>
@@ -10,7 +24,7 @@
   {% if rec.confirmed_by %}<span class="tag how">{{ rec.confirmed_by }}</span>{% endif %}
   <span class="badge {{ 'b-확정' if nlegal == 6 else 'b-보류' }}">법정 기재사항 {{ nlegal }}/6</span>
   <a class="btn small ghost" href="{{ url_for('statement', rid=rec.record_id, view='review') }}">명세서 미리보기</a>
-  <a class="btn small" href="{{ url_for('next_review', after=rec.record_id) }}">다음 보류 건 →</a>
+  {% if not agency_queue and more %}<a class="btn small" href="{{ url_for('next_review', after=rec.record_id) }}">다음 보류 건 →</a>{% endif %}
 </div>
 
 <h1 class="review-title">{{ e.name }} <span class="muted small">{{ e.birth or '' }}{% if e.emp_no %} · #{{ e.emp_no }}{% endif %} · {{ rec.workplace }} · 귀속 {{ rec.period or '—' }} · 지급일 {{ rec.pay_date or '—' }}</span></h1>

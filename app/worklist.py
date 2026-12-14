@@ -101,6 +101,25 @@ def topics(records):
                                                    -len(x["records"]), x["label"]))
 
 
+def needs_office(rec, question):
+    k = review.classify(question)
+    return k.owner == review.OWNER_OFFICE or k.code in rec.escalated
+
+
+def queue_key(rec):
+    """한 건을 해결해 보류에서 빠져도 앞뒤 거래처의 순서가 바뀌지 않는다."""
+    ref = rec.row_source
+    return (rec.workplace or "", rec.period or "", rec.file, getattr(ref, "sheet", None) or "",
+            getattr(ref, "row", None) or 0, rec.record_id)
+
+
+def review_queue(records, pending, office=False):
+    """직원별 검토가 가능한 보류 건. 파일 두 개의 범위 선택은 거래처 목록에서 먼저 처리한다."""
+    rows = [r for r in records if r.status == Status.REVIEW and (r.workplace, r.period) not in pending
+            and (not office or any(needs_office(r, q) for q in r.questions))]
+    return sorted(rows, key=queue_key)
+
+
 def clients(results, locked, log, repeated=(), *, history_issue=False):
     """세무대리인이 확인할 거래처를 먼저 정렬하고 발송과 보류를 따로 집계한다."""
     grouped = defaultdict(list)
@@ -133,4 +152,7 @@ def clients(results, locked, log, repeated=(), *, history_issue=False):
     counts = Counter(r["state"] for r in rows)
     counts["clients"] = len({r["wp"] for r in rows})
     counts["todo"] = counts["check"] + counts["office"]
+    # 한 장부에 보류와 발송 가능한 명세서, 이미 보낸 명세서가 동시에 있을 수 있다.
+    counts["with_ready"] = sum(bool(r["ready"]) for r in rows)
+    counts["with_sent"] = sum(bool(r["sent"]) for r in rows)
     return rows, counts

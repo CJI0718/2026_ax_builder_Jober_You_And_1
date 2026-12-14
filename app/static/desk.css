@@ -228,6 +228,17 @@
 .desk-summary b { display: block; font-size: 32px; line-height: 1.2; margin-bottom: 5px; }
 .desk-summary span { display: block; font-size: 13px; font-weight: 400; color: #424657; }
 .desk-summary > div:first-child span { color: #233463; }
+.queue-start { display: inline-block; margin-top: 9px; background: #fff; color: #223c89; border-radius: 12px;
+  padding: 8px 11px; font-size: 13px; font-weight: 700; word-break: keep-all; }
+.queue-start:hover { background: #172d6d; color: #fff; text-decoration: none; }
+.agency-review { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 18px;
+  background: var(--hr); margin: 0 0 12px; flex-wrap: wrap; font-size: 14px; }
+.agency-review > div { display: flex; margin-left: auto; align-items: center; gap: 8px; }
+@media (max-width: 620px) {
+  .agency-review { padding: 12px; justify-content: space-between; font-size: 13px; }
+  .agency-review > div { width: 100%; justify-content: space-between; }
+  .queue-start { padding: 7px 9px; font-size: 12px; }
+}
 .filter-list { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
 .filter-list a, .filter-list button { display: inline-block; font: inherit; font-weight: 500; font-size: 14px;
   cursor: pointer; background: var(--gray); color: #252938; border: none; text-decoration: none; padding: 9px 14px; border-radius: 999px; }
@@ -265,6 +276,8 @@
 .client-row > div:first-child a:first-child { font-size: 16px; text-decoration: none; }
 .client-row > div:last-child, .client-head span:last-child { text-align: right; }
 .client-row > div:nth-child(4) { font-variant-numeric: tabular-nums; }
+.client-sent { display: block; margin-top: 3px; }
+.client-row .ready-link { color: #163cb0; }
 .desk-foot { margin: 10px 0 20px; }
 @media (max-width: 940px) {
   .client-head { display: none; }
@@ -384,3 +397,9 @@
 }
 .recipient[aria-invalid="true"] { border-color: #c2410c; background: #fff7ed; }
 .recipient + .q:not([hidden]) { display: block; }
+@media (max-width: 700px) {
+  .work-tools .filter-list { flex-wrap: wrap; }
+  .work-tools .filter-list button { padding: 8px 10px; font-size: 13px; }
+  .desk-summary .queue-start { padding-inline: 7px; }
+  .desk-summary > div { word-break: keep-all; }
+}

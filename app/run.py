@@ -177,6 +177,25 @@ def reviewer():
     return (request.cookies.get("reviewer") or "담당자").strip()[:20] or "담당자"
 
 
+_QUEUE_VIEWS = {"next_review", "review_view", "review_act", "review_undo", "statement"}
+
+
+def _queue_mode():
+    if not has_request_context() or request.endpoint not in _QUEUE_VIEWS:
+        return None
+    key = request.args.get("queue")
+    if not key and request.endpoint == "next_review":
+        key = request.args.get("scope")  # 이전 전체 검토 링크
+    return key if key in ("all", "office") else None
+
+
+@app.url_defaults
+def _keep_review_queue(endpoint, values):
+    """화면의 URL로만 범위를 이어 간다. 같은 브라우저의 다른 회사 탭에는 적용하지 않는다."""
+    if endpoint in _QUEUE_VIEWS and "queue" not in values and (mode := _queue_mode()):
+        values["queue"] = mode
+
+
 @app.context_processor
 def _inject():
     co = None
@@ -198,7 +217,7 @@ def _inject():
             co = {"wp": wp, "period": period, "periods": _companies().get(wp, {}).get("periods", []),
                   "hold": sum(1 for _, r in recs if r.status == Status.REVIEW)}
     history = request.environ.get("jober.history")
-    return {"reviewer": reviewer(), "nrules": len(STORE.rules), "co": co,
+    return {"reviewer": reviewer(), "nrules": len(STORE.rules), "co": co, "agency_queue": _queue_mode(),
             "history_issue": history.problem if history else ""}
 
 
@@ -677,6 +696,9 @@ def dashboard():
                                        STATE.get("repeated", ()), history_issue=bool(send_history().problem))
     for client in clients:
         client["scope"] = STATE.get("file_scope", {}).get((client["wp"], client["period"]))
+    pending = STATE.get("file_scope", {})
+    counts["queue"] = len(worklist.review_queue(allrecs, pending))
+    counts["office_queue"] = len(worklist.review_queue(allrecs, pending, office=True))
     return render_template("dashboard.html", rows=rows, tot=tot, processed_at=STATE["processed_at"],
                            clients=clients, counts=counts, unread=_unread(),
                            nsent=len(delivery.completed(log)), how=_breakdown(allrecs), owners=_owners(allrecs))
@@ -1203,11 +1225,17 @@ def review_view(rid):
     _notice_lines(rec.workplace, _pkey(rec), _co_records(rec.workplace, _pkey(rec)))   # docs/20: 저장된 고지내역 대조를 붙여 둠
     win = RV.original_window(STATE["paths"][key], rec, res.tables)
     qs = [(q, RV.classify(q)) for q in rec.questions]
+    mode = _queue_mode()
+    if mode == "office":
+        qs.sort(key=lambda x: not worklist.needs_office(rec, x[0]))
+    remaining = _review_rows(mode, rec)
+    number = next((n for n, r in enumerate(remaining, 1) if r.record_id == rid), None)
     amounts = [(f"{i.kind.value}:{i.name_raw}", i.kind.value, i.name_raw, i.name_std, i.amount) for i in rec.items] + \
         [(t, "합계", lab, lab, a) for t, lab, a in (("gross", "지급총액", rec.gross),
                                                  ("deduction_total", "공제총액", rec.deduction_total),
                                                  ("net", "실지급액", rec.net))]
     return render_template("review.html", rec=rec, key=key, res=res, win=win, qs=qs, amounts=amounts,
+                           remaining=len(remaining), position=number, more=len(remaining) > int(bool(number)),
                            balance=worklist.check_amounts(rec),
                            legal=legal_checklist(rec), Status=Status, cands=_memo_cands(rec),
                            std_cands=SG.candidates_for(rec), revision=_review_revision(rec),
@@ -1400,25 +1428,36 @@ def review_undo(rid, aid):
                             k="ok" if rec2.status == Status.CONFIRMED else "hold"))
 
 
+def _review_rows(mode, current):
+    records = (r for _, r in STATE["index"].values())
+    if mode:
+        return worklist.review_queue(records, STATE.get("file_scope", {}), office=mode == "office")
+    wp, period = ((current.workplace, _pkey(current)) if current else (_cookie("co_wp"), _cookie("co_period")))
+    local = [r for r in records if r.status == Status.REVIEW
+             and (not wp or (r.workplace, _pkey(r)) == (wp, period))]
+    return sorted(local, key=lambda r: (any(worklist.needs_office(r, q) for q in r.questions), r.file, r.record_id))
+
+
 @app.route("/next-review")
 def next_review():
-    """보류 건을 차례로 연다: 담당자가 바로 풀 수 있는 것 먼저, 사무소 회신이 필요한 것은 뒤로."""
+    """대리인은 거래처 간 이동, 회사 단위 검토는 현재 사업장과 귀속월 내에서 이동."""
     _ensure()
+    mode = _queue_mode()
     after = request.args.get("after")
-    wp, period = _cookie("co_wp"), _cookie("co_period")
-    if request.args.get("scope") == "all":
-        wp, period = None, None
-    elif after in STATE["index"]:
-        previous = STATE["index"][after][1]
-        wp, period = previous.workplace, _pkey(previous)
-    recs = [r for res in STATE["results"].values() for r in res.records if r.status == Status.REVIEW
-            and (not wp or (r.workplace == wp and _pkey(r) == period))]
-    recs.sort(key=lambda r: (any(RV.classify(q).owner == RV.OWNER_OFFICE for q in r.questions), r.file, r.record_id))
-    ids = [r.record_id for r in recs]
-    if not ids:
+    current = STATE["index"].get(after, (None, None))[1]
+    rows = _review_rows(mode, current)
+    if not rows:
         return redirect(url_for("dashboard"))
-    nxt = ids[(ids.index(after) + 1) % len(ids)] if after in ids else ids[0]
-    return redirect(url_for("review_view", rid=nxt))
+    if mode and current:
+        cursor = worklist.queue_key(current)
+        if request.args.get("direction") == "prev":
+            nxt = next((r for r in reversed(rows) if worklist.queue_key(r) < cursor), rows[-1])
+        else:
+            nxt = next((r for r in rows if worklist.queue_key(r) > cursor), rows[0])
+    else:
+        pos = next((i for i, r in enumerate(rows) if r.record_id == after), -1)
+        nxt = rows[(pos + 1) % len(rows)]
+    return redirect(url_for("review_view", rid=nxt.record_id))
 
 
 @app.route("/rules")

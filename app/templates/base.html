@@ -15,7 +15,8 @@
   {% if co %}
   <a class="brand" href="{{ url_for('co_home', wp=co.wp, period=co.period) }}">자버 급여<span class="hrtag">인사관리 · 급여명세서</span></a>
   <div class="co">
-    <span class="tag how" title="회사(경영주·급여 담당자)가 보는 화면">경영주용</span>
+    {% if agency_queue %}<a class="tag how" href="{{ url_for('dashboard') }}">대리인용</a>
+    {% else %}<span class="tag how" title="회사(경영주·급여 담당자)가 보는 화면">경영주용</span>{% endif %}
     <b>{{ co.wp }}</b>
     <form action="{{ url_for('home_root') }}" method="get" class="inline" onsubmit="return false">
       <label class="sr-only" for="period">귀속월</label>

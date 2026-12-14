@@ -41,17 +41,23 @@ if (search) {
   const update = () => {
     const state = filters.find(b => b.getAttribute('aria-pressed') === 'true')?.dataset.state || 'all';
     const query = simplify(search.value);
-    let visible = 0;
+    let visible = 0, ready = 0, sent = 0;
     clients.forEach((el, index) => {
       const status = el.dataset.status;
-      const show = state === 'all' || state === status ||
-        (state === 'todo' && ['office', 'check'].includes(status));
+      const show = prefix === 'client' && (state === 'ready' || state === 'sent')
+        ? Number(el.dataset[state]) > 0
+        : state === 'all' || state === status || (state === 'todo' && ['office', 'check'].includes(status));
       el.hidden = !show || !matches[index].includes(query);
-      if (!el.hidden) visible += 1;
+      if (!el.hidden) {
+        visible += 1;
+        ready += Number(el.dataset.ready || 0);
+        sent += Number(el.dataset.sent || 0);
+      }
     });
     const count = document.getElementById(prefix + '-count');
     count.textContent = prefix === 'check' ? (query ? '검색 결과 ' + visible + '명' : '')
-      : (historyList ? '발송 시도 ' : '사업장·귀속월 기준 ') + visible + '건';
+      : historyList ? '발송 시도 ' + visible + '건'
+        : '회사·귀속월 ' + visible + '개 · 발송 가능 ' + ready + '건 · 보냄 ' + sent + '건';
     document.getElementById(prefix + '-empty').hidden = visible > 0;
   };
   filters.forEach(b => b.addEventListener('click', () => {
@@ -59,6 +65,7 @@ if (search) {
     update();
   }));
   search.addEventListener('input', update);
+  window.addEventListener('pageshow', update);
   update();
 }
 document.querySelectorAll('form[data-save]').forEach(form => {

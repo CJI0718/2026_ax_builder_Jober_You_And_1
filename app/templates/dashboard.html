@@ -25,23 +25,27 @@
 {% for f, why in unread %}<div><a href="{{ url_for('file_view', key='upload:' ~ f) }}">{{ f }}</a> · {{ why }}</div>{% endfor %}</div>{% endif %}
 {% if clients %}
 <div class="desk-summary">
-  <div><b>{{ counts.todo }}</b>검토할 월별 급여대장<span>사무소 확인 {{ counts.office }}건 포함</span></div>
-  <div><b>{{ tot['보류'] }}</b>직원별 보류<span>사유 {{ owners['담당자'] + owners['사무소'] }}건</span></div>
-  <div><b>{{ tot['확정'] }}</b>확정된 내역<span>자동 {{ how['자동'] }} · 위임 {{ how['위임 규칙'] }} · 직접 {{ how['담당자 확인'] }}</span></div>
+  <div><b>{{ counts.todo }}</b>검토할 회사·월<span>사무소 확인 {{ counts.office }}개 포함</span>
+    {% if counts.office_queue %}<a class="queue-start" href="{{ url_for('next_review', queue='office') }}">사무소 검토 {{ counts.office_queue }}건 →</a>{% endif %}</div>
+  <div><b>{{ tot['보류'] }}</b>직원별 보류<span>사유 {{ owners['담당자'] + owners['사무소'] }}건</span>
+    {% if counts.queue %}<a class="queue-start" href="{{ url_for('next_review', queue='all') }}" aria-label="거래처 전체 {{ counts.queue }}건 검토">전체 {{ counts.queue }}건 검토 →</a>{% endif %}</div>
+  <div><b>{{ tot['확정'] }}</b>확정된 내역<span>자동&nbsp;{{ how['자동'] }} · 위임&nbsp;{{ how['위임 규칙'] }} · 직접&nbsp;{{ how['담당자 확인'] }}</span></div>
   <div><b>{{ clients|sum(attribute='ready') }}</b>발송 가능<span>발송 완료 {{ clients|sum(attribute='sent') }}건 제외</span></div>
 </div>
 <div class="head-row work-tools">
   <div class="filter-list" role="group" aria-label="거래처 상태">
-    {% for k, label, count in [('all','전체',clients|length),('todo','검토 필요',counts.todo),('office','사무소 확인',counts.office),('ready','발송 가능',counts.ready),('sent','발송 완료',counts.sent)] %}
+    {% for k, label, count in [('all','전체',clients|length),('todo','검토 필요',counts.todo),('office','사무소 확인',counts.office),('ready','발송 가능',counts.with_ready),('sent','발송 이력 있음',counts.with_sent)] %}
     <button type="button" aria-pressed="{{ 'true' if loop.first else 'false' }}" data-state="{{ k }}">{{ label }} {{ count }}</button>
     {% endfor %}
   </div>
   <input type="search" aria-label="거래처 찾기" placeholder="회사명 · 귀속월 · 파일명 검색" id="client-find">
 </div>
+<div class="small muted desk-foot"><span id="client-count" aria-live="polite">사업장·귀속월 기준 {{ clients|length }}건</span>
+  {% if tot['보류'] > counts.queue %} · 명단이 겹친 파일의 보류 {{ tot['보류'] - counts.queue }}건은 명단 비교부터 진행하세요.{% endif %}</div>
 <section class="client-list" aria-label="사업장과 귀속월별 진행 상황">
 <div class="client-head"><span>거래처 · 귀속월</span><span>진행 상태</span><span>우선 확인할 내용</span><span>발송 가능</span><span>다음 작업</span></div>
 {% for c in clients %}
-<article class="client-row" data-status="{{ c.state }}" data-files="{{ c.files|join(' ') }}">
+<article class="client-row" data-status="{{ c.state }}" data-files="{{ c.files|join(' ') }}" data-ready="{{ c.ready }}" data-sent="{{ c.sent }}">
   <div><a href="{{ url_for('co_home', wp=c.wp, period=c.period) }}"><b>{{ c.wp }}</b></a>
     <div class="muted small">{{ c.period }} · 내역 {{ c.n }}건 · <a href="{{ url_for('co_files', wp=c.wp, period=c.period) }}">파일 {{ c.files|length }}개</a></div></div>
   <div><span class="badge b-{{ '보류' if c.state in ('office', 'check') else '제외' if c.state == 'excluded' else '확정' }}">{{ {'office':'사무소 확인', 'check':'확정본 확인' if c.locked else '검토 필요', 'ready':'발송 가능', 'sent':'발송 완료','excluded':'대상 없음'}[c.state] }}</span></div>
@@ -50,15 +54,14 @@
        {% elif c.focus %}{{ c.focus.label }}{% if c.hold %} <span class="small muted">· 보류 {{ c.hold }}건</span>{% endif %}
        {% elif c.locked %}사무소 확정본 여부{% elif history_issue %}발송 이력 확인{% elif c.sent %}발송 완료 {{ c.sent }}건{% else %}—{% endif %}
        {% if c.ins %}<div class="small"><a href="{{ url_for('co_insurance', wp=c.wp, period=c.period) }}">보험료 대조 {{ c.ins }}건</a></div>{% endif %}</div>
-  <div><b>{{ c.ready }}건</b></div>
+  <div>{% if c.ready %}<a class="ready-link" href="{{ url_for('co_send', wp=c.wp, period=c.period) }}" aria-label="{{ c.wp }} {{ c.period }} 발송 가능 {{ c.ready }}건"><b>{{ c.ready }}건 →</b></a>{% else %}<b>0건</b>{% endif %}
+    {% if c.sent %}<a class="small muted client-sent" href="{{ url_for('sent', wp=c.wp, period=c.period) }}">보냄 {{ c.sent }}건</a>{% endif %}</div>
   {% if c.scope %}<div><a class="btn small" href="{{ url_for('mobile.resolve_scope', wp=c.wp, period=c.period, source='pc') }}">명단 비교 →</a></div>
   {% else %}<div><a class="btn small {{ '' if c.hold or c.locked or c.repeated else 'ghost' }}" href="{{ url_for('co_files' if c.repeated else 'co_home' if c.locked else 'co_check' if c.hold or c.state == 'excluded' else 'co_send', wp=c.wp, period=c.period) }}">{{ '대조하기' if c.repeated else '검토하기' if c.hold or c.locked else '열기' }} →</a></div>{% endif %}
 </article>
 {% endfor %}
 <p hidden id="client-empty" role="status">맞는 거래처가 없어요. 검색어나 상태를 바꿔 보세요.</p>
 </section>
-<div class="small muted desk-foot"><span id="client-count" aria-live="polite">사업장·귀속월 기준 {{ clients|length }}건</span>
-  {% if tot['보류'] %} · <a href="{{ url_for('next_review', scope='all') }}">전체 거래처 보류 순서대로 검토하기 →</a>{% endif %}</div>
 {% endif %}
 <details class="card" {% if not clients %}open{% endif %}>
 <summary>파일별 인식 결과와 관리 · {{ rows|length }}개</summary>
