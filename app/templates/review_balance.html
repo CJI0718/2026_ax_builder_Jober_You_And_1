@@ -1,0 +1,39 @@
+{% if balance %}
+<section class="balance" aria-label="합계 다시 확인">
+  {% for b in balance %}
+  {% set a = b.amount %}
+  <article class="balance-line {{ 'matched' if b.passed }}" data-total="{{ b.target }}">
+    <div class="balance-head">
+      <h2>{{ b.label }}{% if b.passed %} · 수정 후 검산 일치{% else %} · {{ b.diff|abs|won }}원 차이{% endif %}</h2>
+      {% if win and a.source in win.positions %}
+      <a class="cell-link" href="#{{ win.positions[a.source] }}">원본 {{ a.source.label() }} 보기</a>
+      {% elif a.source %}<span class="small">원본 위치 {{ a.source.label() }}</span>{% endif %}
+    </div>
+    {% if not b.passed %}
+    <div class="balance-values">
+      <div><span>{{ '수정한' if a.edit else '읽은' }} {{ b.label }}</span><strong>{{ a.value|won }}원</strong></div>
+      <div><span>검산값</span><strong>{{ b.expected|won }}원</strong></div>
+      <div class="balance-basis">{{ b.basis }}<br>{{ b.label }}이 검산값보다 {{ '커요' if b.diff > 0 else '작아요' }}.</div>
+    </div>
+    {% endif %}
+    {% if a.edit %}
+      <div class="balance-log">원본 {{ a.edit.orig|won }}{% if a.edit.previous is defined %} → 직전 {{ a.edit.previous|won }}{% endif %} → 현재 <b>{{ a.value|won }}원</b> · {{ a.edit.by }} · {{ a.edit.reason }}</div>
+    {% endif %}
+    {% if not b.passed %}
+    <details class="balance-edit">
+      <summary>확인한 {{ b.label }} 입력</summary>
+      <p>항목이 누락되거나 잘못 읽혔을 수도 있어요. 원본이나 작성처 회신으로 {{ b.label }}을 확인한 경우에만 고쳐 주세요.</p>
+      <form action="{{ url_for('review_act', rid=rec.record_id) }}" method="post">
+        <input type="hidden" name="revision" value="{{ revision }}">
+        <input type="hidden" name="op" value="set_amount">
+        <input type="hidden" name="target" value="{{ b.target }}">
+        <label>확인한 {{ b.label }} (원)<input name="value" required autocomplete="off" placeholder="직접 입력"></label>
+        <label>수정 근거<input name="reason" required maxlength="300" placeholder="예시 · 작성처 회신 확인"></label>
+        <button class="btn">저장하고 다시 검산</button>
+      </form>
+    </details>
+    {% endif %}
+  </article>
+  {% endfor %}
+</section>
+{% endif %}

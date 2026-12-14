@@ -48,6 +48,8 @@ def check(run):
     c = run.app.test_client()
     require(len(run._mobile.demo_files()) == 7, "data/demo에 CSV 7개가 필요해요.")
     require("PT 모드" in c.get("/").text, "시작 화면")
+    practice = c.get("/pt/practice.csv")
+    require(practice.status_code == 200 and '2,996,122' in practice.data.decode("utf-8-sig"), "수정 연습용 CSV")
     for case, cell in (("C1", "F8"), ("C2", "O3"), ("C3", "B17"), ("C4", "I6")):
         lab = c.get(f"/pt/compare?case={case}&issue=1").text
         require(lab.count("검산 4/5") == 3 and f"{cell}에서 100,000원 차이" in lab, f"{case} 검산")

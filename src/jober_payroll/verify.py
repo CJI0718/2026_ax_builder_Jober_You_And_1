@@ -85,7 +85,8 @@ def _sum_check(rec, kind, total, label):
     s = sum((i.amount.value for i in items), Decimal(0))
     diff = total.value - s
     ok = abs(diff) < Decimal("0.5")
-    return Check(label, ok, f"항목합 {won(s)} / 원본 {won(total.value)}" + ("" if ok else f" → 차이 {won(diff)}")), diff
+    current = "수정값" if total.edit else "원본"
+    return Check(label, ok, f"항목합 {won(s)} / {current} {won(total.value)}" + ("" if ok else f" → 차이 {won(diff)}")), diff
 
 
 def sums_passed(rec: PayrollRecord) -> bool:
@@ -107,8 +108,9 @@ def run_checks(rec: PayrollRecord):
             sum((i.amount.value for i in rec.deduction_items()), Decimal(0))
         diff = rec.gross.value - ded - rec.net.value
         ok = abs(diff) < Decimal("0.5")
+        current = "수정값" if rec.net.edit else "원본"
         rec.checks.append(Check("지급총액 − 공제총액 = 실지급액", ok,
-                                f"{won(rec.gross.value)} − {won(ded)} = {won(rec.gross.value - ded)} / 원본 {won(rec.net.value)}"
+                                f"{won(rec.gross.value)} − {won(ded)} = {won(rec.gross.value - ded)} / {current} {won(rec.net.value)}"
                                 + ("" if ok else f" → 차이 {won(diff)}")))
     else:
         why = ("실지급액 또는 지급총액 수식의 계산 결과가 저장되지 않음"

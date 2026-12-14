@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(browser, base, shots, pt=False, story=False, history=None, backup=None, corrections=False, formula=False,
-          company=False, alerts=False):
+          company=False, alerts=False, balance=False):
     errors = []
     context = browser.new_context(viewport={"width": 1366, "height": 768}, locale="ko-KR")
     context.set_default_timeout(8000)
@@ -69,6 +69,60 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
 
     page.goto(base + "/")
     demo = sorted((ROOT / "data" / "demo").glob("*.csv"))
+    if balance:
+        import pymupdf
+        with page.expect_download() as download:
+            page.get_by_role("link", name="금액 오류 예제 CSV").click()
+        file = download.value
+        assert file.suggested_filename == "가상연습카페_급여대장_2026-07.csv", file.suggested_filename
+        with page.expect_navigation(timeout=30000):
+            page.locator(".upload-zone input[type=file]").set_input_files({
+                "name": file.suggested_filename, "mimeType": "text/csv", "buffer": file.path().read_bytes()})
+        page.get_by_role("link", name="홈", exact=True).click()
+        page.locator(".status-links").get_by_text("확인 필요").click()
+        page.get_by_role("row").filter(has_text="하현빈").get_by_text("확인하기").click()
+        rid = page.url.split("/review/")[1].split("?")[0]
+        line = page.locator('.balance-line[data-total="net"]')
+        assert "100,000원 차이" in line.inner_text() and "2,896,122원" in line.inner_text()
+        snap("balance-proof", target=line)
+        line.locator(".cell-link").click()
+        assert "2,996,122" in page.locator("#cell-note").inner_text()
+        snap("balance-original", target=page.locator("#cell-note"))
+        page.locator("#cell-note button").click()
+        page.set_viewport_size({"width": 320, "height": 720})
+        for num, value in enumerate(("2,939,999", "2,896,122")):
+            line.locator("summary").click()
+            field = line.locator("input[name=value]")
+            assert not field.input_value()
+            field.fill(value)
+            line.locator("input[name=reason]").fill("가상 작성처 회신 확인")
+            snap("balance-edit-" + str(num), target=line.locator(".balance-edit"))
+            click("저장하고 다시 검산")
+            if not num:
+                assert "43,877원 차이" in line.inner_text()
+        assert "수정 후 검산 일치" in line.inner_text() and not line.locator("form").count()
+        assert "원본 2,996,122 → 직전 2,939,999 → 현재 2,896,122원" in line.locator(".balance-log").text_content()
+        snap("balance-ok", target=line)
+        pdf = page.request.get(base + "/statement/" + rid + ".pdf")
+        assert pdf.ok
+        with pymupdf.open(stream=pdf.body(), filetype="pdf") as doc:
+            statement = "".join(doc[0].get_text().split())
+            assert len(doc) == 1 and "하현빈" in statement and "2,896,122" in statement
+            assert all(s not in statement for s in ("2,939,999", "2,996,122", "회신"))
+        page.set_viewport_size({"width": 1366, "height": 768})
+        page.get_by_role("link", name="명세서·발송", exact=True).click()
+        page.get_by_label("하현빈 고르기").check()
+        page.locator("select[name=channel]").select_option(label="이메일")
+        page.get_by_label("하현빈 받는 곳").fill("demo@example.test")
+        click("고른 직원 발송")
+        assert "모의 발송 1건 완료" in page.locator("body").inner_text()
+        page.get_by_role("link", name="발송 이력", exact=True).last.click()
+        rows = page.locator("tbody tr")
+        assert rows.count() == 1 and "하현빈" in rows.inner_text() and "2,896,122원" in rows.inner_text()
+        snap("balance-sent", target=rows)
+        if errors:
+            raise AssertionError(errors)
+        return
     if alerts:
         page.set_viewport_size({"width": 320, "height": 700})
         page.goto(base + "/m")
@@ -929,9 +983,10 @@ def main():
     parser.add_argument("--formula", action="store_true", help="계산 결과가 없는 한영 혼용 대장과 사무소 문의 확인")
     parser.add_argument("--company", action="store_true", help="사업장명이 없는 06번 가상 급여대장 초기 설정")
     parser.add_argument("--alerts", action="store_true", help="예약 후 같은 이름의 미확인 첨부 두 건과 이전 탭 검사")
+    parser.add_argument("--balance", action="store_true", help="잘못 적힌 총액을 두 차례 수정한 뒤 직원 PDF와 모의 발송 이력 검사")
     args = parser.parse_args()
     args.story = args.story or args.backup
-    scenarios = (args.story, args.corrections, args.formula, args.company, args.alerts)
+    scenarios = (args.story, args.corrections, args.formula, args.company, args.alerts, args.balance)
     if sum(scenarios) > 1:
         parser.error("각 시연 시험은 따로 실행하세요.")
     args.pt = args.pt or any(scenarios)
@@ -960,7 +1015,8 @@ def main():
             assert history.resolve() == Path(run.SEND_LOG).resolve()
             backup = ROOT / "outputs" / "final" / "PT_오프라인_시연.html" if args.backup else None
             check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story, history, backup,
-                  corrections=args.corrections, formula=args.formula, company=args.company, alerts=args.alerts)
+                  corrections=args.corrections, formula=args.formula, company=args.company, alerts=args.alerts,
+                  balance=args.balance)
         finally:
             browser.close()
             server.shutdown()

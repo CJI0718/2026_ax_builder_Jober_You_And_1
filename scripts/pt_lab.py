@@ -1,6 +1,7 @@
 """로컬 PT 전용. 동일한 가상 엑셀을 규칙과 과거 두 배치표로 읽고 CSV 기준값과 대조한다."""
 from __future__ import annotations
 
+import csv
 import io
 import json
 import os
@@ -24,6 +25,21 @@ CASES = {
     "C4": ("지급·공제 좌우", "I6", "20261214-222557", "20261210-204439"),
 }
 METHODS = {"rule": "규칙", "cascade": "Cascade", "react": "ReAct"}
+
+
+@bp.get("/practice.csv")
+def practice():
+    """직접 업로드·수정할 수 있는 가상 파일. 첫 직원의 실지급액 한 칸만 다르게 만든다."""
+    path = next((Path(config.ROOT) / "data" / "demo").glob("*_2026-07_*.csv"))
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        rows = list(csv.reader(source))
+    rows[0][0] = rows[0][0].replace("데모카페", "가상연습카페")
+    net = rows[1].index("세후 지급액")
+    rows[2][net] = f"{int(rows[2][net].replace(',', '')) + 100_000:,}"
+    buf = io.StringIO()
+    csv.writer(buf).writerows(row for row in rows if row and row[0].strip() != "합계")
+    return send_file(io.BytesIO(buf.getvalue().encode("utf-8-sig")), as_attachment=True,
+                     download_name="가상연습카페_급여대장_2026-07.csv", mimetype="text/csv")
 
 
 def workbook(directory, case, issue):

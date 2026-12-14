@@ -1204,6 +1204,7 @@ def review_view(rid):
                                                  ("deduction_total", "공제총액", rec.deduction_total),
                                                  ("net", "실지급액", rec.net))]
     return render_template("review.html", rec=rec, key=key, res=res, win=win, qs=qs, amounts=amounts,
+                           balance=worklist.check_amounts(rec),
                            legal=legal_checklist(rec), Status=Status, cands=_memo_cands(rec),
                            std_cands=SG.candidates_for(rec), revision=_review_revision(rec),
                            can_remember=bool(valid_birth(rec.employee.birth, rec.period) or rec.employee.emp_no),

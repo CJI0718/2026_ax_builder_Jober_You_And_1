@@ -353,3 +353,32 @@
   .choose-files .btn { width: 100%; margin: 6px auto; }
   .choose-files summary, .choose-files label { min-height: 44px; }
 }
+
+/* 합계와 검산값을 비교할 때에는 표를 가로로 움직이지 않아도 된다. */
+.balance { display: grid; gap: 10px; margin: 14px 0; }
+.balance-line { border: 1px solid #ecc9a8; background: #fffbf5; border-radius: 18px; padding: 16px 20px; }
+.balance-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 14px; }
+.balance-head h2 { margin: 0; font-size: 18px; color: #944309; }
+.balance-head a { display: inline-flex; align-items: center; min-height: 32px; font-size: 14px; }
+.balance-values { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 34px; margin: 8px 0; }
+.balance-values span { color: #655544; font-size: 13px; }
+.balance-values strong { display: block; font-variant-numeric: tabular-nums; font-size: 23px; }
+.balance-basis, .balance-log, .balance-edit p { font-size: 14px; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
+.balance-log { margin-top: 6px; }
+.balance-line.matched { border-color: #aed9c6; background: #f0fdf6; }
+.balance-line.matched h2 { color: #136345; font-size: 16px; }
+.balance-edit { margin-top: 10px; }
+.balance-edit summary { display: list-item; width: fit-content; background: white; border: 1px solid #d8cfc6; font-size: 14px; font-weight: 650; padding: 10px 14px; border-radius: 12px; cursor: pointer; }
+.balance-edit p { margin: 12px 0; }
+.balance-edit form { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.balance-edit label { display: grid; flex: 1 1 175px; min-width: 0; gap: 4px; font-size: 14px; font-weight: 650; }
+.balance-edit label + label { flex: 2 1 230px; }
+.balance-edit input { width: 100%; min-width: 0; height: 44px; font-size: 16px; padding: 8px 12px; }
+.balance-edit button { min-height: 44px; }
+@media (max-width: 600px) {
+  .balance-line { padding: 14px; }
+  .balance-values { gap: 8px 16px; }
+  .balance-values strong { font-size: 18px; }
+  .balance-head h2 { font-size: 17px; }
+  .balance-edit button { width: 100%; }
+}

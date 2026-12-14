@@ -1,9 +1,37 @@
 """인식 결과를 거래처·귀속월과 담당자별로 묶는다. 레코드의 판정은 바꾸지 않는다."""
 from collections import Counter, defaultdict
+from decimal import Decimal
 import re
 
 from jober_payroll import delivery, review
 from jober_payroll.schema import Status
+from jober_payroll.verify import won
+
+
+def check_amounts(rec):
+    """실패한 검산의 양변과 최근 합계 수정을 보여 준다. 한쪽이 정답이라고 가정하지 않는다."""
+    if len(rec.checks) != 3:
+        return []
+    pay = sum((i.amount.value for i in rec.pay_items() if i.amount.value is not None), Decimal(0))
+    ded = sum((i.amount.value for i in rec.deduction_items() if i.amount.value is not None), Decimal(0))
+    gross = rec.gross.value if rec.gross else None
+    total = rec.deduction_total.value if rec.deduction_total else None
+    used = total if total is not None else ded
+    net = gross - used if gross is not None else None
+    explanation = (f"지급총액 {won(gross)}원 − {'공제총액' if total is not None else '공제 항목합'} {won(used)}원"
+                   if gross is not None else "")
+    out = []
+    for check, (target, label, expected, basis) in zip(rec.checks, (
+            ("gross", "지급총액", pay, "읽은 지급 항목의 합계"),
+            ("deduction_total", "공제총액", ded, "읽은 공제 항목의 합계"),
+            ("net", "실지급액", net, explanation))):
+        a = getattr(rec, target)
+        if (check.ok is None or not a or a.value is None or expected is None
+                or check.ok and not a.edit):
+            continue
+        out.append(dict(target=target, label=label, amount=a, expected=expected, basis=basis,
+                        diff=a.value - expected, passed=check.ok))
+    return sorted(out, key=lambda x: x["passed"])
 
 
 def pdf_issue(result):

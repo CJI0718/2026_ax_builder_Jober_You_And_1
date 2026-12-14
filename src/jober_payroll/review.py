@@ -387,16 +387,25 @@ def check_target(rec, key, *, pay_only=False):
 
 def _set_amount(rec, target: str, value: Decimal, a: dict):
     edit = {"orig": None, "by": a["by"], "at": a["at"], "reason": a["reason"], "action_id": a["id"]}
+
+    def track(old):
+        previous = None if old is None or old.value is None else str(old.value)
+        if old and old.edit:
+            edit["orig"] = old.edit["orig"]
+            edit["previous"] = previous
+        else:
+            edit["orig"] = previous
+
     if target in ("gross", "deduction_total", "net"):
         old = getattr(rec, target)
-        edit["orig"] = None if old is None or old.value is None else str(old.value)
+        track(old)
         src = old.source if old is not None else _human_ref(rec, a["by"])
         setattr(rec, target, Amount(value, src, unit="원", note=f"담당자 수정 (원본 {won(edit['orig'])})", edit=edit))
         return True
     item = _find_item(rec, target)
     if item is None:
         return False
-    edit["orig"] = None if item.amount.value is None else str(item.amount.value)
+    track(item.amount)
     item.amount = Amount(value, item.amount.source, unit="원", note=f"담당자 수정 (원본 {won(edit['orig'])})", edit=edit)
     return True
 

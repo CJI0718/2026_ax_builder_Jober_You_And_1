@@ -16,6 +16,7 @@
 <h1 class="review-title">{{ e.name }} <span class="muted small">{{ e.birth or '' }}{% if e.emp_no %} · #{{ e.emp_no }}{% endif %} · {{ rec.workplace }} · 귀속 {{ rec.period or '—' }} · 지급일 {{ rec.pay_date or '—' }}</span></h1>
 
 {% if msg %}<div class="flash {{ msgkind }}" role="status">{{ msg }}</div>{% endif %}
+{% include "review_balance.html" %}
 {% if qs or linked %}
 <nav class="review-next" aria-label="검토할 항목">
   {% if linked %}<a href="#linked">연동 후보 {{ linked|length }}건 확인하기 ↓</a>{% endif %}
@@ -113,7 +114,7 @@
           <input name="reason" aria-label="{{ raw }} 수정 사유" placeholder="사유 (필수)" size="14" required>
           <button class="btn small">고치기</button>
         </form></details>
-        {% if a.edit %}<div class="src">원본 {{ a.edit.orig|won }} → {{ a.edit.by }} · {{ a.edit.reason }}</div>{% endif %}</td>
+        {% if a.edit %}<div class="src">원본 {{ a.edit.orig|won }}{% if a.edit.previous is defined %} → 직전 {{ a.edit.previous|won }}{% endif %} · {{ a.edit.by }} · {{ a.edit.reason }}</div>{% endif %}</td>
       <td class="small src">{% if win and a.source in win.positions %}<a class="cell-link" href="#{{ win.positions[a.source] }}" aria-label="{{ raw }} 원본 {{ a.source.label() }}"
         {% if a.source in win.shared %}data-item="{{ raw }} · {{ (a.edit.orig if a.edit else a.value)|won }}원"{% endif %}>{{ a.source.label() }}</a>{% else %}{{ a.source.label() }}{% endif %}{% if a.note and not a.edit %} · {{ a.note }}{% endif %}</td>
     </tr>{% endif %}{% endfor %}
