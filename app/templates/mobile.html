@@ -10,6 +10,10 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
 </head>
 <body class="mbody">
+{% macro demo_inputs(action) -%}
+  <input type="hidden" name="action" value="{{ action }}">
+  <input type="hidden" name="demo_revision" value="{{ demo_revision(action) }}">
+{%- endmacro %}
 {% macro act(c, mid='', back='') -%}
 <form action="{{ url_for('mobile.act') }}" method="post">
   <input type="hidden" name="action" value="{{ c.action }}">{% if mid %}<input type="hidden" name="mid" value="{{ mid }}">{% endif %}
@@ -59,16 +63,16 @@
           <b>{{ '실사용 모드' if real_mode else '시연 조작' }}</b>
           {% if not real_mode %}
           {% if stage == 'ready' and demo_next %}
-          <form action="{{ url_for('mobile.act') }}" method="post"><input type="hidden" name="action" value="next_mail"><input type="hidden" name="args" value="{}">
+          <form action="{{ url_for('mobile.act') }}" method="post">{{ demo_inputs("next_mail") }}
             <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
             <button class="chip">세무사 메일 도착 ({{ demo_next }})</button></form>
           {% endif %}
           {% if m.asked %}
-          <form action="{{ url_for('mobile.act') }}" method="post"><input type="hidden" name="action" value="demo_reply"><input type="hidden" name="args" value="{}">
+          <form action="{{ url_for('mobile.act') }}" method="post">{{ demo_inputs("demo_reply") }}
             <button class="chip">세무사 답장 도착 (파일 없이)</button></form>
           {% endif %}
           {% if m.reserved %}
-          <form action="{{ url_for('mobile.act') }}" method="post"><input type="hidden" name="action" value="reserve_due"><input type="hidden" name="args" value="{}">
+          <form action="{{ url_for('mobile.act') }}" method="post">{{ demo_inputs("reserve_due") }}
             <button class="chip">예약 시간이 됐다고 치기</button></form>
           {% endif %}
           {% endif %}
@@ -120,6 +124,9 @@
   {% elif view == 'home' %}
   <main class="mhome">
     <div class="mcols"><div class="mcol-main">
+    {% if request.args.get('demo') == 'stale' %}
+    <div class="mnote" role="status">이미 처리했거나 시연 순서가 바뀌어 실행하지 않았어요. 현재 화면을 확인해 주세요.</div>
+    {% endif %}
     {% if hero and hero.focus %}<a class="mlink mfocus-back" href="{{ url_for('mobile.home') }}">← 이번 달로</a>{% endif %}
     {% if hero %}
     <section class="mhero tone-{{ hero.tone }}" id="hero" data-tour="hero">
@@ -306,7 +313,7 @@
     </nav>
     {% if demo_next and (m.profile.mail == '시연 메일함' or config.PT_SOURCE == 'data/demo2027') %}
     <form action="{{ url_for('mobile.act') }}" method="post" class="mdemo-next">
-      <input type="hidden" name="action" value="next_mail"><input type="hidden" name="args" value="{}">
+      {{ demo_inputs("next_mail") }}
       <button class="chip">다음 시연 메일 받기 · {{ demo_next }} <span aria-hidden="true">→</span></button>
     </form>
     {% endif %}

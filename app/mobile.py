@@ -27,7 +27,8 @@ from jober_payroll import assistant as AS
 from jober_payroll import delivery
 from jober_payroll.context import missing_workplace
 from jober_payroll import offices as OF
-from jober_payroll.schema import Status
+from jober_payroll.comparison import identity_fields
+from jober_payroll.schema import Employee, Status
 
 import gmailconn as GC
 import file_scope as FS
@@ -518,7 +519,10 @@ def mail_note(mst, entry):
 # ───────────────────────── 수정본: 이전 판과 비교 · 문의한 건의 결과 · 묻지 않았는데 바뀐 것
 
 def _asked_key(period, rec, q):
-    return f"{period}|{rec.employee.name}|{rec.employee.birth or rec.employee.emp_no or ''}|{q}"
+    person = _vkey(period, rec.employee)
+    if not (rec.employee.birth or rec.employee.emp_no):
+        person += f"|{rec.file_sha}|{rec.record_id}"
+    return f"{person}|{q}"
 
 
 def _vals(rec):
@@ -928,6 +932,36 @@ def _check_numbers(r, q):
     return ""
 
 
+def _review_choice(rec):
+    """한 번의 선택이 같은 열의 여러 행에 적용될 수 있어 월 전체를 대조한다."""
+    wp, period = rec.workplace, R._pkey(rec)
+    versions = sorted((r.record_id, R._review_revision(r)) for _, r in company_recs(wp, period))
+    return dict(wp=wp, period=period, rid=rec.record_id, revision=AR.digest(versions))
+
+
+def _current_choice(mst, action, args):
+    hit = R.STATE["index"].get(args.get("rid"))
+    if not hit:
+        return False
+    rec = hit[1]
+    wp, period = rec.workplace, R._pkey(rec)
+    if (wp != mst.profile.get("company") or rec.status != Status.REVIEW
+            or any(args.get(k) != v for k, v in _review_choice(rec).items())):
+        return False
+    summary = R._summary(company_recs(wp, period))
+    if summary["scope"] or summary["repeated"] or R._locked_files(R._co_files(wp, period)):
+        return False
+    if action == "reply_pick":
+        latest = next((r for r in reversed(mst.data.get("replies", [])) if r["key"] == args["key"]), None)
+        return latest is not None and args.get("reply") == AR.digest(latest)
+    return True
+
+
+def _save_review(rec, **data):
+    response = _internal(f"/review/{rec.record_id}/act", dict(data, revision=R._review_revision(rec)))
+    return response.status_code == 302 and "k=err" not in response.location
+
+
 def ask_next(mst, wp, period, recs, bundled=False):
     """보류 하나를 골라 질문. 같은 '처음 보는 열'은 여러 직원이라도 한 번만 묻는다."""
     from jober_payroll import suggest as SG
@@ -953,8 +987,9 @@ def ask_next(mst, wp, period, recs, bundled=False):
                 why = " 숫자로 계산해 보면 원본 금액과 딱 맞아요." if "숫자" in rs else " 이름이 비슷해요(숫자로는 확인 못 함)."
             chips = []
             if top:
-                chips.append(chip(f"{top['code']} · 다음 달부터 자동", "pick_std", rid=r.record_id, item=e["item_key"], std=top["code"], rule="on", raw=raw, dark=True))
-                chips.append(chip(f"이번 달만 {top['code']}", "pick_std", rid=r.record_id, item=e["item_key"], std=top["code"], rule="", raw=raw, wp=wp, period=period))
+                choice = dict(_review_choice(r), item=e["item_key"], std=top["code"], raw=raw)
+                chips.append(chip(f"{top['code']} · 다음 달부터 자동", "pick_std", rule="on", dark=True, **choice))
+                chips.append(chip(f"이번 달만 {top['code']}", "pick_std", rule="", **choice))
             chips.append(chip("사무소에 물어보기", "ask_office", rid=r.record_id, code="inferred_pay", raw=raw))
             mst.say(f"처음 보는 열 ‘{raw}’ ({n}명)이 있어요. " + (f"{top['code']}(으)로 보면 될까요?" if top else "어떤 항목인지 모르겠어요.") + why,
                     chips, kind="question", link={"href": f"/m/row/{r.record_id}", "label": "원본 한 줄 보기"})
@@ -991,7 +1026,7 @@ def annual_card(mst, rec, q, period):
         al["merged"] = rec.record_id
         lines.append(f"지난달엔 없던 항목이에요 (평소와 다른 점).")
     m = mst.say("\n".join(lines),
-                [chip("매달 주는 고정 수당이에요", "annual_fixed", rid=rec.record_id, item=f"지급:{it.name_raw}", period=period, dark=True),
+                [chip("매달 주는 고정 수당이에요", "annual_fixed", item=f"지급:{it.name_raw}", dark=True, **_review_choice(rec)),
                  chip("작성처에 물어보기", "ask_office", rid=rec.record_id, code="annual_unused")],
                 kind="question", link={"href": f"/m/annual/{rec.record_id}", "label": "남은 연차를 돈으로 준 거예요"})
     m["why"] = ANNUAL_WHY
@@ -1021,10 +1056,26 @@ def read_reply(text, form="ack"):
 
 
 def asked_record(mst, key, a):
-    """문의한 건의 지금 판 행: 같은 달 · 이름 + 생년월일(또는 사번) 키가 같고 같은 질문이 아직 남은 행 (이름만으로 잇지 않음)."""
-    for _, r in company_recs(mst.profile.get("company"), a["period"]):
-        if _asked_key(a["period"], r, a["q"]) == key and a["q"] in r.questions:
-            return r
+    """동명이인과 식별 정보 충돌을 먼저 확인한 뒤 유일한 검토 행에만 답장을 연결한다."""
+    wp = mst.profile.get("company")
+    if not wp or a.get("wp", wp) != wp:
+        return None
+    original = Employee(a["name"], a.get("birth"), a.get("emp_no"))
+    matches = []
+    for _, r in company_recs(wp, a["period"]):
+        if r.status == Status.EXCLUDED or r.employee.name != original.name:
+            continue
+        match = identity_fields(original, r.employee, a["period"])
+        if match in {"conflict", "unknown"}:
+            return None
+        if match == "same":
+            matches.append(r)
+    if len(matches) != 1:
+        return None
+    rec = matches[0]
+    if (rec.status == Status.REVIEW and a["q"] in rec.questions
+            and _asked_key(a["period"], rec, a["q"]) == key):
+        return rec
     return None
 
 
@@ -1043,7 +1094,9 @@ def reply_arrived(mst, key, text, sender):
     head = f"{sender} 답장 · {a['name']} — {k.label}\n“{text}”\n"
     head += f"→ 답장대로라면 ‘{names[guess]}’예요. 이렇게 처리할까요?" if guess else "→ 답장만으로는 어느 쪽인지 모르겠어요. 골라 주세요."
     order = sorted(opts, key=lambda o: o[0] != guess)
-    chips = [chip(("맞아요 · " if c == guess else "") + lab, "reply_pick", key=key, pick=c, dark=c == guess) for c, lab, _ in order]
+    choice = dict(_review_choice(rec), key=key, reply=AR.digest(mst.data["replies"][-1]))
+    chips = [chip(("맞아요 · " if c == guess else "") + lab, "reply_pick", pick=c, dark=c == guess, **choice)
+             for c, lab, _ in order]
     m = mst.say(head, chips, kind="reply", link={"href": f"/m/row/{rec.record_id}", "label": "원본 한 줄 보기"})
     m["why"] = ("답장은 원본 칸이 아니라 사람이 쓴 말이라 비서가 잘못 읽을 수 있어요. 담당자님이 고른 답이 명세서를 확정하는 근거로 "
                 "답장 원문과 함께 기록돼요.")
@@ -1408,6 +1461,9 @@ def _merged_live(mst, al):
 
 
 def _live_q(mst, x):
+    if x.get("kind") == "reply":
+        args = x["chips"][0].get("args", {})
+        return args.get("key") in mst.data.get("asked", {}) and _current_choice(mst, "reply_pick", args)
     if x.get("kind") == "revision":
         period = _msg_period(x)
         history = mst.data.get("revisions", {}).get(period) or []
@@ -2180,6 +2236,7 @@ def home():
         tds = [c for c in tds if (c.get("office") or {}).get("name") == pick]
         wts = [w for w in wts if (w.get("office") or {}).get("name") == pick]
     return render_template("mobile.html", m=mst.data, stage=mst.stage, view=view, help=AS.HELP, offs=offs, opick=pick,
+                           demo_revision=lambda action: _demo_revision(mst, action),
                            recent=[x for x in mst.data["messages"] if x["who"] == "bot" and x.get("at")][-6:][::-1],
                            hero=hero(mst, focus) if view == "home" else None, todos=tds, waits=wts, notes=note, monthly=monthly,
                            past=[b for b in bl if b["period"] != p] if view == "home" else [], blocks=bl, demo_left=demo_left, demo_next=_demo_label(mst.data["demo_next"]),
@@ -2205,6 +2262,19 @@ def _back(default="home"):
     if v.startswith("/m/"):
         return redirect(v)
     return redirect(url_for("mobile.home"))
+
+
+def _demo_revision(mst, action):
+    """시연 버튼을 눌렀을 때 화면에 보였던 순서와 대상만 처리한다."""
+    data = mst.data
+    if action == "next_mail":
+        target = [data["demo_next"], _demo_label(data["demo_next"])]
+    elif action == "demo_reply":
+        target = [list(data.get("asked", {}).items()), len(data.get("replies", []))]
+    else:
+        target = data.get("reserved", {})
+    first = data["messages"][0]["id"] if data["messages"] else None
+    return AR.digest([first, mst.stage, mst.profile.get("company"), action, target])
 
 
 def _demo_label(i):
@@ -2314,6 +2384,9 @@ def act():
     R._ensure()
     mst = M()
     a = request.form.get("action")
+    if (a in {"next_mail", "demo_reply", "reserve_due"} and "demo_revision" in request.form
+            and request.form["demo_revision"] != _demo_revision(mst, a)):
+        return redirect(url_for("mobile.home", demo="stale"))
     try:
         args = json.loads(request.form.get("args") or "{}")
     except ValueError:
@@ -2325,6 +2398,18 @@ def act():
     msg = next((x for x in mst.data["messages"] if x["id"] == mid), None)
     if mid and (not msg or (msg.get("used") and msg.get("kind") != "dispute")):
         return redirect(url_for("mobile.home"))
+    if a in {"pick_std", "annual_fixed", "reply_pick"}:
+        if not msg or not any(c["action"] == a and c["args"] == args for c in msg["chips"]):
+            return redirect(url_for("mobile.home"))
+        if not _current_choice(mst, a, args):
+            mst.use(mid)
+            mst.data["flash"] = len(mst.data["messages"])
+            wp, period = mst.profile.get("company"), args.get("period")
+            if wp and wp == args.get("wp") and period and period not in mst.data["sent"] and company_recs(wp, period):
+                review_period(mst, wp, period, fresh_mail=False)
+            mst.say("자료나 답장이 바뀌어 선택을 적용하지 않았어요. 최신 내용을 다시 확인해 주세요.")
+            mst.save()
+            return redirect(url_for("mobile.home"))
     if msg and msg.get("kind") != "dispute":      # 이의제기는 여러 단계라 버튼을 계속 쓴다
         mst.use(mid)
     if label:
@@ -3326,7 +3411,7 @@ def handle(mst, a, g, *, draft=None):
         x = mst.data.get("asked", {}).get(g["key"])
         rp = next((r for r in reversed(mst.data.get("replies", [])) if r["key"] == g["key"]), None)
         rec = asked_record(mst, g["key"], x) if x else None
-        if not (x and rp and rec):
+        if not (x and rp and rec and rec.record_id == g["rid"]):
             mst.say("이 답장으로 처리할 건을 찾지 못했어요. 이미 처리됐을 수 있어요.")
             return
         k = R.RV.classify(x["q"])
@@ -3336,15 +3421,19 @@ def handle(mst, a, g, *, draft=None):
             if x["q"] not in rec.questions or k.code not in R.RV.ACKABLE:
                 mst.say("이전 답장과 지금 확인할 내용이 달라요. 해당 직원의 최신 자료를 다시 확인해 주세요.")
                 return
-            _internal(f"/review/{rid}/act", {"op": "ack", "code": k.code, "question": x["q"], "reason": basis})
+            if not _save_review(rec, op="ack", code=k.code, question=x["q"], reason=basis):
+                mst.say("답장을 반영하지 못했어요. 해당 직원의 최신 자료를 확인해 주세요.")
+                return
             mst.data["asked"].pop(g["key"], None)
             R.load_all()
             mst.say(f"{x['name']} 님 건을 답장대로 처리했어요 — 명세서와 무관한 숫자. 답장 원문을 근거로 남겼어요.")
             review_period(mst, rec.workplace, x["period"], fresh_mail=False)
         elif pick == "fixed":
             it = _annual_item(rec)
-            _internal(f"/review/{rid}/act", {"op": "set_item_std", "item": f"지급:{it.name_raw}", "std": "연차수당", "rule": "on",
-                                             "reason": basis})
+            if not it or not _save_review(rec, op="set_item_std", item=f"지급:{it.name_raw}", std="연차수당",
+                                          rule="on", reason=basis):
+                mst.say("연차수당을 반영하지 못했어요. 해당 직원의 최신 자료를 확인해 주세요.")
+                return
             mst.data["asked"].pop(g["key"], None)
             _close_merged(mst, x["period"], rid)
             R.load_all()
@@ -3361,8 +3450,10 @@ def handle(mst, a, g, *, draft=None):
     elif a == "annual_fixed":
         rid = g["rid"]
         _, rec = R.STATE["index"][rid]
-        _internal(f"/review/{rid}/act", {"op": "set_item_std", "item": g["item"], "std": "연차수당", "rule": "on",
-                                          "reason": "모바일 비서: 담당자 답 — 매달 주는 고정 연차수당"})
+        if not _save_review(rec, op="set_item_std", item=g["item"], std="연차수당", rule="on",
+                            reason="모바일 비서: 담당자 답 — 매달 주는 고정 연차수당"):
+            mst.say("고정 수당으로 저장하지 못했어요. 해당 직원의 최신 자료를 확인해 주세요.")
+            return
         _close_merged(mst, g["period"], rid)
         R.load_all()
         mst.say(f"알겠어요. {rec.employee.name} 님 연차수당은 매달 주는 고정 수당으로 적을게요 (계산방법 불필요). "
@@ -3371,18 +3462,23 @@ def handle(mst, a, g, *, draft=None):
     elif a == "reserve_due":   # 시연 조작: 예약 시간이 됐다고 치기
         fire_reservations(mst, force=True)
     elif a == "pick_std":
+        from jober_payroll import suggest as SG
         rid = g["rid"]
         _, rec = R.STATE["index"][rid]
         wp, period = rec.workplace, R._pkey(rec)
-        targets = [rid]
-        if not g.get("rule"):   # 이번 달만: 같은 열이 있는 이번 달 직원 모두에게 같은 선택
-            from jober_payroll import suggest as SG
-            targets = [r.record_id for _, r in company_recs(wp, period)
-                       if any(v["raw"] == g["raw"] for v in SG.candidates_for(r).values())]
+        targets = [r for _, r in company_recs(wp, period) if r.status == Status.REVIEW
+                   and any(v["raw"] == g["raw"] and v["item_key"] == g["item"] for v in SG.candidates_for(r).values())]
+        if not any(t.record_id == rid for t in targets):
+            mst.say("지금 확인할 수당과 달라 적용하지 않았어요. 최신 급여대장을 확인해 주세요.")
+            return
+        if g.get("rule"):
+            targets = [rec]     # 회사 규칙 한 번이면 같은 열에 모두 적용된다.
         for t in targets:
-            _internal(f"/review/{t}/act", {"op": "set_item_std", "item": g["item"], "std": g["std"],
-                                            "rule": g.get("rule") or "", "reason": "모바일 비서에서 선택"})
-        R.load_all()
+            if not _save_review(t, op="set_item_std", item=g["item"], std=g["std"],
+                                rule=g.get("rule") or "", reason="모바일 비서에서 선택"):
+                review_period(mst, wp, period, fresh_mail=False)
+                mst.say("수당 분류를 모두 저장하지 못했어요. 직원별 보기에서 남은 항목을 확인해 주세요.")
+                return
         if g.get("rule"):
             mst.say(f"알겠어요. 다음 달부터 {wp}의 ‘{g['raw']}’ 열은 {g['std']}(으)로 처리할게요. 합계 검산은 매달 다시 해요.")
         review_period(mst, wp, period, fresh_mail=False)
@@ -3408,7 +3504,7 @@ def handle(mst, a, g, *, draft=None):
         recipient, inquiry = (draft[0], draft[1] + "\n" + draft[2]) if draft else (
             to["name"] if to else "", f"[{rec.employee.name}] {q}")
         mst.data.setdefault("asked", {})[ticket] = {
-            "period": R._pkey(rec), "name": rec.employee.name, "birth": rec.employee.birth or "",
+            "wp": rec.workplace, "period": R._pkey(rec), "name": rec.employee.name, "birth": rec.employee.birth or "",
             "emp_no": rec.employee.emp_no or "", "q": q,
             "raw": g.get("raw") or "", "at": AS._now(), "to": recipient, "file": rec.file}
         for x in mst.data.get("alerts", {}).get(R._pkey(rec), {}).get("items", []):

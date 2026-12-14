@@ -87,7 +87,13 @@ def rehearse(browser, base, run, width, shots, backup):
              btn("데모카페로 바로 체험하기"), "데모카페 체험")
         require("7,868,032" in hero.inner_text(), "1월 합계")
         confirm("jan", 5)
+        old = ctx.new_page()
+        old.goto(base + "/m")
         show("jan", "1월 직원 5명에게 발송을 마쳤습니다.", more, "2월 메일 받기")
+        old.locator(".mdemo-next button").click()
+        require("이미 처리" in old.locator("body").inner_text() and run._mobile.M().data["demo_next"] == 2,
+                "다른 탭의 같은 버튼으로 3월까지 넘어가면 안 됨")
+        old.close()
         month = 2
         show("feb", "처음 본 시간외수당을 연장근로수당으로 분류합니다.",
              btn("다음 달부터 자동"), "다음 달부터 자동")
