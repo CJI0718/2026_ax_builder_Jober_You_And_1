@@ -203,17 +203,18 @@
         {{ obadge(t.office) }}<div class="mtodo-t">평소와 다른 급여대장 · {{ t.period[5:]|int }}월</div>
         <div class="mtodo-b"><b>{{ t.period[5:]|int }}월 급여대장, 평소와 다른 점 {{ t['items']|length }}가지</b></div>
         <ul class="mpoints">
-          {% for a in t['items'][:5] %}
+          {% for a in t['items'] %}
           <li><b>{{ a.title }}</b><span>{{ a.detail }}</span>{% if a.rid %}<a class="mlink" href="{{ url_for('mobile.row', rid=a.rid) }}">원본 한 줄 보기 →</a>{% endif %}</li>
           {% endfor %}
-          {% if t['items']|length > 5 %}<li class="muted">외 {{ t['items']|length - 5 }}가지 — 메일에는 모두 넣어요</li>{% endif %}
         </ul>
+        {% if t['items']|selectattr('kind', 'equalto', 'unread')|list %}<p class="small">읽지 못한 첨부가 급여 수정본이면 작성처에 다시 요청하세요. 기존 대장이 맞을 때만 확인을 눌러 주세요.</p>{% endif %}
+        {% if t['items']|selectattr('roster')|list %}<p class="small">새 직원의 번호는 <a href="{{ url_for('mobile.roster_page', period=t.period) }}">직원 명부</a>에서 확인해 주세요.</p>{% endif %}
         <div class="m3">
           {{ call_btn(t.period[5:]|int ~ '월 급여대장에서 평소와 다른 점 ' ~ t['items']|length ~ '가지를 물어볼 곳') }}
-          <a class="chip m3b" href="{{ url_for('mobile.ask', period=t.period, code='_all') }}">✉️ 메일 보내기</a>
-          {{ act({'label': '✓ 확인', 'action': 'alerts_ok', 'args': {'period': t.period}, 'dark': True}) }}
+          <a class="chip m3b" href="{{ url_for('mobile.ask', period=t.period, code='_all') }}">{{ '메일 초안 보기' if config.PT_MODE else '✉️ 메일 보내기' }}</a>
+          {{ act({'label': '✓ 확인', 'action': 'alerts_ok', 'args': {'period': t.period, 'revision': t.revision}, 'dark': True}) }}
         </div>
-        <p class="small muted">확인 전에는 명세서를 보내지 않아요. 전화·메일은 사장님 휴대폰 앱에서 직접 해요.</p>
+        <p class="small muted">확인은 위 {{ t['items']|length }}건에만 적용돼요. 명세서 발송과 예약은 별도로 진행해 주세요.</p>
       </section>
       {% elif t.type == 'msg' %}
       <section class="mtodo{{ ' rev' if t.m.kind == 'revision' }}{{ ' has-off' if t.office }}"{% if t.office %} style="--fg:{{ t.office.fg }}"{% endif %}>
@@ -270,7 +271,7 @@
         <a class="chip" href="{{ url_for('mobile.office_month', period=w.period) }}">문의 기록 보기</a>
         <a class="chip dark" href="{{ url_for('co_check', wp=w.wp, period=w.period) }}">답변 확인·직원별 검토</a>
         {% endif %}
-        {% if w.code %}{{ act({'label': '답 받았어요 · 맞아요', 'action': 'alert_ok', 'args': {'period': w.period, 'code': w.code}, 'dark': False}) }}{% endif %}
+        {% if w.code %}{{ act({'label': '답 받았어요 · 맞아요', 'action': 'alert_ok', 'args': {'period': w.period, 'code': w.code, 'revision': w.revision}, 'dark': False}) }}{% endif %}
         {% if w.dispute and w.available %}{{ act({'label': '정정 완료 · 다시 알림', 'action': 'dispute_status', 'args': {'no': w.dispute, 'status': '정정 완료'}, 'dark': False}) }}
         {% elif w.dispute %}<a class="chip" href="{{ url_for('mobile.month', period=w.period) }}">바뀐 명세서 확인</a>{% endif %}
         {% if w.rid %}<a class="chip" href="{{ url_for('mobile.row', rid=w.rid) }}">원본 한 줄</a>{% endif %}

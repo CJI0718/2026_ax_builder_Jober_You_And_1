@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from mobile_form import press_confirm
+from mobile_form import press_confirm, revision
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -333,7 +333,7 @@ def test_alerts_and_archive(env):
     pg = c.get(f"/m/ask/2026-11/{t['code']}").get_data(as_text=True)
     assert "명세서 발급 대상인지 확인 부탁드립니다" in pg and "사번(또는 생년월일)이 포함된 수정본" in pg
     n = len(run.STORE.data["inquiries"])
-    c.post(f"/m/ask/2026-11/{t['code']}", data={"subject": "확인 요청", "body": "본문"})
+    c.post(f"/m/ask/2026-11/{t['code']}", data={"subject": "확인 요청", "body": "본문", "revision": revision(pg)})
     assert len(run.STORE.data["inquiries"]) == n + 1 and run.STORE.data["inquiries"][-1]["kind"] == "특이점"
     assert not any(x["type"] == "report" and any(a["code"] == t["code"] for a in x["items"]) for x in mobile.todos(mobile.M()))
     assert any("테스트" in w["title"] for w in mobile.waiting(mobile.M()))

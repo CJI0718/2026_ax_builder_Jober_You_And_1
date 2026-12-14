@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(browser, base, shots, pt=False, story=False, history=None, backup=None, corrections=False, formula=False,
-          company=False):
+          company=False, alerts=False):
     errors = []
     context = browser.new_context(viewport={"width": 1366, "height": 768}, locale="ko-KR")
     context.set_default_timeout(8000)
@@ -69,6 +69,45 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
 
     page.goto(base + "/")
     demo = sorted((ROOT / "data" / "demo").glob("*.csv"))
+    if alerts:
+        page.set_viewport_size({"width": 320, "height": 700})
+        page.goto(base + "/m")
+        click("데모카페로 바로 체험하기")
+        page.locator("#hero").get_by_text("발송 대상 확인").click()
+        click("에 보내기 (예약)")
+        assert "알림톡 예약" in page.locator("#hero").inner_text()
+        click("다음 시연 메일 받기")
+        report = page.locator(".mreport")
+        assert "발송 예약을 취소" in page.locator("body").inner_text()
+        assert "알림톡 예약" not in page.locator("#hero").inner_text()
+        snap("alert-stop", target=report)
+        other = context.new_page()
+        other.goto(base + "/m")
+        other.get_by_role("button", name="다음 시연 메일 받기").last.click()
+        assert "평소와 다른 점 2가지" in other.locator(".mreport").inner_text()
+        other.close()
+        report.get_by_role("button", name="✓ 확인").click()
+        assert "확인할 내용이 바뀌어" in page.locator("body").inner_text()
+        assert "평소와 다른 점 2가지" in report.inner_text()
+        assert all(f"미확인 첨부 {i}" in report.inner_text() for i in (1, 2))
+        snap("alert-repeat", target=report)
+        report.get_by_role("link", name="메일 초안 보기").click()
+        assert page.locator("#mbody").input_value().count("수정본.csv") == 2
+        snap("alert-ask")
+        click("모의 문의 기록 남기기")
+        assert page.locator(".mwait").count() == 2
+        snap("alert-wait", target=page.locator(".mwait").first)
+        click("답 받았어요")
+        assert page.locator(".mwait").count() == 1
+        click("답 받았어요")
+        assert page.locator(".mwait").count() == 0
+        assert "발송 대상 확인" in page.locator("#hero").inner_text()
+        assert "알림톡 예약" not in page.locator("#hero").inner_text()
+        snap("alert-recheck")
+        if errors:
+            raise AssertionError(errors)
+        assert not history.exists() or not history.read_bytes()
+        return
     if company:
         team = ROOT / "data" / "test_ledgers_20261214" / "엔진입력_8종"
         page.set_viewport_size({"width": 320, "height": 680})
@@ -889,11 +928,13 @@ def main():
     parser.add_argument("--corrections", action="store_true", help="연속 세 번의 수정본과 오래 열린 정정 확인 화면 검사")
     parser.add_argument("--formula", action="store_true", help="계산 결과가 없는 한영 혼용 대장과 사무소 문의 확인")
     parser.add_argument("--company", action="store_true", help="사업장명이 없는 06번 가상 급여대장 초기 설정")
+    parser.add_argument("--alerts", action="store_true", help="예약 후 같은 이름의 미확인 첨부 두 건과 이전 탭 검사")
     args = parser.parse_args()
     args.story = args.story or args.backup
-    if sum((args.story, args.corrections, args.formula, args.company)) > 1:
-        parser.error("발표 시연, 정정본, 수식, 사업장 설정 시험은 따로 실행하세요.")
-    args.pt = args.pt or args.story or args.corrections or args.formula or args.company
+    scenarios = (args.story, args.corrections, args.formula, args.company, args.alerts)
+    if sum(scenarios) > 1:
+        parser.error("각 시연 시험은 따로 실행하세요.")
+    args.pt = args.pt or any(scenarios)
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -903,6 +944,11 @@ def main():
         if args.pt:
             from pt import prepare
             run = prepare(Path(tmp))
+            if args.alerts:
+                incoming = Path(tmp) / "가상_급여_2026-07_수정본.csv"
+                incoming.write_text("가상 자료,내용 확인 필요\n", encoding="utf-8-sig")
+                files = [run._mobile.demo_files()[0], str(incoming), str(incoming)]
+                run._mobile.demo_files = lambda: files
         else:
             import run
         server = make_server("127.0.0.1", 0, run.app)
@@ -914,7 +960,7 @@ def main():
             assert history.resolve() == Path(run.SEND_LOG).resolve()
             backup = ROOT / "outputs" / "final" / "PT_오프라인_시연.html" if args.backup else None
             check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story, history, backup,
-                  corrections=args.corrections, formula=args.formula, company=args.company)
+                  corrections=args.corrections, formula=args.formula, company=args.company, alerts=args.alerts)
         finally:
             browser.close()
             server.shutdown()

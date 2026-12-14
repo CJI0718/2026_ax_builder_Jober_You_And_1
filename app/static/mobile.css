@@ -183,6 +183,7 @@
 .mreport .mpoints .mlink { margin-top: 2px; font-size: 12.5px; }
 .m3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
 .m3 form { display: contents; }
+.mreport .m3 .chip { word-break: keep-all; overflow-wrap: anywhere; }
 .m3 .chip, .m3 .m3b { justify-content: center; text-align: center; min-height: 48px; padding: 6px 8px; font-size: 13px; line-height: 1.25; white-space: normal; display: flex; align-items: center; border-radius: 16px; width: 100%; }
 /* 연락처 */
 .mcbox { border: 1px solid var(--line, #e5e5e5); border-radius: 16px; padding: 10px; margin: 0 0 10px; display: flex; flex-direction: column; gap: 6px; background: #fff; }

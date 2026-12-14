@@ -14,7 +14,7 @@ import sys
 import openpyxl
 import pytest
 
-from mobile_form import press_confirm
+from mobile_form import alert_data, press_confirm, revision
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEMO = os.path.join(ROOT, "data", "demo")
@@ -160,7 +160,7 @@ def test_report_card_three_choices(boot):
     assert "2026-08" not in mobile.M().data["scheduled"]                     # 확인 전에는 보낼 준비로 안 넘어감
 
     # 확인 → 기록 + 다시 살펴서 보낼 준비
-    _press_act = c.post("/m/act", data={"action": "alerts_ok", "args": json.dumps({"period": "2026-08"}), "label": "✓ 확인"})
+    _press_act = c.post("/m/act", data=alert_data(home))
     assert _press_act.status_code == 302
     st = mobile.M().data
     assert all(x["state"] == "ok" for x in st["alerts"]["2026-08"]["items"]) and "2026-08" in st["scheduled"]
@@ -179,7 +179,7 @@ def test_report_card_three_choices(boot):
     assert 'href="tel:025551234"' in home and "세무사에게 전화" in home
     pg = c.get("/m/ask/2026-08/_all").get_data(as_text=True)
     assert "급여대장_스캔.pdf" in pg and "tax@example.com" in pg and "자동으로 보내지 않아요" in pg
-    c.post("/m/ask/2026-08/_all", data={"subject": "확인 요청", "body": "본문"})
+    c.post("/m/ask/2026-08/_all", data={"subject": "확인 요청", "body": "본문", "revision": revision(pg)})
     st = mobile.M().data
     assert all(x["state"] in ("ok", "asked") for x in st["alerts"]["2026-08"]["items"])
     assert any("급여대장_스캔.pdf" in w["title"] for w in mobile.waiting(mobile.M()))
@@ -310,7 +310,7 @@ def test_offices_colored_and_switch(boot):
     # 물어보기에서 노무사를 고르면 '답변 대기'가 노무사 쪽으로 간다
     page = c.get("/m/ask/2026-08/_all").get_data(as_text=True)
     assert "누구에게 물을까요?" in page and offs[1]["name"] in page
-    c.post("/m/ask/2026-08/_all", data={"office": offs[1]["name"], "subject": "s", "body": "b"})
+    c.post("/m/ask/2026-08/_all", data={"office": offs[1]["name"], "subject": "s", "body": "b", "revision": revision(page)})
     labor = c.get("/m", query_string={"o": offs[1]["name"]}).get_data(as_text=True)
     assert f"{offs[1]['name']}에 물어봄" in labor
 
