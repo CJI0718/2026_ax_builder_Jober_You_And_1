@@ -337,6 +337,32 @@ def _tidy(fields, probs, ans):
                 f["std"] = None
 
 
+def _answers(resp, questions):
+    """요청에 없는 선택지·비정상 확률·중복 답변은 배치표에 반영하지 않는다."""
+    choices = {q["name"]: {c["value"] for c in q["choices"]} for q in questions}
+    answers = resp.get("answers")
+    if not isinstance(answers, list):
+        raise ValueError("객관식 답변 목록 누락")
+    out = {}
+    for a in answers:
+        if not isinstance(a, dict) or not isinstance(a.get("name"), str) or a["name"] not in choices:
+            raise ValueError("질문과 일치하지 않는 답변")
+        key = a["name"]
+        if key in out:
+            raise ValueError("같은 질문에 여러 개의 답변")
+        if a.get("type") == "choice":
+            if not isinstance(a.get("choice"), str) or a["choice"] not in choices[key]:
+                raise ValueError("선택지에 없는 답변")
+            ps = a.get("probabilities") or []
+            if not isinstance(ps, list) or not all(
+                    isinstance(p, dict) and isinstance(p.get("value"), str) and p["value"] in choices[key]
+                    and type(p.get("probability")) in (int, float) and 0 <= p["probability"] <= 1 for p in ps):
+                raise ValueError("잘못된 선택지 또는 확률")
+            a = {**a, "probabilities": ps}
+        out[key] = a
+    return out
+
+
 def run_decisions(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
     cfg = cfg or config.load()
     transport = transport or config.transport(cfg, "decisions")
@@ -348,11 +374,8 @@ def run_decisions(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
         resp = transport(body)
         run.turns += 1
         run.tool_calls += len(body["questions"])
-        u = resp.get("usage") or {}
-        run.tokens_in += u.get("input_tokens", 0)
-        run.tokens_out += u.get("output_tokens", 0)
-        run.cached_in = getattr(run, "cached_in", 0) + (u.get("input_tokens_details") or {}).get("cached_tokens", 0)
-        ans = {a.get("name"): a for a in resp.get("answers", [])}
+        run.count_usage(resp)
+        ans = _answers(resp, body["questions"])
         run.trace.append({"turn": run.turns, "tool": what, "questions": len(body["questions"]),
                           "answers": {k: (v.get("choice"), v.get("confidence")) for k, v in list(ans.items())[:80]}})
         return ans
@@ -384,14 +407,15 @@ def run_decisions(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
             if _ok(ev):
                 run.final_spec, run.final_eval, run.stop = spec, ev, "검산 전원 통과"
                 break
-        if run.final_spec is None:
-            b = run.best()
-            if b and b["eval"].get("n"):
-                run.final_spec, run.final_eval = b["spec"], b["eval"]
-                run.stop = "후보 소진 → 시도 중 최선"
-            else:
-                run.stop = "실패: 쓸 만한 배치표 없음"
     except Exception as e:
         run.stop = f"호출 실패: {type(e).__name__}: {str(e)[:200]}"
+    if run.final_spec is None:
+        b = run.best()
+        if b and b["eval"].get("n"):
+            run.final_spec, run.final_eval = b["spec"], b["eval"]
+            run.recovered = bool(run.stop)
+            run.stop = (run.stop or "후보 소진") + " → 시도 중 최선"
+        elif not run.stop:
+            run.stop = "실패: 쓸 만한 배치표 없음"
     run.seconds = time.time() - t0
     return run

@@ -168,8 +168,7 @@ def validate(spec: dict, views: dict) -> list[str]:
                         errs.append(f"fields[{i}]: 원본의 성명 열 {actual}과 맞지 않음")
                     elif len(actual) > 1:
                         errs.append(f"fields[{i}]: 원본의 직원 성명 열이 여러 개임")
-        lab = str(f.get("label") or "").strip()
-        if not lab:
+        if not isinstance(f.get("label"), str) or not f["label"].strip():
             errs.append(f"fields[{i}]: label(원본 헤더 글자)이 필요")
     # 검산 합계로는 못 잡는 '이름 연결' 실수를 형식 검사에서 막는다 (1차 실측: 정산 열을 본 항목으로 연결)
     stds = {}
