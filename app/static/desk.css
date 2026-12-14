@@ -83,7 +83,21 @@
 .rv .orig td.current .cv { max-width: 220px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rv .orig td.current, .rv .vals tr.current td { background: var(--lime); color: #111; }
 .rv .orig td.current { outline: 2px solid #111; outline-offset: -2px; }
-.rv .att-title { margin: 20px 0 8px; }
+.rv .att-title { margin: 20px 0 8px; scroll-margin-top: 105px; }
+.rv .notice-diff td:first-child { word-break: keep-all; white-space: nowrap; }
+@media (max-width: 540px) {
+  .rv .notice-diff, .rv .notice-diff tbody { display: block; width: 100%; }
+  .rv .notice-diff thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .rv .notice-diff tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px;
+    border-bottom: 1px solid var(--line); padding: 9px 0; }
+  .rv .notice-diff tr td { padding: 3px 1px; border: 0; white-space: normal;
+    text-align: right; font-size: clamp(12px, 3.45vw, 15px); font-variant-numeric: tabular-nums; }
+  .rv .notice-diff tr td:first-child { grid-column: 1 / -1; text-align: left; font-weight: 700; font-size: 14px; }
+  .rv .notice-diff tr td::before { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+  .rv .notice-diff tr td:nth-child(2)::before { content: "급여대장"; }
+  .rv .notice-diff tr td:nth-child(3)::before { content: "공단 고지"; }
+  .rv .notice-diff tr td:nth-child(4)::before { content: "고지액 차이"; }
+}
 .rv .att-item { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1fr) minmax(0, 1.4fr);
   align-items: center; gap: 8px; padding: 7px 6px; font-size: 14px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .rv .att-item b { text-align: right; font-variant-numeric: tabular-nums; }

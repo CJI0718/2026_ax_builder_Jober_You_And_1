@@ -510,9 +510,12 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
         from ..pdf_blocks import check_model
         check_model(out, views)
     if not rule and source.kind in sheets.EXCEL and len(views) > 1 and out.records:
+        from .. import references
         missing = []
         for vid, g in views.items():
             if vid in spec["views"] or not (rows := sheets.possible_rows(g)):
+                continue
+            if references.auxiliary(g, out.records):
                 continue
             next_spec = sheets.adjacent(spec, source, g, vid)
             other = None

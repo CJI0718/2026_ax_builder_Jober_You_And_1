@@ -125,6 +125,8 @@ class PayrollRecord:
     notes: list[str] = field(default_factory=list)      # 참고 메모 (보류 사유 아님)
     checks: list[Check] = field(default_factory=list)
     row_source: SourceRef | None = None
+    # 별도 대조표에 인쇄된 금액 쌍. 직원 명세서나 급여 항목에는 넣지 않는다.
+    notice_diffs: list[dict] = field(default_factory=list)
     # ver1 검토 계층 (review.py)
     confirmed_by: str | None = None                      # 자동 / 담당자 확인 / 위임 규칙
     actions: list[dict] = field(default_factory=list)    # 이 레코드에 적용된 담당자 조치

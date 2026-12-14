@@ -57,6 +57,21 @@
     {% endfor %}
   </details>
   {% if win.unread %}<div class="small q">⚠ 이 직원 행에 데이터로 읽지 않은 숫자 칸이 {{ win.unread }}개 있어요. 명세서에 빠진 항목이 없는지 확인하세요.</div>{% endif %}
+  {% if rec.notice_diffs %}
+  <h4 class="att-title" id="notice-diff">공단 고지액 차이 <span class="muted small">참고 · {{ rec.notice_diffs|length }}개 항목</span></h4>
+  <p class="small">사번과 성명이 일치해요. 대장 공제액과 발송 상태는 그대로예요.</p>
+  {% for sheet, differences in rec.notice_diffs|groupby("sheet") %}
+  <p class="muted small">{{ sheet }} · {{ rec.employee.emp_no }} {{ rec.employee.name }}</p>
+  <div class="tablebox"><table class="grid compact notice-diff" aria-label="대조표의 급여대장과 공단 고지 금액">
+    <thead><tr><th>보험</th><th class="r">급여대장</th><th class="r">공단 고지</th><th class="r">고지액 차이</th></tr></thead>
+    <tbody>{% for d in differences %}<tr>
+      <td>{{ d.label }}</td><td class="r">{{ d.payroll|won }}원<div class="src">{{ d.left }}</div></td>
+      <td class="r">{{ d.notice|won }}원<div class="src">{{ d.right }}</div></td>
+      <td class="r"><b>{{ '+' if d.difference > 0 else '' }}{{ d.difference|won }}원</b></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% endfor %}
+  {% endif %}
   {% if win.aux %}{% set aux = win.aux %}
   <h4 class="att-title">연결한 근태표 <span class="muted small">{{ aux.sheet }} · {{ aux.name }} · {{ aux.row }}행</span></h4>
   <div class="origwrap" tabindex="0" role="region" aria-label="근태표 원본 칸"><table class="orig">

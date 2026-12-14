@@ -34,7 +34,7 @@ def reading(result):
         if table.layout == "PDF 항목별 금액":
             return "규칙 · PDF 항목별 금액", (f"총 {len(result.tables)}쪽에서 {len(result.records)}명의 금액 앞에 적힌 "
                                          "항목명을 읽었어요. 각 쪽의 사번과 금액을 확인해 주세요.")
-        if table.layout in ("코드 범례", "세로 명세", "다단 급여대장", "한 칸 여러 금액"):
+        if table.layout in ("코드 범례", "세로 명세", "다단 급여대장", "한 칸 여러 금액", "번호가 있는 직원 블록"):
             return "규칙 · " + table.layout, table.note
     return "기본 규칙", "원본의 표 제목과 항목명을 기준으로 직원별 칸을 찾았어요."
 

@@ -55,6 +55,12 @@
     </div>
     {% set method, why = reading(res) %}
     {% include "_sheet_notice.html" %}
+    {% set differences = res.records|selectattr('workplace', 'equalto', wp)|selectattr('period', 'equalto', period)|selectattr('notice_diffs')|list %}
+    {% if differences %}
+    <div class="file-links">공단 고지액 대조
+      {% for rec in differences %}<a href="{{ url_for('review_view', rid=rec.record_id, _anchor='notice-diff') }}">{{ rec.employee.name }} · {{ rec.employee.emp_no }} · {{ rec.notice_diffs|length }}개 항목</a>{% endfor %}
+    </div>
+    {% endif %}
     <div class="reading-grid">
       <div><span>인식 방법</span><b>{{ method }}</b><p>{{ why }}</p></div>
       <div><span>지급·공제·실지급액 검산</span><b>{{ x.verified }} / {{ x.n }}건 일치</b>

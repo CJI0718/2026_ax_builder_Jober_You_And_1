@@ -395,7 +395,8 @@ def _recover_one(g, res):
     else:
         return False
     if not pat:
-        return False
+        from . import numbered
+        return numbered.recover(g, vid, res)
     try:
         parsed = layout.apply(pat.spec, {vid: g}, rule=pat.label)
     except layout.SpecError:

@@ -13,12 +13,12 @@ import tempfile
 from time import perf_counter
 
 ROOT = Path(__file__).resolve().parents[1]
-FAMILIES = ("csv", "book", "header", "sheet", "agent", "column", "context", "row", "paired")
+FAMILIES = ("csv", "book", "header", "sheet", "agent", "column", "context", "row", "paired", "numbered")
 
 
 def trials(family, folder, seed, count):
     from jober_payroll import (random_ledgers, workbook_trials, header_trials, sheet_trials, agent_trials,
-                               column_trials, context_trials, row_trials, paired_trials)
+                               column_trials, context_trials, row_trials, paired_trials, numbered_trials)
     if family == "agent":
         # 한 반복에서 14개 장애와 2개 중단 조건을 두 경로로 모두 실행한다.
         size = len(agent_trials.FAULTS) + len(agent_trials.CONTROLS)
@@ -26,7 +26,8 @@ def trials(family, folder, seed, count):
     if family == "column":
         return column_trials.iter_trials(folder, seed, count, column_trials.TRAPS)
     module = {"csv": random_ledgers, "book": workbook_trials, "header": header_trials,
-              "sheet": sheet_trials, "context": context_trials, "row": row_trials, "paired": paired_trials}[family]
+              "sheet": sheet_trials, "context": context_trials, "row": row_trials,
+              "paired": paired_trials, "numbered": numbered_trials}[family]
     return module.run(folder, seed, count)
 
 
@@ -52,7 +53,9 @@ def failure(family, row, kind):
         return "처리 예외"
     if row.get("wrong_confirmed") or row.get("extra") or row.get("unexpected"):
         return "잘못된 확정 또는 예상 밖 직원"
-    if row["confirmed"] and (row["mode"] != "rule" or kind != "normal" or family == "paired"):
+    if family == "numbered" and row.get("errors"):
+        return "검산·숨김 행 오류"
+    if row["confirmed"] and (row["mode"] != "rule" or kind != "normal" or family in ("paired", "numbered")):
         return "검토 없이 확정"
     if kind == "abstain":
         return "철회 뒤 직원 생성" if n or read or exact else None

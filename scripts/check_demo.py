@@ -489,6 +489,36 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
             assert chosen.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
             assert "김병철" not in page.locator(".orig").inner_text()
             snap("pt-second-pdf")
+            page.goto(base + "/admin")
+            with page.expect_navigation(timeout=30000):
+                page.locator('input[type="file"]').first.set_input_files(next(team.glob("08_*.xlsx")))
+            page.goto(base + "/admin")
+            page.locator(".client-row").filter(has_text="(주)넥스트코어솔루션즈").get_by_role(
+                "link", name="파일 1개", exact=True).click()
+            assert "2명 · 3개 항목" in page.locator("body").inner_text()
+            assert "24행은 숨긴 행" in page.locator("body").inner_text()
+            snap("pt-blocks")
+            source_files = page.url
+            page.get_by_role("link", name="파일 상세", exact=True).click()
+            assert page.locator("input.pick:enabled").count() == 0
+            page.locator("tr").filter(has_text="오나라").get_by_role("link", name="검토·수정").click()
+            assert "100,000원 다름" in page.locator("body").inner_text()
+            assert "TEST-999" not in page.locator(".orig").inner_text()
+            page.locator(".checks-line").scroll_into_view_if_needed()
+            snap("pt-block-error")
+            page.goto(source_files)
+            page.get_by_role("link", name="정우성 · NC-208 · 2개 항목").click()
+            assert page.url.endswith("#notice-diff")
+            evidence = page.locator(".notice-diff")
+            assert "91,280" in evidence.inner_text() and "71,910" in evidence.inner_text()
+            evidence.scroll_into_view_if_needed()
+            snap("pt-notice")
+            page.set_viewport_size({"width": 360, "height": 800})
+            evidence.scroll_into_view_if_needed()
+            assert evidence.locator("tbody td:first-child").first.bounding_box()["height"] < 40
+            assert evidence.evaluate("el => el.parentElement.scrollWidth <= el.parentElement.clientWidth + 1")
+            snap("pt-notice-small")
+            page.set_viewport_size({"width": 1366, "height": 900})
         page.goto(base + "/admin")
         name = "봄/가을 #1 & 공방"
         pair = [{"name": f"본점{m}.csv", "mimeType": "text/csv",

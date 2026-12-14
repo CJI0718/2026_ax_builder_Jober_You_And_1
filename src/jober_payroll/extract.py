@@ -763,6 +763,12 @@ def _check_totals(g, cols, built, totals, layout, unit):
             seg, cum = [], [(r, rec) for r, rec in built if r > t]
             if not cum:
                 continue
+        if seg and len(seg) < len(cum):
+            # 전체 합계가 마지막 부서 합과 우연히 같아도 앞 부서를 빠뜨리지 않는다.
+            marks = g.row_texts.get(t) or [v for _, v in g.row_values(t) if isinstance(v, str)]
+            if any(re.search(r"총합계|(?:전사|전체|총괄)합계|합계\(전체|^총계(?:$|\()", re.sub(r"\s", "", mark))
+                   for mark in marks):
+                seg = []
         ok, bad = [], []
         for c in money:
             tv = val(t, c)
@@ -776,7 +782,13 @@ def _check_totals(g, cols, built, totals, layout, unit):
             else:
                 bad.append((c, tv, col(seg or cum)))
         target = seg or cum
-        where = f"'{g.sheet}' {t}{axis}" if g.sheet else f"{t}{axis}"
+        # 한 직원의 여러 줄을 펼친 격자에서 줄 번호가 달라져도 실제 합계가 있던 행을 안내한다.
+        row_no = t
+        if g.row_texts and not g.transposed:
+            source_rows = [cell.ref.row for c, _ in g.row_values(t) if (cell := g.cell(t, c)) and cell.ref.row]
+            if source_rows:
+                row_no = min(source_rows)
+        where = f"'{g.sheet}' {row_no}{axis}" if g.sheet else f"{row_no}{axis}"
         if bad:
             what = ", ".join(f"'{cols[c][2]}' 합계 {_w(tv)}원 · 직원 합 {_w(sv)}원" for c, tv, sv in bad[:3])
             more = f" 외 {len(bad) - 3}{items}" if len(bad) > 3 else ""

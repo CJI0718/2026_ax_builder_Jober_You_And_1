@@ -170,6 +170,62 @@ def test_08_income_types_and_hidden_row():
     assert {r.period for r in ap.records} == {"2026-12"}
 
 
+def test_08_offline_preserves_the_printed_error_and_excludes_only_business(monkeypatch):
+    from jober_payroll import pipeline, review
+    monkeypatch.setenv("JOBER_LLM", "0")
+    res = pipeline.process_file(path("08"))
+    pipeline.finish([res])
+    want = truth()["08"]
+    assert len(res.records) == 12 and not res.errors
+    assert any("24행은 숨긴 행" in line for line in res.skipped)
+    assert any("부서별 인원·금액 요약 3행" in line for line in res.skipped)
+    assert any("직원 2명 · 3개 항목" in line for line in res.skipped)
+    assert not any("읽지 않은 시트" in line for line in res.skipped)
+    by_id = {r.employee.emp_no: r for r in res.records}
+    assert set(by_id) == set(want)
+    assert by_id["NC-112"].employee.join_date == "2026-12-14"
+    assert by_id["NC-208"].employee.leave_date == "2026-12-18"
+    assert any(review.classify(q).code == "prorate" for q in by_id["NC-112"].questions)
+    for code, r in by_id.items():
+        name, amounts = want[code]
+        assert r.employee.name == name and not r.employee.birth
+        assert r.period == "2026-12" and r.pay_date == "2027-01-10"
+        assert r.status == (Status.EXCLUDED if code == "EX-301" else Status.REVIEW)
+        assert not any("공단 고지 대조표와 공제액" in q for q in r.questions)
+        if code in ("EX-302", "EX-303"):
+            assert r.income_type == IncomeType.DAILY
+        if code == "NC-229":
+            assert r.gross.value - amounts[0] == 100000
+            assert (r.deduction_total.value, r.net.value) == amounts[1:]
+            assert all(any(f"{n}행)과 직원 금액 합이 다름" in q for q in r.questions) for n in (50, 64))
+            assert any("100,000원 다름" in q for q in r.questions)
+        else:
+            assert (r.gross.value, r.deduction_total.value, r.net.value) == amounts
+        win = review.original_window(path("08"), r, res.tables)
+        assert all(i.amount.source in win["positions"] for i in r.items)
+        assert all(row["r"] != 24 for row in win["rows"])
+        assert "Q" not in win["cols"] and "TEST-999" not in str(win)
+    assert [(r.employee.emp_no, d["left"], d["right"], d["difference"])
+            for r in res.records for d in r.notice_diffs] == [
+                ("NC-112", "F7", "G7", -68100), ("NC-208", "D10", "E10", 91280), ("NC-208", "F10", "G10", 71910)]
+    assert next(i.amount.value for i in by_id["NC-208"].items if i.name_std == "국민연금") == 124720
+
+
+@pytest.mark.parametrize("row,col,new", [
+    (1, 1, "2026년 11월 공단 고지 대조표"), (5, 1, "XX-001"), (5, 2, "다른이름"),
+    (5, 4, 9999999), (4, 8, "실지급액"), (6, 1, "NC-101"),
+])
+def test_08_never_link_different_month_staff_or_changed_control_column(row, col, new):
+    from copy import deepcopy
+    from jober_payroll import references, sheets
+    v = V.views(path("08"))
+    records = L.apply(spec("08"), v).records
+    g = deepcopy(next(g for g in v.values() if "공단고지" in g.sheet))
+    assert references.auxiliary(g, records)
+    g.cell(row, col).value = new
+    assert not references.auxiliary(g, records) and sheets.possible_rows(g)
+
+
 def test_missed_employee_row_holds_everyone():
     s = spec("02")
     s["start_rows"] = {v: r[:-1] for v, r in s["start_rows"].items()}      # 마지막 직원을 빠뜨린 배치표

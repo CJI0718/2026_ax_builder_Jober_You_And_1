@@ -122,10 +122,16 @@ def warn(records, skipped, sheet, rows):
 
 def check_coverage(res, grids):
     """일반 규칙으로 일부 시트만 읽고 끝나도 누락 가능성이 있는 표를 알린다."""
+    from . import references
     if len(grids) < 2 or not res.records:
         return
     seen = {r.row_source.sheet for r in res.records if r.row_source}
     seen.update(x["sheet"] for x in res.aux)
     for g in grids:
-        if g.sheet not in seen and (rows := possible_rows(g)):
+        if g.sheet in seen:
+            continue
+        if aux := references.auxiliary(g, res.records):
+            res.skipped[:] = [s for s in res.skipped if not s.startswith(f"'{g.sheet}': 직원 표 헤더")]
+            references.describe(g, aux, res.skipped)
+        elif rows := possible_rows(g):
             warn(res.records, res.skipped, g.sheet, rows)

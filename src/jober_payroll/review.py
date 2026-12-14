@@ -859,9 +859,18 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
                 # 한 열에 금액과 다른 직원 정보가 번갈아 있다. 원본 파일은 그대로 두고 미리보기에서만 가린다.
                 masked = {(r, c) for r in rows for c, v in grid.row_values(hrow + r - rmin)
                           if norm(v) in ("주민앞자리", "부양가족", "계좌번호", "지급은행")}
+            if rec.layout == "번호가 있는 직원 블록":
+                from .numbered import _header
+                block = _header(grid)
+                if block:
+                    _, depth, _, _, headers = block
+                    header_end = hrow + depth - 1
+                    cols.update(c for c, labels in headers.items() if labels and lookup(labels[0][1]) == ("id", "사번"))
+                    masked = {(rmin + dr, c) for c, labels in headers.items() for dr, text in labels
+                              if norm(text) in ("주민앞자리", "부양가족", "계좌번호", "지급은행")}
             extra = {h for h in range(hrow - 1, header_end + 1) if 0 < h < rmin and grid.row_values(h)}
         rset = sorted(rows | extra)
-        cset = list(range(min(cols), max(cols) + 1))
+        cset = [c for c in range(min(cols), max(cols) + 1) if c not in grid.hidden_cols or c in cols]
     rec_rows = {r for (r, _), lab in hits.items()}
     out_rows = []
     unread = 0
