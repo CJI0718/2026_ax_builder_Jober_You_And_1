@@ -129,6 +129,18 @@
         {% for c in hero.buttons %}{{ act(c) }}{% endfor %}
         {% if hero.link %}<a class="chip{% if hero.link.big %} dark mbig{% endif %}" href="{{ hero.link.href }}">{{ hero.link.label }}</a>{% endif %}
       </div>{% endif %}
+      {% if monthly and (monthly.ref.notes or monthly.ref.count) %}
+      <details class="mref">
+        <summary>참고 · 4대보험{% if monthly.ref.notes %} 고지액 차이 {{ monthly.ref.notes|length }}건{% else %} 검산 {{ monthly.ref.count }}건{% endif %}</summary>
+        <p>이 차이로 발송을 막지 않아요.</p>
+        {% for x in monthly.ref.notes %}
+          <a href="{{ url_for('review_view', rid=x.rid, _anchor='notice-diff') }}"><b>{{ x.label }} ›</b><br>{{ x.detail }}</a>
+        {% endfor %}
+        {% if monthly.ref.count %}
+        <a href="{{ url_for('co_insurance', wp=monthly.wp, period=monthly.period) }}">검산에서 차이가 있는 항목 {{ monthly.ref.count }}건 보기 ›</a>
+        {% endif %}
+      </details>
+      {% endif %}
     </section>
     {% else %}
     <section class="mhero tone-gray" data-tour="hero"><span class="mhero-k">아직 받은 급여대장이 없어요</span><span class="mhero-s">메일이 오면 여기에 이번 달이 보여요</span></section>
@@ -164,6 +176,27 @@
         <p>사무소에서 보낸 자료가 확정본인지 확인해 주세요.</p>
         <a class="chip dark" href="{{ url_for('co_home', wp=t.wp, period=t.period) }}">확정본 확인하기</a>
         {% endif %}
+      </section>
+      {% elif t.type == 'office' %}
+      <section class="mtodo moffice" id="office-{{ t.period }}">
+        {{ obadge(t.office) }}<div class="mtodo-t">{{ t.period[5:]|int }}월 급여대장</div>
+        <h2>사무소에 확인할 {{ t.groups|length }}가지</h2>
+        {% if t.locked %}<p class="small muted">확정본인지도 함께 물어봐요. 확인 전에는 발송할 수 없어요.</p>{% endif %}
+        {% for g in t.groups %}
+        <details>
+          <summary>{{ g.label }} <span>{{ g.lines|length }}건</span></summary>
+          <p>{{ g.ask }}</p>
+          {% for x in g.lines %}
+          <a class="source-item" href="{{ url_for('review_view', rid=x.rid) }}">{{ x.who }} {{ x.fact }} <b>{{ x.loc }} ›</b></a>
+          {% endfor %}
+        </details>
+        {% endfor %}
+        <div class="mchips">
+          <a class="chip dark" href="{{ url_for('mobile.office_month', period=t.period) }}">메일 초안 보기</a>
+          {% if calls %}{{ call_btn('급여대장 문의') }}{% endif %}
+          <a class="chip" href="{{ url_for('co_check', wp=t.wp, period=t.period) }}">직원별 검토</a>
+        </div>
+        <p class="small muted">답변은 직원별로 확인해 주세요. 금액이 다르면 수정이 필요해요.</p>
       </section>
       {% elif t.type == 'report' %}
       <section class="mtodo alert mreport{{ ' has-off' if t.office }}" id="report-{{ t.period }}"{% if t.office %} style="--fg:{{ t.office.fg }}"{% endif %}>
@@ -223,16 +256,20 @@
     {% if waits %}
     <div class="msec">작성처 답변 대기 {{ waits|length }}</div>
     {% for w in waits %}
-    <section class="mwait{{ ' has-off' if w.office }}"{% if w.office %} style="--fg:{{ w.office.fg }}"{% endif %}>
+    <section class="mwait{{ ' has-off' if w.office }}"{% if w.bundle %} id="office-{{ w.period }}"{% endif %}{% if w.office %} style="--fg:{{ w.office.fg }}"{% endif %}>
       {{ obadge(w.office) }}<div class="mtodo-t">{{ w.period[5:]|int }}월 · {{ w.to }}에 물어봄{% if w.at %} · {{ w.at[5:10]|replace('-', '/') }}{% endif %}</div>
       <div class="mtodo-b">{{ w.title }}</div>
       <div class="mchips">
+        {% if w.bundle %}
+        <a class="chip" href="{{ url_for('mobile.office_month', period=w.period) }}">문의 기록 보기</a>
+        <a class="chip dark" href="{{ url_for('co_check', wp=w.wp, period=w.period) }}">답변 확인·직원별 검토</a>
+        {% endif %}
         {% if w.code %}{{ act({'label': '답 받았어요 · 맞아요', 'action': 'alert_ok', 'args': {'period': w.period, 'code': w.code}, 'dark': False}) }}{% endif %}
         {% if w.dispute and w.available %}{{ act({'label': '정정 완료 · 다시 알림', 'action': 'dispute_status', 'args': {'no': w.dispute, 'status': '정정 완료'}, 'dark': False}) }}
         {% elif w.dispute %}<a class="chip" href="{{ url_for('mobile.month', period=w.period) }}">바뀐 명세서 확인</a>{% endif %}
         {% if w.rid %}<a class="chip" href="{{ url_for('mobile.row', rid=w.rid) }}">원본 한 줄</a>{% endif %}
       </div>
-      <p class="small muted">수정본이 오면 이 건이 어떻게 됐는지 먼저 알려 드려요.</p>
+      <p class="small muted">{{ '메일을 기록해도 명세서는 보류 상태예요.' if w.bundle else '수정본이 오면 이 건이 어떻게 됐는지 먼저 알려 드려요.' }}</p>
     </section>
     {% endfor %}
     {% endif %}

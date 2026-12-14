@@ -11,10 +11,11 @@
 <div class="mapp">
   <header class="mhead"><a class="mback" href="{{ back }}" aria-label="뒤로">←</a><b>{{ head }}</b><span class="mco">{{ sub }}</span></header>
   <main class="mhome">
-    <div class="mnote">{{ 'PT 모드에서 사무소에 물어볼 내용을 검토하고 모의 기록을 남길 수 있어요.' if config.PT_MODE else note }}</div>
+    <div class="mnote">{% if readonly %}기록할 때 저장한 내용이에요. 회신을 받으면 직원별로 원본과 대조해 주세요.{% else %}{{ 'PT 모드에서 사무소에 물어볼 내용을 검토하고 모의 기록을 남길 수 있어요.' if config.PT_MODE else note }}{% endif %}</div>
     <form method="post" class="eform" id="mailform">
+      {% if mail.revision %}<input type="hidden" name="revision" value="{{ mail.revision }}">{% endif %}
       <input type="hidden" name="office" id="moffice" value="{{ mail.office }}">
-      {% if offs and offs|length > 1 %}
+      {% if not readonly and offs and offs|length > 1 %}
       <label class="small muted">누구에게 물을까요?</label>
       <div class="mchips" id="mpick">
         {% for o in offs %}
@@ -24,17 +25,19 @@
       </div>
       {% endif %}
       <label class="small muted" for="mto">받는 사람 (<span id="mofflabel">{{ mail.office }}</span>)</label>
-      <input name="to" id="mto" value="{{ mail.to }}" placeholder="{{ '모의 문의에는 주소가 필요 없어요' if config.PT_MODE else '메일 주소' }}" class="minp" inputmode="email">
+      <input name="to" id="mto" value="{{ mail.to }}" placeholder="{{ '모의 문의에는 주소가 필요 없어요' if config.PT_MODE else '메일 주소' }}" class="minp" inputmode="email"{% if readonly %} readonly{% endif %}>
       <label class="small muted" for="msub">제목</label>
-      <textarea name="subject" id="msub" rows="2" maxlength="200">{{ mail.subject }}</textarea>
+      <textarea name="subject" id="msub" rows="2" maxlength="200"{% if readonly %} readonly{% elif mail.revision %} required{% endif %}>{{ mail.subject }}</textarea>
       <label class="small muted" for="mbody">내용</label>
-      <textarea name="body" id="mbody" rows="18">{{ mail.body }}</textarea>
-      {% if not config.PT_MODE %}<a class="btn" id="mailto" href="#">메일 앱에서 열기</a>{% endif %}
+      <textarea name="body" id="mbody" rows="18"{% if readonly %} readonly{% elif mail.revision %} required maxlength="60000"{% endif %}>{{ mail.body }}</textarea>
+      {% if not config.PT_MODE and not readonly %}<a class="btn" id="mailto" href="#">메일 앱에서 열기</a>{% endif %}
       <button type="button" class="chip" id="copy" aria-live="polite">제목과 내용 복사</button>
       <div id="copyhint" role="status" class="small muted" hidden>전체 선택된 글을 직접 복사해 주세요.</div>
       <textarea hidden id="copytext" aria-label="직접 복사할 제목과 내용" readonly rows="4"></textarea>
+      {% if readonly %}<a class="chip dark" href="{{ back }}">답변 대기로 돌아가기</a>{% else %}
       <button class="chip dark">{{ '모의 문의 기록 남기기' if config.PT_MODE else '보냈어요 · 기록 남기기' }}</button>
       <p class="small muted">{{ '기록만 남기며 실제 메일은 발송하지 않아요.' if config.PT_MODE else foot }}</p>
+      {% endif %}
     </form>
   </main>
 </div>

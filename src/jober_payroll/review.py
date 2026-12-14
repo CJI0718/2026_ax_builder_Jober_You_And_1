@@ -941,8 +941,10 @@ def draft_signals(path: str) -> list[dict]:
     for g in grids:
         for (r, c), cell in sorted(g.cells.items()):
             v = cell.value
-            if isinstance(v, str) and DRAFT_RE.search(v):
-                out.append({"text": v.strip()[:120], "loc": cell.ref.label()})
+            if isinstance(v, str) and (match := DRAFT_RE.search(v)):
+                # 긴 안내문 맨 끝에서 찾은 '초안'도 잠금 근거를 직접 보여 준다.
+                line = v[v.rfind("\n", 0, match.start()) + 1:match.start()][-40:] + v[match.start():].split("\n", 1)[0][:80]
+                out.append({"text": line.strip(), "loc": cell.ref.label()})
     return out
 
 

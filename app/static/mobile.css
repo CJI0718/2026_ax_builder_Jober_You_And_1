@@ -268,6 +268,12 @@
 .mhome, .mchat, .mco, .mhero, .mtodo { min-width: 0; overflow-wrap: anywhere; }
 .mhead { padding-top: max(env(safe-area-inset-top), 14px); }
 .mhead b, .mmenu { flex-shrink: 0; }
+.mhead .hrtag { flex: none; }
+.mhead .mco { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+@media (max-width: 369px) { .mhead .hrtag { display: none; } }
+.mtodo .mbadge { align-self: flex-start; }
+.mtodo p.small, .mwait p.small { margin: 4px 0 0; }
+.mtodo p, .mwait p, .mtodo-b { word-break: keep-all; }
 .mmenu-panel { max-height: calc(100dvh - 88px); overflow-y: auto; overscroll-behavior: contain; }
 .mmenu-panel > *, .mhome > *, .mchat > * { flex-shrink: 0; }
 .mhome, .mchat { scroll-padding-bottom: 16px; }
@@ -305,6 +311,18 @@
 .mhero-v { font-variant-numeric: tabular-nums; font-size: clamp(26px, 8.5vw, 37px); }
 .mhero-s { margin: 4px 0; font-size: 14px; word-break: keep-all; text-wrap: balance; }
 .mhero .chip, .mchips .chip { min-height: 44px; }
+.moffice, .mwait { scroll-margin-top: 80px; }
+.moffice { border: 1px solid #d5dbe8; background: white; }
+.moffice h2 { margin: 4px 0 2px; font-size: 19px; letter-spacing: -.6px; }
+.moffice details { border-top: 1px solid #ebedf2; font-size: 14px; }
+.moffice summary, .mref summary { cursor: pointer; font-weight: 700; padding: 12px 0; }
+.moffice summary span { color: #536581; float: right; font-size: 13px; }
+.moffice details p { margin: 0 0 6px; color: #4b5361; }
+.moffice .mchips { max-width: 100%; }
+.moffice .source-item, .mref a { display: block; color: #233656; padding: 10px; margin-bottom: 4px; background: #f4f7fb; border-radius: 10px; overflow-wrap: anywhere; }
+.moffice .source-item b { color: #274ca2; }
+.mref { background: #ffffff94; border-radius: 14px; padding: 0 12px; font-size: 13px; }
+.mref p { margin-top: 0; }
 .mupdates { display: grid; gap: 6px; }
 .mupdates .mnote { overflow-wrap: anywhere; }
 .mshortcuts { display: flex; margin: 6px 0; justify-content: space-around; background: #f4f4f6; border-radius: 18px; }

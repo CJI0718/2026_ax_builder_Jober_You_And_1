@@ -1,0 +1,147 @@
+"""모바일 월별 문의. 엔진의 보류 상태나 담당자 배정은 바꾸지 않는다 (docs/26)."""
+from __future__ import annotations
+
+import re
+
+from jober_payroll import review
+from jober_payroll.schema import Status
+
+_OFFICE = {"total_row", "scale", "fraction", "ocr_scan", "color_mark", "hidden_col"}
+_GROUP = dict.fromkeys(("pay_sum", "ded_sum", "net", "total_row", "no_gross"), "sum")
+_TOPICS = {
+    "sum": ("합계가 맞지 않는 곳", "누락된 행과 합계 수식을 확인하고 올바른 금액을 반영한 수정본을 부탁드립니다."),
+    "nonnumeric": ("숫자로 필요한 금액", "아래 칸을 최종 금액으로 기재한 파일을 부탁드립니다."),
+    "hours": ("수당별 근로시간", "임금명세서에 계산방법을 적을 수 있도록 직원별 근로시간을 알려 주세요."),
+    "prorate": ("입·퇴사 달의 기본급", "기본급을 일할 계산한 식과 적용 일수를 알려 주세요."),
+    "reproduce": ("수당 계산방법", "해당 수당의 계산식과 산출 근거를 알려 주세요."),
+    "negative": ("마이너스 금액", "정산에 따른 환급이 맞는지 확인해 주세요."),
+    "color_mark": ("색으로 표시한 칸", "색 표시가 이번 달에 수정한 금액을 뜻하는지 알려 주세요."),
+    "provisional": ("임시 금액", "확정 금액과 일치하는지 확인해 주세요."),
+    "formula_override": ("수식 대신 직접 입력한 값", "이번 달에만 조정한 금액인지 확인해 주세요."),
+    "hidden_col": ("숨긴 열의 금액", "이번 달 지급·공제에 포함하는 열인지 확인해 주세요."),
+    "attendance_conflict": ("근태표 대조", "이번 달에 적용할 직원별 근태 기록을 알려 주세요."),
+    "cross": ("장부 간 차이", "어느 장부를 기준으로 해야 할지 알려 주세요."),
+    "block_month": ("귀속월 확인", "이번 달 급여인지 소급분인지 알려 주세요."),
+    "masked_name": ("직원 이름 확인", "성명을 확인할 수 있는 원본을 부탁드립니다."),
+}
+_ORIGINAL = {"scale", "fraction", "ocr_scan", "no_formula_result", "unread_pdf", "unread_sheet", "unit_conflict"}
+
+
+def office_question(rec, q):
+    k = review.classify(q)
+    return k.owner == review.OWNER_OFFICE or k.code in _OFFICE or k.code in rec.escalated
+
+
+def _loc(source):
+    if source and (source.cell or source.row):
+        return source.short()
+    return ""
+
+
+def _value(amount):
+    if not amount or amount.value is None:
+        return ""
+    return f" {amount.value:,}원"
+
+
+def _detail(rec, code, label, q):
+    """직원별 사실과 위치. 원문 메모·계좌·식별번호를 초안에 복사하지 않는다."""
+    if code == "total_row":
+        m = re.search(r"합계 행\((.*?)\)과 직원 금액 합이 다름 — (.*?)\. 빠진", q)
+        return ("표 합계", m[2] if m else label, m[1] if m else _loc(rec.row_source))
+    title = rec.employee.name or "성명 확인"
+    src = _loc(rec.row_source)
+    if code in {"pay_sum", "ded_sum", "net"}:
+        name, amount = {"pay_sum": ("지급총액", rec.gross), "ded_sum": ("공제총액", rec.deduction_total),
+                        "net": ("실지급액", rec.net)}[code]
+        diff = re.search(r"([+-]?[\d,]+)원 다름", q)
+        info = f"항목 합과 {diff[1].lstrip('+-')}원 차이" if diff else "합계 불일치"
+        return title, f"{name}{_value(amount)} · {info}", (_loc(amount.source) if amount else "") or src
+    if code == "nonnumeric":
+        m = re.search(r"'([^']+)' 칸이 숫자가 아님: '([^']*)'", q)
+        pos = re.search(r"!([A-Z]+\d+)\)", q)
+        if m and re.fullmatch(r"[\d.,원일시시간 +*/×÷xX()-]{1,45}", m[2]) and re.search(r"[×÷*xX]", m[2]):
+            label = f"{m[1]} ‘{m[2]}’"
+        return title, label, pos[1] if pos else src
+    if code == "prorate":
+        m = re.search(r"(입사|퇴사)일 (\d{4}-\d\d-\d\d)", q)
+        item = next((i for i in rec.pay_items() if i.name_std == "기본급"), None)
+        if m:
+            label = f"{m[2]} {m[1]} · 기본급" + (_value(item.amount) if item else "")
+            src = (_loc(item.amount.source) if item else "") or src
+    if code in {"hours", "reproduce", "negative", "formula_override", "provisional"}:
+        matches = [i for i in rec.items if any(s and q.startswith(s) for s in (i.name_raw, i.name_std))]
+        if len(matches) == 1:
+            item = matches[0]
+            label = (item.name_std or item.name_raw) + _value(item.amount)
+            src = _loc(item.amount.source) or src
+        elif code == "hours":
+            label = q.split("의 계산방법 근거")[0]
+    return title, label, src
+
+
+def topics(records, skip):
+    """같은 원본 합계 행은 한 번만. 동명이인은 이름으로 합치지 않고 원본 위치를 병기."""
+    groups = {}
+    for rec in records:
+        if rec.status != Status.REVIEW:
+            continue
+        questions = [(review.classify(q), q) for q in rec.questions if office_question(rec, q) and not skip(rec, q)]
+        unread = any(k.code == "nonnumeric" for k, _ in questions)
+        for k, q in questions:
+            code = _GROUP.get(k.code, k.code)
+            # 원문을 숫자로 바꾸기 전에는 합계 차이를 확정할 수 없다.
+            if unread and k.code in {"pay_sum", "ded_sum", "net"}:
+                code = "nonnumeric"
+                text = (rec.employee.name, k.label + " 재확인", _loc(rec.row_source))
+            else:
+                text = _detail(rec, k.code, k.label, q)
+            ask = ("금액과 계산 결과가 저장된 엑셀 원본을 부탁드립니다." if code in _ORIGINAL
+                   else "해당 항목이 이번 달 급여에 맞는지 확인해 주세요.")
+            label, ask = _TOPICS.get(code, (k.label, ask))
+            group = groups.setdefault(code, dict(label=label, ask=ask, entries={}))
+            who, fact, loc = text
+            origin = (rec.file, (rec.row_source.sheet if rec.row_source else "") or "")
+            if code == "color_mark":
+                fact = ""
+            key = (origin, who, fact, loc)
+            group["entries"].setdefault(key, dict(who=who, fact=fact, loc=loc, origin=origin, rid=rec.record_id))
+    return [dict(label=g["label"], ask=g["ask"], lines=list(g["entries"].values()))
+            for code in dict.fromkeys([*_TOPICS, *groups]) if (g := groups.get(code))]
+
+
+def advisory(records):
+    """고지서 원본 셀의 비교와 공제 검산 결과를 분리. 참고 항목은 문의 건수에 넣지 않는다."""
+    notes, checks = [], {}
+    for rec in records:
+        if rec.status == Status.EXCLUDED:
+            continue
+        for d in rec.notice_diffs:
+            notes.append(dict(rid=rec.record_id, label=f"{rec.employee.name} · {d['label']}",
+                              detail=f"급여 {d['payroll']:,}원 / 고지 {d['notice']:,}원",
+                              loc=f"{d['sheet']} {d['left']}·{d['right']}"))
+        for a in rec.audits:
+            if a.layer in ("공제검산", "고지대조") and a.state == "확인 필요":
+                checks.setdefault(a.layer + " " + a.name, []).append(f"{rec.employee.name} [{_loc(rec.row_source)}]")
+    return dict(notes=notes, checks=checks, count=sum(map(len, checks.values())))
+
+
+def draft(wp, period, office, groups, ref):
+    ym = f"{period[:4]}년 {int(period[5:])}월"
+    subject = f"[{wp}] {ym} 급여대장 확인 요청 ({len(groups)}건)"
+    origins = list(dict.fromkeys(x["origin"] for g in groups for x in g["lines"]))
+    body = [f"{office} 담당자님께", "", f"안녕하세요. {wp} 급여 담당입니다.",
+            f"{ym} 임금명세서 발송 전에 아래 {len(groups)}건을 확인 부탁드립니다."]
+    for i, (file, sheet) in enumerate(origins, 1):
+        body.append((f"자료 {i} · " if len(origins) > 1 else "자료 · ") + " / ".join(filter(None, (file, sheet))))
+    for i, g in enumerate(groups, 1):
+        body.extend(("", f"{i}. {g['label']}", g["ask"]))
+        for x in g["lines"]:
+            prefix = f"자료 {origins.index(x['origin']) + 1} " if len(origins) > 1 else ""
+            body.append("· " + " ".join(filter(None, (x["who"], x["fact"], f"[{prefix}{x['loc']}]"))))
+    if ref["notes"] or ref["checks"]:
+        body.extend(("", "[참고] 4대보험 검산 결과도 함께 봐 주세요."))
+        body.extend(f"· {x['label']} {x['detail']} [{x['loc']}]" for x in ref["notes"])
+        body.extend(f"· {key} 확인 필요 — {', '.join(names)}" for key, names in ref["checks"].items())
+    body.extend(("", "메일 답장이나 수정본 파일을 주시면 기존 자료와 대조하겠습니다.", "감사합니다.", f"{wp} 급여 담당 드림"))
+    return subject, "\n".join(body)

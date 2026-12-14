@@ -488,7 +488,7 @@ def co_check(wp, period):
     if group:
         rows = [r for r in rows if r.record_id in group["records"]]
     return _co_render("co_check.html", wp, period, rows=rows, s=_summary(recs), classify=RV.classify,
-                      groups=groups, group=group)
+                      groups=groups, group=group, review_title=worklist.review_title)
 
 
 def _notice_lines(wp, period, recs):

@@ -39,6 +39,18 @@ def reading(result):
     return "기본 규칙", "원본의 표 제목과 항목명을 기준으로 직원별 칸을 찾았어요."
 
 
+def review_title(rec):
+    """직원마다 다른 오류가 전체 자료에 반복되는 안내에 가려지지 않게 한다."""
+    order = {"nonnumeric": 0, "no_formula_result": 0, "pay_sum": 1, "ded_sum": 1, "net": 2,
+             "no_gross": 2, "prorate": 3, "hours": 3, "negative": 3, "total_row": 6,
+             "color_mark": 7, "block_layout": 7, "legal": 8}
+    q = min(rec.questions, key=lambda item: order.get(review.classify(item).code, 4))
+    kind = review.classify(q)
+    if kind.code in {"pay_sum", "ded_sum"} and (m := re.search(r"([\d,]+원) 다름", q)):
+        return ("지급" if kind.code == "pay_sum" else "공제") + " 합계 차이 " + m[1]
+    return kind.label
+
+
 def topics(records):
     """직원별로 같은 유형의 질문이 반복돼도 화면에는 한 줄만 보인다."""
     groups = {}
