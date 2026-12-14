@@ -118,12 +118,13 @@ def make(outdir=OUT):
 
 def score(res, tr):
     from ..schema import Status
+    from ..verify import sums_passed
     recs = res.records
     c = Counter(r.status for r in recs)
     amt = sum(1 for r in recs if _key(r) in tr and tr[_key(r)][0] == _sig(r))
     std = sum(1 for r in recs if _key(r) in tr and tr[_key(r)][1] == _std_sig(r))
     wrong = [r.employee.name for r in recs if r.status == Status.CONFIRMED and (_key(r) not in tr or tr[_key(r)][0] != _sig(r))]
-    sums = sum(1 for r in recs if r.checks and not any(k.ok is False for k in r.checks))
+    sums = sum(sums_passed(r) for r in recs)
     return {"n": len(recs), "확정": c[Status.CONFIRMED], "보류": c[Status.REVIEW], "검산통과": sums,
             "금액일치": amt, "항목명일치": std, "틀린확정": len(wrong)}
 

@@ -9,6 +9,7 @@ from jober_payroll import patterns, review, workbook_trials as bench
 from jober_payroll.llm import assist, challenge, layout, replay_trials, views
 from jober_payroll.pipeline import process_file, finish
 from jober_payroll.schema import Status
+from jober_payroll.verify import sums_passed
 
 
 @pytest.fixture(autouse=True)
@@ -70,6 +71,55 @@ def test_missing_card_or_uncovered_amount_is_not_silently_accepted(cases):
     p = cases["C3"]
     wb = openpyxl.load_workbook(p)
     wb.active["C6"] = 85000
+    wb.save(p)
+    assert not process_file(p).records
+
+
+@pytest.mark.parametrize("case", ["C1", "C2", "C3", "C4"])
+@pytest.mark.parametrize("field", ["gross", "deduction_total", "net"])
+def test_single_total_error_keeps_other_people_and_evidence_without_release(cases, case, field):
+    p = cases[case]
+    original = process_file(p)
+    record = original.records[2]
+    source = getattr(record, field).source
+    wb = openpyxl.load_workbook(p)
+    wb[source.sheet][source.cell].value += 1
+    wb.save(p)
+    current = process_file(p)
+    finish([current])
+    assert len(current.records) == 5
+    assert all(r.status == Status.REVIEW and any(review.classify(q).code == "pattern_check" for q in r.questions)
+               for r in current.records)
+    assert [sums_passed(r) for r in current.records] == [True, True, False, True, True]
+    read = getattr(current.records[2], field)
+    assert read.source == source and read.value == getattr(record, field).value + 1
+    assert challenge.score(current, challenge.truth())["금액일치"] == 4
+    assert all(len(r.questions) == len(set(r.questions)) for r in current.records)
+
+
+def test_fallback_without_net_never_counts_as_passing(cases):
+    from jober_payroll.llm import bench as scorecard
+    partial = process_file(cases["C1"], patterns=False)
+    finish([partial])
+    assert partial.records and not any(r.net for r in partial.records)
+    assert challenge.score(partial, challenge.truth())["검산통과"] == 0
+    assert scorecard._stats([partial])["검산통과"] == 0
+
+
+@pytest.mark.parametrize("what", ["두 명 오류", "실지급 누락", "수식만", "추가 숫자"])
+def test_one_error_exception_does_not_relax_structure_checks(cases, what):
+    p = cases["C2"]
+    wb = openpyxl.load_workbook(p)
+    ws = wb.active
+    ws["O3"].value += 100000
+    if what == "두 명 오류":
+        ws["O4"].value -= 1
+    elif what == "실지급 누락":
+        ws["O4"].value = None
+    elif what == "수식만":
+        ws["O4"] = "=G4-N4"
+    else:
+        ws["Q4"] = 45000
     wb.save(p)
     assert not process_file(p).records
 

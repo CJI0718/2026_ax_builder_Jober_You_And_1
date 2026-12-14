@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import headers as H
 from .normalize import parse_amount
@@ -407,21 +407,37 @@ def _recover_one(g, res):
         return False
     if res.records and [(r.row_source, r.employee.name) for r in res.records] != [(r.row_source, r.employee.name) for r in records]:
         return False
+    failed = []
     for r in records:
         if not (r.period and r.workplace_source and r.pay_date):
             return False
         if any(a is None or a.value is None for a in (r.gross, r.deduction_total, r.net)):
             return False
-        run_checks(r)
-        if not r.checks or not all(c.ok for c in r.checks):
+        # 합계 불일치 질문은 실제 검증에서 한 번만 붙인다. 담당자가 나중에 고친 금액도 재검산한다.
+        probe = replace(r, questions=[], checks=[])
+        run_checks(probe)
+        if len(probe.checks) != 3 or any(c.ok is None for c in probe.checks):
             return False
-        r.checks.clear()
+        if not all(c.ok for c in probe.checks):
+            failed.append(r)
+    if failed:
+        # 손상된 원본에서 추정한 배치를 확정하지 않는다. 원문이 유일하고 나머지 직원이 같은 배치를
+        # 뒷받침할 때만 '확인용'으로 복원한다. 한 칸 안에서 금액을 나누는 경우는 적용하지 않는다.
+        if (len(failed) != 1 or len(records) < 3 or pat.label not in ("다단 급여대장", "코드 범례", "세로 명세")
+                or any("part" in field for field in pat.spec["fields"])):
+            return False
+        res.skipped.append(f"'{g.sheet}': {failed[0].row_source.short()}에서 시작하는 직원의 검산 불일치로 "
+                           "이 표의 모든 직원은 원본 대조가 필요합니다.")
+    for r in records:
         r.notes.append(pat.note)
+        if failed:
+            r.questions.append("반복 양식의 합계 오류로 배치 대조 필요 — 한 직원의 검산이 맞지 않아 "
+                               "원본의 항목 위치와 금액을 대조한 뒤 확인해 주세요.")
         if pat.label in ("다단 급여대장", "한 칸 여러 금액"):
             r.questions.append(f"여러 줄 급여대장 배치 확인 — {pat.note}. 지급·공제와 합계가 같은 직원의 값인지 확인")
         if not (r.employee.birth or r.employee.emp_no):
             r.questions.append("새 양식에서 생년월일·사번을 읽지 못함 — 동명이인 여부와 식별 정보 확인")
     res.records[:] = records
-    res.skipped[:] = parsed.skipped
+    res.skipped.extend(parsed.skipped)
     res.tables[:] = [TableInfo(g.sheet, pat.label, pat.header_row, len(records), records[0].period, pat.note)]
     return True

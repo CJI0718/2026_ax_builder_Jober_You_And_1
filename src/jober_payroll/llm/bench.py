@@ -20,8 +20,9 @@ LEDGER = os.path.join(config.ROOT, "loop", "llm", "RUNS.md")
 
 def _stats(results):
     from ..schema import Status
+    from ..verify import sums_passed
     recs = [r for res in results for r in res.records]
-    sums_ok = sum(1 for r in recs if r.checks and not any(c.ok is False for c in r.checks))
+    sums_ok = sum(sums_passed(r) for r in recs)
     return {"n": len(recs), "확정": sum(r.status == Status.CONFIRMED for r in recs),
             "보류": sum(r.status == Status.REVIEW for r in recs), "검산통과": sums_ok}
 

@@ -544,7 +544,7 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
 
 def evaluate(spec: dict, views: dict, year: int = 2026) -> dict:
     """배치표 → 레코드 → 검산·판정. LLM에게 돌려줄 요약(보상 신호)."""
-    from ..verify import verify_all
+    from ..verify import sums_passed, verify_all
     try:
         ap = apply(spec, views, year)
     except SpecError as e:
@@ -560,9 +560,7 @@ def evaluate(spec: dict, views: dict, year: int = 2026) -> dict:
     conf = sum(1 for r in ap.records if r.status == Status.CONFIRMED)
     # 일부 합계만 맞고 실지급액은 놓친 후보를 cascade가 성공 처리하지 않도록 한다.
     # 공제총액 열이 없으면 verify.run_checks가 공제 항목합으로 실지급까지 검산한다.
-    sums_ok = sum(1 for r in ap.records if r.gross and r.gross.value is not None
-                  and r.net and r.net.value is not None and any(c.ok for c in r.checks)
-                  and not any(c.ok is False for c in r.checks))
+    sums_ok = sum(sums_passed(r) for r in ap.records)
     # 커버리지: 금액이 있는 블록 중 직원·합계로 읽힌 비율. 검산은 '읽은 사람'만 보므로 덜 읽은 배치표를 못 잡는다
     # (9차 실측: C3에서 5명 중 1명만 읽고도 '검산 전원 통과')
     cov = round(min(1.0, (n + ap.total_blocks) / ap.money_blocks), 3) if ap.money_blocks else 0.0

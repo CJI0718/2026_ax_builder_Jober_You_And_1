@@ -86,6 +86,15 @@ def _sum_check(rec, kind, total, label):
     return Check(label, ok, f"항목합 {won(s)} / 원본 {won(total.value)}" + ("" if ok else f" → 차이 {won(diff)}")), diff
 
 
+def sums_passed(rec: PayrollRecord) -> bool:
+    """지급 항목합과 실지급액을 비교했고, 비교 가능한 모든 검산이 맞았을 때만 집계."""
+    if len(rec.checks) != 3 or rec.checks[0].ok is not True or rec.checks[2].ok is not True:
+        return False
+    # 공제총액이 비면 세 번째 검산에서 공제 항목합을 사용한다.
+    return rec.checks[1].ok is True or (rec.checks[1].ok is None and
+            (rec.deduction_total is None or rec.deduction_total.value is None))
+
+
 def run_checks(rec: PayrollRecord):
     rec.checks = []
     c1, d1 = _sum_check(rec, ItemKind.PAY, rec.gross, "지급 항목합 = 지급총액")
