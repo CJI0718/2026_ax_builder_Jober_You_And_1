@@ -15,6 +15,7 @@
   <button class="btn" id="send-action" disabled>고른 직원 발송 (모의)</button>
   <a class="btn ghost" href="{{ url_for('sent', wp=wp, period=period) }}">발송 이력 {{ rows|selectattr('sent')|list|length }}건</a>
 </div>
+<div hidden id="duplicate-targets" role="alert" class="flash hold"></div>
 <script>
 function confirmSend() {
   const n = [...document.querySelectorAll('.pick:checked')];
@@ -35,16 +36,39 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('send-sum').textContent = count
       ? picked.length + ' / ' + count + '명 선택 · ' + total.toLocaleString('ko-KR') + '원'
       : '새로 보낼 명세서가 없어요';
-    document.getElementById('send-action').disabled = !picked.length;
     const email = form.elements.channel.value === '이메일';
+    const byTarget = new Map();
     form.querySelectorAll('.recipient').forEach(input => {
       input.placeholder = email ? input.dataset.email : input.dataset.phone;
       input.disabled = !input.closest('tr').querySelector('.pick').checked;
-      input.type = email ? 'email' : 'tel';
+      const type = email ? 'email' : 'tel';
+      if (input.type !== type) input.type = type;
       input.pattern = email ? '.+@.+[.].+' : '01[016789](?: |-)?[0-9]{3,4}(?: |-)?[0-9]{4}';
       input.title = email ? '예) employee@example.test' : '예) 010-0000-0001';
+      input.removeAttribute('aria-invalid');
+      input.nextElementSibling.hidden = true;
+      if (input.disabled || !input.value.trim()) return;
+      const key = email ? input.value.trim().toLowerCase() : input.value.replace(/[\s-]/g, '');
+      if (!byTarget.has(key)) byTarget.set(key, []);
+      byTarget.get(key).push(input);
     });
+    const conflicts = [...byTarget.values()].filter(group => group.length > 1).flat();
+    for (const input of conflicts) {
+      input.setAttribute('aria-invalid', 'true');
+      input.nextElementSibling.hidden = false;
+    }
+    for (const badge of form.querySelectorAll('.send-status')) {
+      const hold = !!badge.closest('tr').querySelector('.recipient[aria-invalid="true"]');
+      badge.classList.toggle('b-확정', !hold);
+      badge.classList.toggle('b-보류', hold);
+      badge.textContent = hold ? '연락처 확인' : '보낼 수 있음';
+    }
+    const alert = document.getElementById('duplicate-targets');
+    alert.hidden = !conflicts.length;
+    alert.textContent = conflicts.length ? conflicts.length + '명의 받는 곳이 겹쳐요. 표시된 직원의 연락처를 확인해 주세요.' : '';
+    document.getElementById('send-action').disabled = !picked.length || !!conflicts.length;
   };
+  form.addEventListener('input', event => { if (event.target.matches('.recipient')) update(); });
   form.addEventListener('change', update);
   window.addEventListener('pageshow', update);
   update();
@@ -58,12 +82,12 @@ document.addEventListener('DOMContentLoaded', () => {
 {% for x in rows %}{% set r = x.r %}
 <tr>
   <td><input type="hidden" name="version_{{ r.record_id }}" value="{{ version(r) }}"><input type="checkbox" class="pick" name="rid" value="{{ r.record_id }}" aria-label="{{ r.employee.name }} 고르기" data-net="{{ r.net.value if r.net and r.net.value is not none else 0 }}" {% if not x.can %}disabled{% endif %}></td>
-  <td><b>{{ r.employee.name }}</b> <span class="small muted">{{ r.employee.birth or '' }}{% if r.section %} · {{ r.section }}{% endif %}</span></td>
+  <td><b>{{ r.employee.name }}</b> <span class="small muted">{{ r.employee.birth or '' }}{% if r.employee.emp_no %} · #{{ r.employee.emp_no }}{% endif %}{% if r.section %} · {{ r.section }}{% endif %}</span></td>
   <td class="r">{{ r.net.value|won if r.net else '—' }}</td>
-  <td>{% if repeated(r) %}<span class="badge b-보류">중복 확인</span>{% elif x.sent %}<span class="badge b-확정">발송 완료</span>{% elif history_issue %}<span class="badge b-보류">이력 확인</span>{% elif x.can %}<span class="badge b-확정">보낼 수 있음</span>{% elif x.locked and r.status.value == '확정' %}<span class="badge b-보류">잠김 (확정본 확인 전)</span>{% else %}<span class="badge b-보류">확인 필요</span>{% endif %}
+  <td>{% if repeated(r) %}<span class="badge b-보류">중복 확인</span>{% elif x.sent %}<span class="badge b-확정">발송 완료</span>{% elif history_issue %}<span class="badge b-보류">이력 확인</span>{% elif x.can %}<span class="badge b-확정 send-status">보낼 수 있음</span>{% elif x.locked and r.status.value == '확정' %}<span class="badge b-보류">잠김 (확정본 확인 전)</span>{% else %}<span class="badge b-보류">확인 필요</span>{% endif %}
     {% set ins_bad = r.audits|selectattr('state', 'equalto', '확인 필요')|selectattr('layer', 'in', ['공제검산', '유형신호', '법정하한', '고지대조'])|list %}
     {% if ins_bad %}<div><a class="au au-확인필요" href="{{ url_for('co_insurance', wp=wp, period=period) }}" title="{% for a in ins_bad %}{{ a.name }}: {{ a.detail }}&#10;{% endfor %}">4대보험 확인 {{ ins_bad|length }}</a> <span class="small muted">발송은 막지 않아요</span></div>{% endif %}</td>
-  <td class="small muted">{% if x.sent %}{{ x.sent.contact }}{% elif x.can %}<input class="recipient" name="contact_{{ r.record_id }}" aria-label="{{ r.employee.name }} 받는 곳" data-phone="{{ demo_target(r, channels[0]) }}" data-email="{{ demo_target(r, '이메일') }}" autocomplete="off" maxlength="120">{% elif history_issue %}잠시 중지{% else %}확정 후 선택{% endif %}</td>
+  <td class="small muted">{% if x.sent %}{{ x.sent.contact }}{% elif x.can %}<input class="recipient" name="contact_{{ r.record_id }}" aria-label="{{ r.employee.name }} 받는 곳" data-phone="{{ demo_target(r, channels[0]) }}" data-email="{{ demo_target(r, '이메일') }}" autocomplete="off" maxlength="120"><span class="q" hidden>받는 곳 중복</span>{% elif history_issue %}잠시 중지{% else %}확정 후 선택{% endif %}</td>
   <td class="small">{% if x.sent %}{{ x.sent.at[5:16]|replace('T', ' ') }} · {{ x.sent.channel }}{% if x.sent.result.startswith('차단') %} · <span class="q">{{ x.sent.result }}</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
   <td class="nowrap">{% if r.status.value == '확정' %}<a class="btn small ghost" href="{{ url_for('statement', rid=r.record_id) }}">명세서 보기</a>{% else %}<a class="btn small" href="{{ url_for('review_view', rid=r.record_id) }}">확인하기</a>{% endif %}</td>
 </tr>

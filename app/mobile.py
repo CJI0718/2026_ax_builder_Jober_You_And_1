@@ -685,6 +685,12 @@ def company_recs(wp, period):
     return R._co_records(wp, period) if wp else []
 
 
+def _contacts(mst, wp, period):
+    # 정정본 한 명만 골라도 같은 달의 다른 명세서와 명부 행이 겹치는지 확인한다.
+    all_rows = (r for _, r in company_recs(wp, period) if r.status != Status.EXCLUDED)
+    return delivery.roster_contacts(all_rows, mst.profile["roster"])
+
+
 def _complete_net(rows):
     from jober_payroll.comparison import repeated_rows
     if not rows or any(not r.net or r.net.value is None for r in rows) or repeated_rows(rows):
@@ -840,7 +846,7 @@ def review_period(mst, wp, period, fresh_mail=True):
         if not remaining:
             mst.say(f"{ml} 명세서 {len(ok)}명은 이미 보냈어요.")
             return
-        if mst.stage == "ready" and any(not delivery.roster_phone(r, mst.profile["roster"]) for r in ok):
+        if mst.stage == "ready" and _missing_contacts(mst, wp, period, ok):
             mst.say(f"{ml} 직원 명부에서 이름과 생년월일, 연락처를 확인해 주세요.", link=_roster_link(period))
             return
         pay = ", ".join(s["dates"]) or "미정"
@@ -1029,6 +1035,7 @@ def mock_send(mst, wp, period, kind="명세서", only=None):
     done = delivery.completed(history.rows)
     dup = [r for r in recs if delivery.version(r) in done]
     recs = [r for r in recs if r not in dup]
+    contacts = _contacts(mst, wp, period)
     now = AS._now()
     with history.batch() as entries:
         for r in recs:
@@ -1036,7 +1043,7 @@ def mock_send(mst, wp, period, kind="명세서", only=None):
                             "period": r.period, "name": r.employee.name, "birth": r.employee.birth,
                             "channel": "카카오 알림톡", "net": format(r.net.value, "f") if r.net else None, "kind": kind,
                             "version": delivery.version(r), "result": "모의 발송 완료 (실제 전송 없음)",
-                            "contact": delivery.roster_phone(r, mst.profile["roster"]),
+                            "contact": contacts[r.record_id].phone,
                             "by": "모바일 비서", "confirmed_by": r.confirmed_by})
     # 이력 저장이 끝나기 전에는 직원 링크나 발송 완료 표시를 만들지 않는다.
     sv = mst.data.setdefault("sent_versions", {})
@@ -1103,6 +1110,12 @@ def _close_merged(mst, period, rid):
             x["state"] = "ok"
 
 
+def _missing_contacts(mst, wp, period, recs):
+    contacts = _contacts(mst, wp, period)
+    sent = delivery.completed(R.read_log())
+    return sum(bool(contacts[r.record_id].issue) and delivery.version(r) not in sent for r in recs)
+
+
 def _recipients(mst, wp, period, only=None):
     """명세서 대상만 추려 발송 직전 인원, 식별 근거, 번호를 다시 확인한다."""
     recs = [r for _, r in company_recs(wp, period) if r.status != Status.EXCLUDED
@@ -1119,8 +1132,8 @@ def _recipients(mst, wp, period, only=None):
         reason = "같은 급여 내역이 중복됐을 수 있어요. 자료함에서 원본을 대조해 주세요."
     elif len(people) != len(recs):
         reason = "같은 직원으로 보이는 행이 두 개 이상 있어요. PC 자료함에서 중복 파일이나 동명이인을 확인해 주세요."
-    elif any(not delivery.roster_phone(r, mst.profile["roster"]) for r in recs):
-        reason = "번호가 없거나 명부와 일치하지 않는 직원이 있어요. 이름과 생년월일, 번호를 확인해 주세요."
+    elif _missing_contacts(mst, wp, period, recs):
+        reason = "직원과 번호를 한 명씩 연결할 수 없어요. 표시된 직원의 이름, 생년월일이나 사번, 휴대폰 번호를 확인해 주세요."
     elif any(r.status != Status.CONFIRMED for r in recs) or R._locked_files(R._co_files(wp, period)):
         reason = "급여대장에 확인할 내용이 남아 있어요. 홈에서 먼저 확인해 주세요."
     elif any(x.get("kind") == "unread" for x in open_alerts(mst, period)):
@@ -1266,7 +1279,7 @@ def hero(mst, focus=None):
             and sent_n < n and p not in mst.data.get("reserved", {})):
         people, why = _recipients(mst, wp, p)
         if why and "번호" in why:
-            need = sum(not delivery.roster_phone(r, mst.profile["roster"]) for r in people)
+            need = _missing_contacts(mst, wp, p, people)
             prefix = f"{sent_n}명 발송 완료 · " if sent_n else ""
             h.update(tone="orange", roster=True, state=f"{prefix}{need}명의 연락처를 확인해 주세요.",
                      link=_roster_link(p))
@@ -2802,6 +2815,7 @@ def confirm(period):
         mst.save()
         return redirect(url_for("mobile.home"))
     rev = (mst.data.get("revisions", {}).get(period) or [None])[-1]
+    contacts = _contacts(mst, wp, period)
     people = []
     for r in sorted(recs, key=lambda item: delivery.version(item) in done):
         vk = _vkey(period, r.employee)
@@ -2810,7 +2824,8 @@ def confirm(period):
         def differences(field):
             return [c for c in (rev or {}).get(field, []) if c.get("rid") == r.record_id] if corr else []
         people.append({"r": r, "net": AS.won(r.net.value) if r.net and r.net.value is not None else "—",
-                       "phone": delivery.roster_phone(r, mst.profile["roster"]), "ok": r.status == Status.CONFIRMED,
+                       "phone": contacts[r.record_id].phone, "issue": contacts[r.record_id].issue,
+                       "ok": r.status == Status.CONFIRMED,
                        "sent": done.get(delivery.version(r)), "changed": differences("changed"),
                        "detail": differences("detail_changes")})
     rules = sorted({d.split(":", 1)[1].strip() for r in recs for d in r.delegated})
@@ -3515,14 +3530,21 @@ def roster_page():
                                    preview=False, setup=setup, suggested=[], revision=revision,
                                    err="급여대장이나 명부가 바뀌어 저장하지 않았어요. 현재 명부를 다시 확인해 주세요."), 409
         employees = f.getlist("emp_no") or [""] * len(f.getlist("name"))
+        if len({len(f.getlist(k)) for k in ("name", "birth", "phone")} | {len(employees)}) != 1:
+            return render_template("mobile_roster.html", title="직원 알림톡 번호", rows=rows, m=mst.data,
+                                   preview=False, setup=setup, suggested=[], revision=revision,
+                                   err="명부 일부가 빠져 저장하지 않았어요. 행마다 각 칸을 확인해 주세요."), 400
         new = [{"name": n.strip(), "birth": delivery.normalize_birth(b), "phone": ph.strip(), "emp_no": emp.strip()}
                for n, b, ph, emp in zip(f.getlist("name"), f.getlist("birth"), f.getlist("phone"), employees) if n.strip()]
         bad = [r["name"] for r in new if r["phone"] and not delivery.target(None, "카카오 알림톡", r["phone"])]
+        duplicates = delivery.duplicate_targets({i: r["phone"] for i, r in enumerate(new)}, "카카오 알림톡")
         rows = new
         if len({(r["name"], r["birth"], r["emp_no"]) for r in new}) < len(new):
             err = "명부에 같은 직원이 두 번 있어요. 생년월일과 사번을 확인해 주세요."
         elif bad:
             err = f"휴대폰 번호를 확인해 주세요: {', '.join(bad)}"
+        elif duplicates:
+            err = "같은 번호가 여러 줄에 있어 저장하지 않았어요. 표시된 직원의 번호를 확인해 주세요."
         elif setup and not new:
             err = "직원 정보를 입력해 주세요."
         else:
@@ -3538,7 +3560,9 @@ def roster_page():
             if request.args.get("period"):
                 return redirect(url_for("mobile.confirm", period=request.args["period"]))
             return redirect(url_for("mobile.settings"))
+    duplicates = delivery.duplicate_targets({i: r.get("phone") for i, r in enumerate(rows)}, "카카오 알림톡")
     return render_template("mobile_roster.html", title="직원 알림톡 번호", rows=rows, err=err, m=mst.data,
+                           duplicates=duplicates,
                            preview=preview, setup=setup, suggested=suggested, revision=revision)
 
 

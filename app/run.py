@@ -1021,6 +1021,8 @@ def send():
     now = dt.datetime.now().isoformat(timespec="seconds")
     locked = set(_locked_files(list(STATE["results"])))
     done = delivery.completed(read_log())
+    addresses = {rid: request.form.get("contact_" + rid, "") for rid in ids}
+    duplicates = delivery.duplicate_targets(addresses, channel)
     sent_n = 0
     reasons = []
     with send_history().batch() as entries:
@@ -1031,7 +1033,7 @@ def send():
                 continue
             key, rec = hit
             v = delivery.version(rec)
-            contact = delivery.target(rec, channel, request.form.get("contact_" + rid, ""))
+            contact = delivery.target(rec, channel, addresses[rid])
             reason = ""
             if request.form.get("version_" + rid) != v:
                 reason = "화면을 연 뒤 명세서 변경"
@@ -1045,7 +1047,9 @@ def send():
                 reason = f"{rec.status.value} 건은 발송 불가"
             elif v in done:
                 reason = "이미 발송한 명세서"
-            elif not contact:
+            elif rid in duplicates:
+                reason = "같은 받는 곳이 여러 명에게 입력됨"
+            elif not contact or len(request.form.getlist("contact_" + rid)) > 1:
                 reason = "받는 곳 형식 확인"
             if reason:
                 reasons.append(reason)

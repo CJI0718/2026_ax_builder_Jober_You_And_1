@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(browser, base, shots, pt=False, story=False, history=None, backup=None, corrections=False, formula=False,
-          company=False, alerts=False, balance=False):
+          company=False, alerts=False, balance=False, contacts=False):
     errors = []
     context = browser.new_context(viewport={"width": 1366, "height": 768}, locale="ko-KR")
     context.set_default_timeout(8000)
@@ -69,6 +69,49 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
 
     page.goto(base + "/")
     demo = sorted((ROOT / "data" / "demo").glob("*.csv"))
+    if contacts:
+        page.goto(base + "/m")
+        click("데모카페로 바로 체험하기")
+        page.locator("#hero").get_by_text("발송 대상 확인").click()
+        page.set_viewport_size({"width": 320, "height": 740})
+        page.get_by_role("link", name="직원 번호 확인·수정").click()
+        phones = page.locator('#rows input[name="phone"]')
+        phones.nth(1).fill(phones.first.input_value().replace("-", ""))
+        page.locator("#rf button.dark").click()
+        assert "같은 번호" in page.get_by_role("alert").inner_text()
+        assert page.locator('#rf [aria-invalid="true"]').count() == 2
+        snap("contacts-roster", target=phones.nth(1))
+        phones.nth(1).fill("010-1111-0001")
+        page.locator("#rf button.dark").click()
+        assert page.locator(".mconf-r").count() == 5 and "번호 확인 필요" not in page.locator(".mconf").inner_text()
+        snap("contacts-ready", target=page.locator(".mconf"))
+        page.set_viewport_size({"width": 1366, "height": 768})
+        page.goto(base + "/c/데모카페/2026-07/send")
+        page.locator(".pick").nth(0).check()
+        page.locator(".pick").nth(1).check()
+        fields = page.locator(".recipient:enabled")
+        action = page.locator("#send-action")
+        for channel, a, b, valid in (("카카오 알림톡", "010-0000-0001", "01000000001", "010-1000-0001"),
+                                      ("이메일", "first@example.test", "FIRST@EXAMPLE.test", "final@example.test")):
+            page.locator("select[name=channel]").select_option(label=channel)
+            fields.first.fill(a)
+            fields.last.fill(b)
+            assert action.is_disabled() and page.locator(".recipient[aria-invalid=true]").count() == 2
+            assert page.locator(".send-status.b-보류").count() == 2
+            snap("contacts-email" if channel == "이메일" else "contacts-phone", target=fields.first)
+            fields.last.fill(valid)
+            assert action.is_enabled() and not page.locator("#duplicate-targets").is_visible()
+        action.click()
+        assert "모의 발송 2건 완료" in page.locator("body").inner_text()
+        page.set_viewport_size({"width": 320, "height": 740})
+        page.goto(base + "/m/confirm/2026-07")
+        assert "이번에 보낼 명세서 3명" in page.locator("body").inner_text()
+        assert page.locator(".sent-receipt").count() == 2
+        assert page.locator(".sent-receipt").first.get_by_text("이메일 · f***@example.test").count() == 1
+        snap("contacts-receipt", target=page.locator(".sent-receipt").last)
+        if errors:
+            raise AssertionError(errors)
+        return
     if balance:
         import pymupdf
         with page.expect_download() as download:
@@ -984,9 +1027,10 @@ def main():
     parser.add_argument("--company", action="store_true", help="사업장명이 없는 06번 가상 급여대장 초기 설정")
     parser.add_argument("--alerts", action="store_true", help="예약 후 같은 이름의 미확인 첨부 두 건과 이전 탭 검사")
     parser.add_argument("--balance", action="store_true", help="잘못 적힌 총액을 두 차례 수정한 뒤 직원 PDF와 모의 발송 이력 검사")
+    parser.add_argument("--contacts", action="store_true", help="명부와 직접 입력한 중복 수신처, 이전 PC 발송 이력 확인")
     args = parser.parse_args()
     args.story = args.story or args.backup
-    scenarios = (args.story, args.corrections, args.formula, args.company, args.alerts, args.balance)
+    scenarios = (args.story, args.corrections, args.formula, args.company, args.alerts, args.balance, args.contacts)
     if sum(scenarios) > 1:
         parser.error("각 시연 시험은 따로 실행하세요.")
     args.pt = args.pt or any(scenarios)
@@ -1016,7 +1060,7 @@ def main():
             backup = ROOT / "outputs" / "final" / "PT_오프라인_시연.html" if args.backup else None
             check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story, history, backup,
                   corrections=args.corrections, formula=args.formula, company=args.company, alerts=args.alerts,
-                  balance=args.balance)
+                  balance=args.balance, contacts=args.contacts)
         finally:
             browser.close()
             server.shutdown()

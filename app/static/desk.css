@@ -382,3 +382,5 @@
   .balance-head h2 { font-size: 17px; }
   .balance-edit button { width: 100%; }
 }
+.recipient[aria-invalid="true"] { border-color: #c2410c; background: #fff7ed; }
+.recipient + .q:not([hidden]) { display: block; }

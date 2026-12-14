@@ -35,8 +35,9 @@
       <div class="mconf-r{{ ' sent-receipt' if p.sent else '' }}">
         <b>{{ p.r.employee.name }}{% if p.r.employee.emp_no %} <span class="small muted">{{ p.r.employee.emp_no }}</span>{% endif %}</b>
         <span>{{ p.net ~ '원' if p.net != '—' else '금액 확인' }}</span>
-        <span class="small {{ '' if p.phone else 'warn' }}">{{ '번호 ✓ ' ~ p.phone if p.phone else '번호 확인 필요' }}</span>
-        <span class="small muted">{% if repeated(p.r) %}중복 확인{% elif not p.ok %}확인 필요{% elif p.sent %}{{ p.sent.kind or '명세서' }} 보냄 {{ p.sent.at[5:10] }}{% elif history_issue %}발송 보류{% else %}보낼 예정{% endif %}</span>
+        {% if p.sent %}<span class="small muted">{{ p.sent.channel }} · {{ p.sent.contact or '이력 참조' }}</span>
+        {% else %}<span class="small {{ '' if p.phone else 'warn' }}">{{ '번호 ✓ ' ~ p.phone if p.phone else p.issue }}</span>{% endif %}
+        <span class="small muted">{% if repeated(p.r) %}중복 확인{% elif not p.ok %}확인 필요{% elif p.sent %}{{ p.sent.kind or '명세서' }} 보냄 {{ p.sent.at[5:10] }}{% elif history_issue or p.issue %}발송 보류{% else %}보낼 예정{% endif %}</span>
         {% if not single_date %}<span class="small mconf-ch">지급일 {{ p.r.pay_date or '확인 필요' }}</span>{% endif %}
         {% for c in p.changed %}<span class="small mconf-ch">{{ c.label }} {{ won(c.old) }} → {{ won(c.new) }}</span>{% endfor %}
         {% for c in p.detail %}<span class="small mconf-ch">{{ c.label }} {{ c.old }} → {{ c.new }}</span>{% endfor %}
@@ -56,6 +57,7 @@
     <div class="mnote">{{ when_label(reserved.when) }}에 보내도록 사장님이 예약해 뒀어요. 그 전에 수정본이 오거나 확인할 게 생기면 보내지 않고 먼저 알려 드려요.</div>
     {% endif %}
     {% if can %}
+    <a class="small" href="{{ url_for('mobile.roster_page', period=period) }}">직원 번호 확인·수정</a>
     <p class="send-preview"><b>이번에 보낼 명세서 {{ pending_n }}명 · {{ pending_net }}원</b>{% if pending_n < people|length %}<br>먼저 보낸 {{ people|length - pending_n }}명은 제외했어요.{% endif %}</p>
     <form method="post"><input type="hidden" name="batch" value="{{ choices.now }}"><input type="hidden" name="do" value="now"><button class="chip dark mbig">{{ '정정본 보내기 (모의)' if corr else '지금 보내기 (모의)' }}</button></form>
     {% if not corr and not reserved %}

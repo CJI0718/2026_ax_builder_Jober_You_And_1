@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter, defaultdict
+from typing import NamedTuple
 
 
 def _digest(data):
@@ -33,6 +35,20 @@ def completed(log):
     return {x["version"]: x for x in log if x.get("version") and not x["result"].startswith("차단")}
 
 
+def _phone(value):
+    return re.sub(r"[\s-]", "", value.strip().removesuffix("(시연용)"))
+
+
+def duplicate_targets(values, channel):
+    """같은 명부·일괄 발송 안에서 명시한 연락처만 비교한다. 원문과 비교 키를 기록하지 않는다."""
+    keys = {}
+    for i, value in values.items():
+        if value and value.strip():
+            keys[i] = value.strip().casefold() if channel == "이메일" else _phone(value)
+    counts = Counter(keys.values())
+    return {i for i, key in keys.items() if key and counts[key] > 1}
+
+
 def target(rec, channel, value=""):
     """수신처를 입력하지 않은 PC 시연은 가상 주소 사용. 이력에는 일부만 표시한다."""
     value = value.strip()
@@ -45,8 +61,8 @@ def target(rec, channel, value=""):
         return value[:1] + "***@" + value.split("@")[1]
     if not value:
         return f"가상 · 010-****-{int(token, 16) % 10000:04d}"
-    phone = re.sub(r"[\s-]", "", value.removesuffix("(시연용)"))
-    if not re.fullmatch(r"01[016789]\d{7,8}", phone):
+    phone = _phone(value)
+    if not re.fullmatch(r"01[016789][0-9]{7,8}", phone):
         return None
     return ("시연 · " if value.endswith("(시연용)") else "") + phone[:3] + "-****-" + phone[-4:]
 
@@ -59,23 +75,53 @@ def normalize_birth(value):
     return text
 
 
-def roster_phone(rec, roster):
-    """이름 외에 생년월일이나 사번이 일치하는 명부 한 줄만 사용한다."""
-    e = rec.employee
-    def match(entry):
-        if e.name != entry.get("name"):
-            return False
-        birth = normalize_birth(entry.get("birth"))
-        if birth and e.birth and birth != normalize_birth(e.birth):
-            return False
-        if entry.get("emp_no") and e.emp_no:
-            return entry["emp_no"] == e.emp_no
-        return bool(e.birth and birth == normalize_birth(e.birth))
+class Contact(NamedTuple):
+    phone: str | None
+    issue: str
 
-    matches = [x for x in roster if match(x)]
-    if len(matches) != 1 or not matches[0].get("phone", "").strip():
-        return None
-    return target(rec, "카카오 알림톡", matches[0]["phone"])
+
+def roster_contacts(records, roster):
+    """한 달 전체를 대조한다. 명부 한 행이나 번호를 여러 명에게 연결하지 않는다."""
+    by_name = defaultdict(list)
+    for i, row in enumerate(roster):
+        by_name[row.get("name")].append((i, normalize_birth(row.get("birth")), row.get("emp_no")))
+    duplicates = duplicate_targets({i: row.get("phone") for i, row in enumerate(roster)}, "카카오 알림톡")
+    owners = Counter()
+    candidates = {}
+    for rec in records:
+        e = rec.employee
+        birth = normalize_birth(e.birth)
+        hits = []
+        for i, other, emp_no in by_name[e.name]:
+            if birth and other and birth != other:
+                continue
+            if e.emp_no and emp_no:
+                if e.emp_no != emp_no:
+                    continue
+            elif not birth or birth != other:
+                continue
+            hits.append(i)
+        candidates[rec.record_id] = hits
+        owners.update(hits)
+    contacts = {}
+    for rid, hits in candidates.items():
+        if not hits:
+            contact = Contact(None, "명부와 불일치")
+        elif len(hits) != 1 or owners[hits[0]] != 1:
+            contact = Contact(None, "동명이인·사번 확인")
+        elif hits[0] in duplicates:
+            contact = Contact(None, "같은 번호 중복")
+        else:
+            number = (roster[hits[0]].get("phone") or "").strip()
+            phone = target(None, "카카오 알림톡", number) if number else None
+            contact = Contact(phone, "" if phone else "번호 확인 필요")
+        contacts[rid] = contact
+    return contacts
+
+
+def roster_phone(rec, roster):
+    """단일 명세서의 명부 일치 확인. 일괄 발송은 전체를 roster_contacts로 확인한다."""
+    return roster_contacts([rec], roster)[rec.record_id].phone
 
 
 def read_roster(path):
