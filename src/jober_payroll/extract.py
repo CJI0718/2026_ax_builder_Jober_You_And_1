@@ -22,7 +22,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from . import headers as H
 from .context import (DEFAULT_YEAR, UNIT_LABELS, find_pay_date, find_period, find_unit,
                       find_workplace, parse_date)
-from .grid import Grid, load
+from .grid import Grid, source_grids
 from .normalize import parse_amount, parse_hours
 from .schema import (Amount, Employee, IncomeType, ItemKind, LineItem,
                      PayrollRecord, SourceRef, Status)
@@ -259,7 +259,7 @@ def extract_file(path: str, default_year=DEFAULT_YEAR) -> FileResult:
     fname = os.path.basename(path)
     res = FileResult(fname, fname.lower().rsplit(".", 1)[-1])
     try:
-        grids = load(path)
+        grids = source_grids(path)
     except Exception as e:  # NF-5: 죽지 않고 미지원 표시
         res.errors.append(f"파일 열기 실패: {e}")
         return res

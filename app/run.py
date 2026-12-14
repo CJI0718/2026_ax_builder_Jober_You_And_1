@@ -198,6 +198,8 @@ def _unread():
                     why += f" ({detail.group()})"
         elif "AI 사용 상한" in log:
             why = "오늘 AI로 읽을 수 있는 파일 수를 다 썼어요"
+        elif any("값이 서로 너무 멀리" in err for err in res.errors):
+            why = "원본의 값이 너무 멀리 떨어져 있어요. 제목과 단위, 표를 새 시트에 모아 다시 올려 주세요."
         elif any("파일 열기 실패" in err for err in res.errors):
             why = "파일을 열지 못했어요. 실제 형식과 확장자, 암호 설정이나 파일 손상 여부를 확인해 주세요."
         elif _ocr_blocked(STATE["paths"][k]):

@@ -700,16 +700,9 @@ def office_inquiry(res) -> dict:
 
 # ───────────────────────── 원본 나란히 보기
 
-_GRID_CACHE: dict = {}
-
-
 def _grids(path: str):
-    from .grid import load
-    key = (path, os.path.getmtime(path))
-    if key not in _GRID_CACHE:
-        _GRID_CACHE.clear() if len(_GRID_CACHE) > 20 else None
-        _GRID_CACHE[key] = load(path)
-    return _GRID_CACHE[key]
+    from .grid import source_grids
+    return source_grids(path)
 
 
 def _col_name(g, c):

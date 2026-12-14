@@ -8,24 +8,25 @@
 from __future__ import annotations
 
 import base64
+from copy import copy
 import io
 import os
 
-from ..grid import Cell, Grid, drop_watermark, load
+from ..grid import Cell, Grid, content_key, drop_watermark, source_grids
 from ..schema import SourceRef
 
 _CACHE: dict = {}
 
 
 def views(path: str) -> dict[str, Grid]:
-    stat = os.stat(path)
-    key = (path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    key = content_key(path)
     if key in _CACHE:
         return _CACHE[key]
     out: dict[str, Grid] = {}
-    for g in load(path):
-        g.context = []
-        out[f"grid:{g.sheet}"] = g
+    for g in source_grids(path):
+        view = copy(g)
+        view.context = []
+        out[f"grid:{g.sheet}"] = view
     if path.lower().endswith(".pdf"):
         out.update(_pdf_tables(path))
     _CACHE.clear() if len(_CACHE) > 10 else None

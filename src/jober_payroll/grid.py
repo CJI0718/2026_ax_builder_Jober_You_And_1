@@ -9,10 +9,12 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import os
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from .schema import SourceRef
 
@@ -97,41 +99,78 @@ def load(path: str) -> list[Grid]:
     raise ValueError(f"지원하지 않는 형식: .{ext}")
 
 
+def content_key(path):
+    """같은 경로·시각·크기로 덮어쓴 파일도 바뀐 바이트를 구별한다."""
+    with open(path, "rb") as f:
+        return os.path.abspath(path), hashlib.file_digest(f, "sha256").digest()
+
+
+@lru_cache(maxsize=24)
+def _small_source(path, digest):
+    # 파일에서 읽은 셀만 재사용한다. 파싱·담당자 조치·다른 파일 대조·검산은 매번 새로 수행한다.
+    return load(path)
+
+
+def source_grids(path: str) -> list[Grid]:
+    """원본 대조와 판정에서 공유하는 읽기 전용 격자. 대형 파일은 캐시 밖에서 읽는다."""
+    if os.path.getsize(path) > 512 * 1024:
+        return load(path)
+    return _small_source(*content_key(path))
+
+
 def load_xlsx(path):
+    """값이나 수식이 있는 칸만 사용한다. 뒤쪽에 서식만 남은 엑셀도 좌표를 보존한다."""
     import openpyxl
     from openpyxl.utils import column_index_from_string
     fname = os.path.basename(path)
-    wb = openpyxl.load_workbook(path, data_only=True)
-    try:
-        wbf = openpyxl.load_workbook(path, data_only=False)   # 수식 글자 (값은 위 캐시값)
-    except Exception:
-        wbf = None
+    source = openpyxl.load_workbook(path, data_only=False)
+    cached = None
     grids = []
-    for ws in wb.worksheets:
-        wf = wbf[ws.title] if wbf is not None and ws.title in wbf.sheetnames else None
-        g = Grid(fname, ws.title, kind="xlsx", nrows=ws.max_row, ncols=ws.max_column)
-        g.hidden_rows = {r for r, d in ws.row_dimensions.items() if d.hidden}
-        for key, d in ws.column_dimensions.items():   # 'B' 또는 묶음 'B:D'(min~max)
-            if d.hidden:
-                lo = d.min or column_index_from_string(key)
-                hi = d.max or lo
-                g.hidden_cols |= set(range(lo, hi + 1))
-        for row in ws.iter_rows():
-            for c in row:
-                if _nonempty(c.value):
-                    f = wf.cell(c.row, c.column).value if wf is not None else None
-                    g.cells[(c.row, c.column)] = Cell(
-                        c.value, SourceRef(fname, sheet=ws.title, cell=c.coordinate,
-                                           row=c.row, col=c.column),
-                        formula=f if isinstance(f, str) and f.startswith("=") else None,
-                        strike=bool(c.font is not None and c.font.strike),
-                        color=_font_color(c), fill=_fill_color(c))
-                elif wf is not None:
-                    f = wf.cell(c.row, c.column).value
-                    if isinstance(f, str) and f.startswith("="):
-                        g.uncached[(c.row, c.column)] = f"'{ws.title}'!{c.coordinate} {f[:40]}"
-        grids.append(g)
+    try:
+        for ws in source.worksheets:
+            g = Grid(fname, ws.title, kind="xlsx")
+            g.hidden_rows = {r for r, d in ws.row_dimensions.items() if d.hidden}
+            for key, d in ws.column_dimensions.items():
+                if d.hidden:
+                    lo = d.min or column_index_from_string(key)
+                    g.hidden_cols.update(range(lo, (d.max or lo) + 1))
+            # openpyxl의 일반 모드에서 iter_rows()는 서식만 있는 맨 끝 칸까지 빈 Cell을 만든다.
+            # 로드된 실제 셀만 순회한다. 병합의 빈 하위 칸과 값 없는 서식은 건너뛴다.
+            for pos, c in ws._cells.items():
+                value, formula = c.value, None
+                if c.data_type == "f":
+                    if cached is None:
+                        cached = openpyxl.load_workbook(path, data_only=True)
+                    val_cell = cached[ws.title]._cells.get(pos)
+                    value = val_cell.value if val_cell else None
+                    formula = c.value if isinstance(c.value, str) else getattr(c.value, "text", None) or "=수식"
+                if not formula and not _nonempty(value):
+                    continue
+                r, col = pos
+                g.nrows, g.ncols = max(g.nrows, r), max(g.ncols, col)
+                if not _nonempty(value):
+                    g.uncached[pos] = f"'{ws.title}'!{c.coordinate} {formula[:40]}"
+                    continue
+                g.cells[pos] = Cell(
+                    value, SourceRef(fname, sheet=ws.title, cell=c.coordinate, row=r, col=col),
+                    formula=formula, strike=bool(c.font is not None and c.font.strike),
+                    color=_font_color(c), fill=_fill_color(c))
+            _check_span(g)
+            grids.append(g)
+    finally:
+        source.close()
+        if cached is not None:
+            cached.close()
     return grids
+
+
+def _check_span(g: Grid):
+    """실제 값이 극단적으로 먼 곳에 있으면 조용히 잘라서 일부만 읽지 않는다."""
+    area = g.nrows * g.ncols
+    size = len(g.cells) + len(g.uncached)
+    if (area > 2_000_000 or g.nrows > 100_000) and area > 100 * size:
+        raise ValueError(f"'{g.sheet}'의 값이 서로 너무 멀리 떨어져 있어요. "
+                         "급여 표와 단위·귀속월만 새 시트에 붙여 넣고 다시 올려 주세요.")
 
 
 _DEFAULT_FONT = {"FF000000", "00000000"}
@@ -188,13 +227,14 @@ def load_csv(path):
     text, enc = read_text(path)
     rows, delim = _csv_rows(text)
     label = f"CSV({enc})" if delim == "," else f"CSV({enc}, {'탭' if delim == chr(9) else delim} 구분)"
-    g = Grid(fname, label, kind="csv", nrows=len(rows),
-             ncols=max((len(r) for r in rows), default=0))
+    g = Grid(fname, label, kind="csv")
     for i, row in enumerate(rows, 1):
         for j, v in enumerate(row, 1):
             if _nonempty(v):
+                g.nrows, g.ncols = i, max(g.ncols, j)
                 g.cells[(i, j)] = Cell(v.strip(), SourceRef(
                     fname, sheet=None, cell=f"{i}행 {j}열", row=i, col=j, raw_text=v))
+    _check_span(g)
     return g
 
 
