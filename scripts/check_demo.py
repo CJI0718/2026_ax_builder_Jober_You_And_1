@@ -109,7 +109,7 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
             raise AssertionError(errors)
         return
     if corrections:
-        def upload(name, adjustments, moved=False):
+        def upload(name, adjustments, moved=False, one=None):
             rows = list(csv.reader(io.StringIO(demo[0].read_text(encoding="utf-8-sig"))))
             for i, delta in adjustments:
                 for column in ("식대", "세전 급여", "세후 지급액"):
@@ -119,6 +119,10 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
             if moved:
                 rows[0][0] = rows[0][0].replace("2026-07-25", "2026-07-24")
                 rows[2:-1] = reversed(rows[2:-1])
+            if one:
+                rows = rows[:3]
+                if one == "additional":
+                    rows[2][:2] = ["이추가", "1994-03-24"]
             buf = io.StringIO()
             csv.writer(buf).writerows(rows)
             page.locator(".mmenu > summary").click()
@@ -159,6 +163,60 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
         assert "5명 발송 완료" in page.locator("#hero").inner_text()
         assert page.locator(".mtodo.rev").count() == 0
         snap("corrected")
+        upload("한 사람만", [], one="partial")
+        assert "파일 선택 필요" in page.locator("#hero").inner_text()
+        assert "직원 6명의 급여" not in page.locator("body").inner_text()
+        snap("scope-home")
+        page.locator("#hero").get_by_text("두 파일의 직원 비교").click()
+        assert "기존 파일에서만 확인한 직원 4명" in page.locator(".scope-compare").inner_text()
+        assert not page.get_by_role("button", name="추가 자료로 반영").count()
+        snap("scope-subset")
+        page.locator(".scope-replace summary").click()
+        assert not page.locator(".scope-replace input[type=checkbox]").is_checked()
+        click("기존 파일 유지")
+        assert "5명 발송 완료" in page.locator("#hero").inner_text()
+        upload("다른 직원", [], one="additional")
+        page.locator("#hero").get_by_text("두 파일의 직원 비교").click()
+        page.locator(".scope-files summary").last.click()
+        assert "이추가" in page.locator(".scope-files").inner_text()
+        snap("scope-more", target=page.get_by_role("button", name="추가 자료로 반영"))
+        page.set_viewport_size({"width": 1366, "height": 768})
+        page.goto(base + "/c/데모카페/2026-07/")
+        assert page.get_by_role("link", name="두 파일의 직원 비교").first.is_visible()
+        page.goto(base + "/admin")
+        client = page.locator(".client-row").filter(has_text="데모카페").filter(has_text="2026-07")
+        assert "기존 5명과 새 파일 1명" in client.inner_text()
+        snap("scope-admin", target=client)
+        client.get_by_role("link", name="명단 비교").click()
+        snap("scope-pc")
+        click("추가 자료로 반영")
+        assert "명세서 대상 6명" in page.locator(".pay-summary").inner_text()
+        assert len(history.read_bytes().splitlines()) == 10
+        page.set_viewport_size({"width": 320, "height": 680})
+        page.goto(base + "/m")
+        assert "5명 발송 완료 · 1명의 연락처" in page.locator("#hero").inner_text()
+        assert "새로 확인할 내용이 없어요" not in page.locator("#hero").inner_text()
+        assert page.locator("#hero").get_by_text("직원 명부 확인").count() == 1
+        snap("scope-added")
+        page.goto(base + "/m/confirm/2026-07")
+        assert not page.get_by_role("button", name="지금 보내기").count()
+        assert "번호" in page.locator("body").inner_text()
+        page.get_by_role("link", name="직원 번호 고치기").click()
+        assert page.locator("#rows [name=name]").first.input_value() == "이추가"
+        assert page.locator("#rows .roster-row").count() == 6
+        page.locator("#rows [name=phone]").first.fill("010-0000-4912")
+        snap("scope-roster")
+        click("저장")
+        assert "이번에 보낼 명세서 1명" in page.locator(".send-preview").inner_text()
+        assert page.locator(".mconf-ch").filter(has_text="지급일 2026-07-25").count() == 1
+        assert page.locator(".mconf-ch").filter(has_text="지급일 2026-07-24").count() == 5
+        assert "일괄 예약을 중지" in page.locator("body").inner_text()
+        assert not page.locator('form input[value="reserve"]').count()
+        snap("scope-one", target=page.locator(".send-preview"))
+        click("지금 보내기")
+        assert len(history.read_bytes().splitlines()) == 11
+        assert "6명 발송 완료" in page.locator("#hero").inner_text()
+        snap("scope-done")
         if errors:
             raise AssertionError(errors)
         return
@@ -480,6 +538,14 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
             assert page.url.endswith("/m/month/2026-11")
             page.locator(".mback").click()
         elif i == 4:
+            assert "파일 선택 필요" in hero.inner_text()
+            hero.get_by_text("두 파일의 직원 비교").click()
+            assert "기존 파일에서만 확인한 직원 1명 · 테스트" in page.locator(".scope-compare").inner_text()
+            page.locator(".scope-replace summary").click()
+            page.locator(".scope-replace input[type=checkbox]").check()
+            snap("mobile-choose-revision", target=page.locator(".scope-replace"))
+            click("전체 수정본으로 교체")
+            assert "11월 급여 · 5명" in hero.inner_text()
             page.locator('a[href="/m/diff/2026-11"]').first.click()
             current = page.locator(".msource").filter(has_text="윤동우")
             current.locator("summary").click()

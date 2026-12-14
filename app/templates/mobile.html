@@ -118,8 +118,8 @@
     {% if hero %}
     <section class="mhero tone-{{ hero.tone }}" id="hero" data-tour="hero">
       <a class="mhero-top" href="{{ url_for('mobile.month', period=hero.period) }}">
-        <span class="mhero-k">{% if hero.period != '미상' %}{{ hero.year }}년 {% endif %}{{ hero.label }} 급여 · {{ hero.n }}{{ '건' if hero.repeated else '명' }} <span>직원별 보기 ›</span></span>
-        <span class="mhero-caption">{{ '실지급액 부분 합계' if 0 < hero.missing < hero.n else '실지급 합계' }}</span>
+        <span class="mhero-k">{% if hero.period != '미상' %}{{ hero.year }}년 {% endif %}{{ hero.label }} 급여 · {{ hero.n }}{{ '건' if hero.repeated or hero.scope else '명' }} <span>직원별 보기 ›</span></span>
+        <span class="mhero-caption">{{ '추가 자료 또는 수정본' if hero.scope else '실지급액 부분 합계' if 0 < hero.missing < hero.n else '실지급 합계' }}</span>
         <span class="mhero-v">{{ hero.amount }}</span>
         {% if hero.missing %}<span class="mhero-s">{% if hero.missing == hero.n %}{{ hero.n }}명 모두 실지급액을 확인할 수 없어요.{% else %}금액이 누락된 {{ hero.missing }}명은 합계에서 빠져 있어요.{% endif %}</span>{% endif %}
         <span class="mhero-s">{{ hero.state }}</span>
@@ -152,7 +152,7 @@
     {% macro obadge(o) %}{% if o %}<span class="mbadge" style="--fg:{{ o.fg }};--bg:{{ o.bg }}">{{ o.role }} · {{ o.name }}</span>{% endif %}{% endmacro %}
     {% set cur_off = (offs|selectattr('name', 'equalto', opick)|first) if opick else None %}
     <div class="moffbar">
-      <div class="msec" id="todo" data-tour="todo" style="margin:0">확인할 일 {{ todos|length }}건</div>
+      <div class="msec" id="todo" data-tour="todo" style="margin:0">{% if not opick and not todos and hero and (hero.scope or hero.roster) %}다음에 할 일{% else %}확인할 일 {{ todos|length }}건{% endif %}</div>
       {% if offs|length > 1 or opick %}
       <details class="mswitch" style="margin-left:auto"><summary class="chip"{% if cur_off %} style="border-color:{{ cur_off.fg }};color:{{ cur_off.fg }}"{% endif %}>{{ cur_off.name if cur_off else '사무소 전체' }} ▾</summary>
         <div class="mswitch-list" style="position:absolute;right:0;z-index:5;min-width:240px">
@@ -250,7 +250,13 @@
       </section>
       {% endif %}
     {% else %}
-      <p class="mempty">{% if opick %}{{ opick }} 관련 할 일은 없어요.{% elif waits %}새로 확인할 일은 없어요. 아래에서 사무소에 문의한 내용을 볼 수 있어요.{% elif hero and hero.link and hero.link.label == '발송 대상 확인' %}급여 검토가 끝났어요. 받을 직원과 연락처를 확인한 뒤 보내세요.{% elif hero and hero.n and hero.sent_n == hero.n %}이번 달 명세서 발송을 마쳤어요. 직원이 정정을 요청하면 여기에 표시해요.{% else %}추가로 검토할 급여 항목이 없어요.{% endif %}</p>
+      <p class="mempty">{% if opick %}{{ opick }} 관련 할 일은 없어요.
+      {% elif hero and hero.scope %}두 파일의 명단을 먼저 비교해 주세요. 선택 후 급여 검토를 이어 갈 수 있어요.
+      {% elif hero and hero.roster %}급여 검토를 마쳤어요. 명부에서 이름과 생년월일, 전화번호를 확인해 주세요.
+      {% elif waits %}새로 확인할 일은 없어요. 아래에서 사무소에 문의한 내용을 볼 수 있어요.
+      {% elif hero and hero.link and hero.link.label == '발송 대상 확인' %}급여 검토가 끝났어요. 받을 직원과 연락처를 확인한 뒤 보내세요.
+      {% elif hero and hero.n and hero.sent_n == hero.n %}이번 달 명세서 발송을 마쳤어요. 직원이 정정을 요청하면 여기에 표시해요.
+      {% else %}추가로 검토할 급여 항목이 없어요.{% endif %}</p>
     {% endfor %}
 
     {% if waits %}

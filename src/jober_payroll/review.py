@@ -47,6 +47,8 @@ class Kind:
 
 
 KINDS = [
+    Kind("file_scope", r"같은 달에 온 파일의 범위 확인 필요", OWNER_STAFF, "none", "추가 자료·수정본 구분",
+         "회사 홈에서 두 파일의 대상 직원을 먼저 대조해 주세요. 결정할 때까지 발송이 보류됩니다."),
     Kind("workplace", r"사업장명 근거", OWNER_STAFF, "workplace", "사업장명",
          "사업장명을 지정하면 풀립니다. 이 파일 전체에 한 번에 적용할 수 있어요."),
     Kind("pay_date", r"임금지급일 근거", OWNER_STAFF, "pay_date", "임금지급일",

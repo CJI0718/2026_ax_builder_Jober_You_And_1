@@ -50,6 +50,11 @@
   </form>
 </header>
 <main>
+{% if s and s.scope and request.endpoint != 'co_home' %}
+<div class="flash hold" role="status">같은 달에 온 자료의 직원 범위가 달라 발송을 보류했어요.
+  <a href="{{ url_for('mobile.resolve_scope', wp=s.scope.wp, period=s.scope.period, source='pc') }}">두 파일의 직원 비교 →</a>
+</div>
+{% endif %}
 {% if history_issue and not request.path.startswith('/e/') %}
 <div class="flash hold no-print" role="alert">{{ history_issue }}
   {% if request.endpoint != 'sent' %}<a href="{{ url_for('sent') }}">발송 이력 보기 →</a>

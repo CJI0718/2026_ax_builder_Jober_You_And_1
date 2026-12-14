@@ -20,6 +20,9 @@
 </form>{% endif %}
 {% for wp in s.workplaces %}<a class="btn ghost" href="{{ url_for('settings', workplace=wp, back=request.path) }}">{{ wp }} 명세서 설정</a> {% endfor %}
 {% if inquiry.n %}<a class="btn ghost" href="{{ url_for('inquiry', key=key) }}">사무소 확인 요청문 ({{ inquiry.n }}건)</a>{% endif %}
+{% if pending_choice %}
+<a class="btn" href="{{ url_for('mobile.resolve_scope', wp=pending_choice.wp, period=pending_choice.period, source='pc') }}">명단 비교 후 파일 선택 →</a>
+{% else %}
 <details class="card filever"><summary>고친 급여대장을 받았나요? — 새 버전으로 교체 · 이 파일 빼기</summary>
   <form action="{{ url_for('file_replace', key=key) }}" method="post" enctype="multipart/form-data" class="mini">
     <label class="btn small">새 버전 파일 고르기 <input type="file" name="file" accept=".xlsx,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" hidden onchange="this.closest('form').querySelector('.fname').textContent=this.files[0]?.name||''"></label>
@@ -33,6 +36,7 @@
     <span class="small muted">{% if key.startswith('upload:') %}올린 파일을 지워요{% else %}시험 원본은 지우지 않고 목록에서만 빼요{% endif %} · 승인 이력에 남아요</span>
   </form>
 </details>
+{% endif %}
 <p class="small muted">확정 {{ s['확정'] }} = 자동 {{ how['자동'] }} · 위임 규칙 {{ how['위임 규칙'] }} · 담당자 확인 {{ how['담당자 확인'] }}</p>
 
 <details class="card"><summary>파일을 이렇게 읽었어요 (표 {{ res.tables|length }}개)</summary>

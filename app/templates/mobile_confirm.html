@@ -37,6 +37,7 @@
         <span>{{ p.net ~ '원' if p.net != '—' else '금액 확인' }}</span>
         <span class="small {{ '' if p.phone else 'warn' }}">{{ '번호 ✓ ' ~ p.phone if p.phone else '번호 확인 필요' }}</span>
         <span class="small muted">{% if repeated(p.r) %}중복 확인{% elif not p.ok %}확인 필요{% elif p.sent %}{{ p.sent.kind or '명세서' }} 보냄 {{ p.sent.at[5:10] }}{% elif history_issue %}발송 보류{% else %}보낼 예정{% endif %}</span>
+        {% if not single_date %}<span class="small mconf-ch">지급일 {{ p.r.pay_date or '확인 필요' }}</span>{% endif %}
         {% for c in p.changed %}<span class="small mconf-ch">{{ c.label }} {{ won(c.old) }} → {{ won(c.new) }}</span>{% endfor %}
         {% for c in p.detail %}<span class="small mconf-ch">{{ c.label }} {{ c.old }} → {{ c.new }}</span>{% endfor %}
         {% if corr and not p.sent and not p.changed and not p.detail %}<span class="small mconf-ch">직전 파일과 같지만 현재 명세서가 발송 이력에 없어요.</span>{% endif %}
@@ -60,6 +61,8 @@
     {% if not corr and not reserved %}
     {% if when %}
     <form method="post"><input type="hidden" name="batch" value="{{ choices.reserve }}"><input type="hidden" name="do" value="reserve"><button class="chip mbig">{{ when }}에 보내기 (예약)</button></form>
+    {% elif not single_date %}
+    <p class="mnote">지급일을 한 날짜로 확인할 수 없어 일괄 예약을 중지했어요. 지금 보내기 전에 직원별 지급일을 확인해 주세요.</p>
     {% else %}
     <p class="mnote merr">예약 시각을 읽지 못했어요. <a href="{{ url_for('mobile.settings') }}">설정에서 보내는 시각을 확인해 주세요.</a></p>
     {% endif %}

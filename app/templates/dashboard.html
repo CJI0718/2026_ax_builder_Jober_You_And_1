@@ -45,12 +45,14 @@
   <div><a href="{{ url_for('co_home', wp=c.wp, period=c.period) }}"><b>{{ c.wp }}</b></a>
     <div class="muted small">{{ c.period }} · 내역 {{ c.n }}건 · <a href="{{ url_for('co_files', wp=c.wp, period=c.period) }}">파일 {{ c.files|length }}개</a></div></div>
   <div><span class="badge b-{{ '보류' if c.state in ('office', 'check') else '제외' if c.state == 'excluded' else '확정' }}">{{ {'office':'사무소 확인', 'check':'확정본 확인' if c.locked else '검토 필요', 'ready':'발송 가능', 'sent':'발송 완료','excluded':'대상 없음'}[c.state] }}</span></div>
-  <div>{% if c.repeated %}중복 내역 대조 · {{ c.repeated }}건
+  <div>{% if c.scope %}파일 선택 · 기존 {{ c.scope.prior_count }}명과 새 파일 {{ c.scope.new.records|length }}명
+       {% elif c.repeated %}중복 내역 대조 · {{ c.repeated }}건
        {% elif c.focus %}{{ c.focus.label }}{% if c.hold %} <span class="small muted">· 보류 {{ c.hold }}건</span>{% endif %}
        {% elif c.locked %}사무소 확정본 여부{% elif history_issue %}발송 이력 확인{% elif c.sent %}발송 완료 {{ c.sent }}건{% else %}—{% endif %}
        {% if c.ins %}<div class="small"><a href="{{ url_for('co_insurance', wp=c.wp, period=c.period) }}">보험료 대조 {{ c.ins }}건</a></div>{% endif %}</div>
   <div><b>{{ c.ready }}건</b></div>
-  <div><a class="btn small {{ '' if c.hold or c.locked or c.repeated else 'ghost' }}" href="{{ url_for('co_files' if c.repeated else 'co_home' if c.locked else 'co_check' if c.hold or c.state == 'excluded' else 'co_send', wp=c.wp, period=c.period) }}">{{ '대조하기' if c.repeated else '검토하기' if c.hold or c.locked else '열기' }} →</a></div>
+  {% if c.scope %}<div><a class="btn small" href="{{ url_for('mobile.resolve_scope', wp=c.wp, period=c.period, source='pc') }}">명단 비교 →</a></div>
+  {% else %}<div><a class="btn small {{ '' if c.hold or c.locked or c.repeated else 'ghost' }}" href="{{ url_for('co_files' if c.repeated else 'co_home' if c.locked else 'co_check' if c.hold or c.state == 'excluded' else 'co_send', wp=c.wp, period=c.period) }}">{{ '대조하기' if c.repeated else '검토하기' if c.hold or c.locked else '열기' }} →</a></div>{% endif %}
 </article>
 {% endfor %}
 <p hidden id="client-empty" role="status">맞는 거래처가 없어요. 검색어나 상태를 바꿔 보세요.</p>

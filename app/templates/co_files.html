@@ -15,7 +15,8 @@
     <h2>급여 내역 {{ s.n }}건 중 {{ s.ok|length }}건 확정</h2>
     <div>확인 필요 {{ s.hold|length }}건 · 대상 제외 {{ s.ex|length }}건 · 새로 발송 가능 {{ ready }}건</div>
   </div>
-  {% if s.repeated %}<a class="btn" href="#overlap">중복 내역 대조하기 ↓</a>
+  {% if s.scope %}<a class="btn" href="{{ url_for('mobile.resolve_scope', wp=wp, period=period, source='pc') }}">명단 비교 후 파일 선택 →</a>
+  {% elif s.repeated %}<a class="btn" href="#overlap">중복 내역 대조하기 ↓</a>
   {% elif locked %}<a class="btn" href="{{ url_for('co_home', wp=wp, period=period) }}#draft">확정본 확인하기 →</a>
   {% elif s.hold %}<a class="btn" href="{{ url_for('co_check', wp=wp, period=period) }}">확인할 내용 보기 →</a>
   {% elif ready %}<a class="btn" href="{{ url_for('co_send', wp=wp, period=period) }}">명세서 확인하고 보내기 →</a>
@@ -83,6 +84,7 @@
     <div class="file-links"><a href="{{ url_for('file_view', key=x.key) }}">파일 상세</a>
       <a href="{{ url_for('co_check', wp=wp, period=period) }}">직원별 내역</a>
       <a href="{{ url_for('dashboard') }}">대리인용 보기</a></div>
+    {% if not (s.scope and x.key.startswith('upload:') and x.res.file in s.scope.entry.hashes) %}
     <details class="filever"><summary>수정본으로 교체하거나 이 파일 빼기</summary>
       <form action="{{ url_for('file_replace', key=x.key) }}" method="post" enctype="multipart/form-data" class="mini">
         <input type="hidden" name="next" value="{{ url_for('co_files', wp=wp, period=period) }}">
@@ -97,6 +99,7 @@
         <button class="btn small ghost" onclick="return confirm('이 파일을 뺄까요? 이 파일의 직원이 화면·발송 대상에서 빠져요.')">이 파일 빼기</button>
       </form>
     </details>
+    {% endif %}
   </div>
   {% endfor %}
 </section>

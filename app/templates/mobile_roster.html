@@ -22,9 +22,11 @@
         <button class="chip">미리보기</button>
       </form>
     </details>
-    {% if preview %}<div class="mnote" role="status">{{ rows|length }}행을 읽었어요. 저장하면 기존 명부를 아래 내용으로 교체해요. <a href="{{ request.path }}">취소</a></div>{% endif %}
+    {% if preview %}<div class="mnote" role="status">{{ rows|length }}행을 읽었어요. 저장하면 기존 명부를 아래 내용으로 교체해요. <a href="{{ request.full_path }}">취소</a></div>{% endif %}
+    {% if suggested %}<div class="mnote" role="status">이달 대장에서 명부에 없는 직원 {{ suggested|length }}명을 위에 넣었어요. 인적 사항을 확인하고 번호를 채운 다음 저장해 주세요.</div>{% endif %}
     <p class="small muted">이름과 생년월일 또는 사번으로 급여대장과 연결해요. 이름을 지운 줄은 저장하지 않아요. 가상 번호만 입력해 주세요.</p>
     {% macro entry(r) %}
+      {% if r.suggested %}<b class="small">급여대장에서 가져옴 · 저장 전</b>{% endif %}
       <div class="roster-row">
         <label>이름<input class="minp" name="name" value="{{ r.name }}" autocomplete="off" placeholder="직원 이름"></label>
         <label>생년월일<input class="minp" name="birth" value="{{ r.birth }}" placeholder="YYYY-MM-DD"></label>
@@ -34,6 +36,7 @@
       </div>
     {% endmacro %}
     <form method="post" id="rf">
+      <input type="hidden" name="revision" value="{{ revision }}">
       <div id="rows">{% for r in rows %}{{ entry(r) }}{% endfor %}</div>
       <template id="t">{{ entry({}) }}</template>
       <div class="mchips roster-actions">

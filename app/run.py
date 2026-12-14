@@ -36,6 +36,7 @@ from flask import (Flask, Response, abort, has_request_context, redirect, render
 from werkzeug.utils import secure_filename  # noqa: E402
 from werkzeug.routing import BaseConverter, ValidationError  # noqa: E402
 import worklist  # noqa: E402
+import file_scope  # noqa: E402
 
 from jober_payroll import offices as OF  # noqa: E402
 from jober_payroll import delivery  # noqa: E402
@@ -130,6 +131,7 @@ def load_all(prepared=None):
     for k, p in paths.items():
         results[k] = prepared[k] if prepared and k in prepared else process_file(p, STORE)
     finish(list(results.values()), STORE)
+    STATE["file_scope"] = file_scope.pending(STORE, results)
     STATE["results"], STATE["paths"] = results, paths
     STATE["index"] = {r.record_id: (k, r) for k, res in results.items() for r in res.records}
     STATE["repeated"] = repeated_rows(r for res in results.values() for r in res.records)
@@ -335,6 +337,7 @@ def _co_or_404(wp, period):
 
 
 def _summary(recs):
+    scope = STATE.get("file_scope", {}).get((recs[0][1].workplace, recs[0][1].period)) if recs else None
     hold = [r for _, r in recs if r.status == Status.REVIEW]
     ok = [r for _, r in recs if r.status == Status.CONFIRMED]
     ex = [r for _, r in recs if r.status == Status.EXCLUDED]
@@ -342,7 +345,7 @@ def _summary(recs):
     dates = sorted({r.pay_date for _, r in recs if r.pay_date and r.status != Status.EXCLUDED})
     missing = sum(1 for r in ok + hold if not r.net or r.net.value is None)
     return {"n": len(recs), "hold": hold, "ok": ok, "ex": ex, "net": net, "dates": dates, "missing": missing,
-            "repeated": sum(_repeated(r) for _, r in recs)}
+            "repeated": sum(_repeated(r) for _, r in recs), "scope": scope}
 
 
 def _co_sent(wp, period):
@@ -672,6 +675,8 @@ def dashboard():
     log = read_log()
     clients, counts = worklist.clients(STATE["results"], set(_locked_files(STATE["results"])), log,
                                        STATE.get("repeated", ()), history_issue=bool(send_history().problem))
+    for client in clients:
+        client["scope"] = STATE.get("file_scope", {}).get((client["wp"], client["period"]))
     return render_template("dashboard.html", rows=rows, tot=tot, processed_at=STATE["processed_at"],
                            clients=clients, counts=counts, unread=_unread(),
                            nsent=len(delivery.completed(log)), how=_breakdown(allrecs), owners=_owners(allrecs))
@@ -785,6 +790,13 @@ def upload():
     return redirect(url_for("home_root", pick=1, msg=f"{success}개 파일을 읽었어요. 회사를 골라 주세요."))
 
 
+def _scope_for_file(key):
+    if key.startswith("upload:"):
+        name = key.split(":", 1)[1]
+        return next((case for case in STATE.get("file_scope", {}).values()
+                     if name in case["entry"]["hashes"]), None)
+
+
 @app.route("/file/<path:key>")
 def file_view(key):
     _ensure()
@@ -797,7 +809,7 @@ def file_view(key):
                            status=status, s=summarize(res), channels=CHANNELS, how=_breakdown(res.records),
                            inquiry=RV.office_inquiry(res), classify=RV.classify, msg=request.args.get("msg"),
                            stale_n=sum(len(r.stale) for r in res.records), done=delivery.completed(read_log()),
-                           locked=bool(_locked_files([key])),
+                           locked=bool(_locked_files([key])), pending_choice=_scope_for_file(key),
                            ledger=RV.same_ledger(STATE["results"]).get(key),
                            ledger_of=next((k for k, v in RV.same_ledger(STATE["results"]).items() if v["other_key"] == key), None))
 
@@ -837,6 +849,8 @@ def _drop(key):
 @app.post("/file/<path:key>/remove")
 def file_remove(key):
     _ensure()
+    if choice := _scope_for_file(key):
+        return redirect(url_for("mobile.resolve_scope", wp=choice["wp"], period=choice["period"], source="pc"))
     res = STATE["results"].get(key) or abort(404)
     STORE.log({"event": "파일 빼기", "by": reviewer(), "file": res.file, "sha": res.records[0].file_sha if res.records else "",
                "counts": _counts(res), "reason": (request.form.get("reason") or "").strip()})
@@ -849,6 +863,8 @@ def file_remove(key):
 def file_replace(key):
     """고친 급여대장을 받았을 때: 새 파일을 올리고 이전 버전을 뺀다. 이전 버전에 했던 조치는 새 파일에 적용하지 않는다."""
     _ensure()
+    if choice := _scope_for_file(key):
+        return redirect(url_for("mobile.resolve_scope", wp=choice["wp"], period=choice["period"], source="pc"))
     old = STATE["results"].get(key) or abort(404)
     up = request.files.get("file")
     if not up or not up.filename:
@@ -915,6 +931,8 @@ def file_replace(key):
 def file_use_original(key):
     """후보가 하나이며 담당자가 지금 버전을 확인했을 때만 PDF를 별도 보관한다."""
     _ensure()
+    if choice := _scope_for_file(key):
+        return redirect(url_for("mobile.resolve_scope", wp=choice["wp"], period=choice["period"], source="pc"))
     pdf = STATE["results"].get(key) or abort(404)
     led = RV.same_ledger(STATE["results"]).get(key)
     if not led or request.form.get("revision") != led["revision"]:
@@ -1017,6 +1035,8 @@ def send():
             reason = ""
             if request.form.get("version_" + rid) != v:
                 reason = "화면을 연 뒤 명세서 변경"
+            elif (rec.workplace, rec.period) in STATE.get("file_scope", {}):
+                reason = "같은 달 파일의 직원 범위 확인 필요"
             elif _repeated(rec):
                 reason = "같은 급여 내역 중복 확인 필요"
             elif key in locked:

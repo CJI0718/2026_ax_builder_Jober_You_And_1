@@ -13,7 +13,7 @@
   <header class="mhead"><a class="mback" href="{{ url_for('mobile.home', p=period) }}" aria-label="홈으로">←</a><b>{{ period[:4] ~ '년 ' if period != '미상' else '' }}{{ label }}</b><span class="mco">{{ wp }}</span></header>
   <main class="mhome">
     <section class="mhero {{ 'tone-orange' if s.repeated else 'tone-lavender' if s.hold else 'tone-mint' if b and not b.dashed else 'tone-gray' }}">
-      <span class="mhero-k">실지급 합계 · {{ s.ok|length + s.hold|length }}{{ '건' if s.repeated else '명' }}</span>
+      <span class="mhero-k">실지급 합계 · {{ s.ok|length + s.hold|length }}{{ '건' if s.repeated or s.scope else '명' }}</span>
       <span class="mhero-v">{{ amount }}</span>
       {% if s.missing and not s.repeated %}<span class="mhero-s">{{ s.missing }}명의 실지급액이 없어 전체 합계를 표시하지 않았어요.</span>{% endif %}
       <span class="mhero-s">{{ b.state if b else '' }}{% if s.dates %} · 지급일 {{ s.dates|join(' / ') }}{% endif %}</span>
