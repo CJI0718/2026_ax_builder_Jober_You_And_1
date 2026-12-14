@@ -796,7 +796,7 @@ def same_ledger(results: dict) -> dict:
 
 # 회사가 사무소에 보낸 '검토 요청본'이나 확정 전 자료임을 밝히는 문구.
 # 각주의 '임시·확인 전'은 extract가 직원별 보류 사유로 이미 잡으므로 여기서는 보지 않는다.
-DRAFT_RE = re.compile(r"확인\s*부탁|검토\s*부탁|검토\s*요청|확인\s*요청|수정\s*필요|초\s*안|가\s*안(?![가-힣])|미확정|확정\s*전")
+DRAFT_RE = re.compile(r"확인\s*부탁|검토\s*부탁|검토\s*요청|확인\s*요청|수정\s*필요|초\s*안|가\s*안(?![가-힣])|미확정|확정\s*전(?!표)")
 
 
 def draft_signals(path: str) -> list[dict]:

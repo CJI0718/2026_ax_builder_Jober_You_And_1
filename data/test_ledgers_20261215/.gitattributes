@@ -1,0 +1,4 @@
+# 시험 원본 파일은 줄바꿈 변환 없이 그대로 (스캔 PDF가 글자 파일로 오인되어 깨지지 않게)
+*.pdf binary
+*.hwpx binary
+*.csv -text
