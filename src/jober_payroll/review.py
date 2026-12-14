@@ -104,7 +104,9 @@ KINDS = [
     Kind("provisional", r"임시값", OWNER_OFFICE, "ack", "임시 금액 확정 여부",
          "① 고친 급여대장 파일을 받으면 파일 화면에서 '새 버전으로 교체' ② 금액만 받으면 위 읽은 값에서 소득세를 고치세요 "
          "(지방소득세·공제총액·실지급액 후보가 같이 나와요) ③ 지금 금액이 확정이라는 회신이면 근거를 적고 '확인 처리'."),
-    Kind("cross", r"다른 금액으로 있음", OWNER_OFFICE, "ack", "같은 직원 금액 불일치",
+    Kind("cross_identity", r"다른 장부와 직원 식별 근거가 충돌함|동일인 여부 미확인", OWNER_OFFICE, "none", "장부 간 직원 식별 확인",
+         "같은 이름으로 적힌 행의 생년월일과 사번을 확인해 주세요. 정보가 빠졌다면 식별 근거가 있는 원본으로 교체하세요."),
+    Kind("cross", r"다른 (?:금액으로|지급일로) 있음", OWNER_OFFICE, "ack", "같은 직원의 장부 간 차이",
          "어느 파일이 맞는지 확인한 뒤 '확인 처리'로 닫을 수 있어요."),
     Kind("unclassified", r"분류 못 한 열", OWNER_STAFF, "ack", "분류 못 한 열",
          "지급·공제 어디에도 넣지 않은 열입니다. 명세서에 넣지 않아도 되면 '확인 처리'로 닫으세요."),
@@ -791,35 +793,30 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
 # ───────────────────────── 같은 장부 PDF ↔ 엑셀 (출력본과 원본)
 
 def same_ledger(results: dict) -> dict:
-    """PDF 파일마다 '같은 장부의 엑셀·CSV'가 함께 올라와 있는지 찾는다.
-
-    같은 장부 판단: 사업장·귀속월이 같고, PDF의 모든 직원이 상대 파일에 같은 이름으로 있으며
-    지급·공제 항목 금액과 실지급액이 모두 일치. (파일명이 아니라 숫자로 판단)
-    반환: {pdf_key: {other_key, other_file, n, pdf_hold, other_confirmed, other_hold}}
-    """
-    from .pipeline import _sig
+    """PDF와 대조되는 엑셀·CSV가 딱 하나일 때만 정리 후보를 제시한다."""
+    import hashlib
+    from .comparison import compare
+    from .delivery import version
     out = {}
     for key, res in results.items():
-        if res.kind != "pdf" or not res.records:
+        if res.kind != "pdf" or not res.records or res.errors:
             continue
+        candidates = []
         for okey, ores in results.items():
-            if okey == key or ores.kind == "pdf" or not ores.records:
+            if ores.kind not in ("xlsx", "xls", "csv", "xlsm") or not ores.records or ores.errors:
                 continue
-            idx = {(r.workplace, r.period, r.employee.name): r for r in ores.records}
-            ok = True
-            for r in res.records:
-                o = idx.get((r.workplace, r.period, r.employee.name))
-                if o is None or _sig(r) != _sig(o) or (r.net and o.net and r.net.value != o.net.value):
-                    ok = False
-                    break
-            if ok:
-                names = {(r.workplace, r.period, r.employee.name) for r in res.records}
-                mine = [o for k, o in idx.items() if k in names]
-                out[key] = {"other_key": okey, "other_file": ores.file, "n": len(res.records),
-                            "pdf_hold": sum(r.status == Status.REVIEW for r in res.records),
-                            "other_confirmed": sum(o.status == Status.CONFIRMED for o in mine),
-                            "other_hold": sum(o.status == Status.REVIEW for o in mine)}
-                break
+            result = compare(res.records, ores.records)
+            if result.same:
+                state = [key, res.sha, okey, ores.sha,
+                         [(version(r), r.status.value) for r in res.records + ores.records]]
+                revision = hashlib.sha256(json.dumps(state).encode()).hexdigest()
+                candidates.append({"other_key": okey, "other_file": ores.file, "n": len(res.records),
+                                   "unverified": result.unverified, "revision": revision,
+                                   "pdf_hold": sum(r.status == Status.REVIEW for r in res.records),
+                                   "other_confirmed": sum(o.status == Status.CONFIRMED for o in ores.records),
+                                   "other_hold": sum(o.status == Status.REVIEW for o in ores.records)})
+        if len(candidates) == 1:
+            out[key] = candidates[0]
     return out
 
 

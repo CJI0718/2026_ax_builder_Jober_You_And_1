@@ -82,6 +82,30 @@ def test_mobile_reset_keeps_pc_files_actions_and_sent_history(company):
     assert len(D.completed(run.read_log())) == 1
 
 
+def test_uploaded_statement_pair_requires_current_review_then_archives_pdf(company):
+    import re
+    run, _, c, _ = company
+    pdf, xlsx = sorted((ROOT / "data" / "raw").glob("말랑솔분식_급여대장_2026-11.*"))
+    c.post("/upload", data={"file": [(io.BytesIO(p.read_bytes()), p.name) for p in (pdf, xlsx)]})
+    path = "/file/upload:" + pdf.name
+    page = c.get(path)
+    assert "4명의 생년월일이나 사번" in page.text
+    token = re.search(r'name="revision" value="([a-f0-9]+)"', page.text)[1]
+    url = path + "/use-original"
+    data = dict(revision=token, identity="checked")
+    assert c.post(url, data={"revision": token}).status_code == 400
+    assert c.post(url, data=dict(data, revision="old")).status_code == 409
+    source = Path(run.UPLOADS) / pdf.name
+    source.write_bytes(b"changed")
+    assert c.post(url, data=data).status_code == 409
+    source.write_bytes(pdf.read_bytes())
+    assert c.post(url, data=data).status_code == 302
+    archived, = (Path(run.REVIEW_DIR) / "paired").rglob("*.pdf")
+    assert not source.exists() and archived.read_bytes() == pdf.read_bytes()
+    assert (Path(run.UPLOADS) / xlsx.name).read_bytes() == xlsx.read_bytes()
+    assert "식별 정보 직접 대조 4명" in run.STORE.read_log()[-1]["reason"]
+
+
 def test_mobile_same_name_revision_retains_source_and_checks_before_replace(company):
     run, mobile, c, recs = company
     path = sorted((ROOT / "data" / "demo").glob("*.csv"))[1]

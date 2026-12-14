@@ -56,16 +56,7 @@
     </div>
     {% for sgl in res.signals %}<div class="small q">“{{ sgl.text }}” ({{ sgl.loc }})</div>{% endfor %}
     {% if x.stale %}<div class="small q">이전 버전에 했던 조치 {{ x.stale }}건은 파일 내용이 바뀌어 적용하지 않았어요.</div>{% endif %}
-    {% if x.ledger %}
-    <div class="ledger card">
-      <b>같은 장부의 엑셀 원본이 있어요</b> — {{ x.ledger.other_file }}
-      <div class="small">직원 {{ x.ledger.n }}명 금액이 모두 일치해요. 이 PDF에선 보류 {{ x.ledger.pdf_hold }}건이지만 엑셀 원본에선 확정 {{ x.ledger.other_confirmed }}건이에요 (PDF엔 근태 같은 근거가 빠질 수 있어요).</div>
-      <form action="{{ url_for('file_use_original', key=x.key) }}" method="post" class="mini">
-        <input type="hidden" name="next" value="{{ url_for('co_files', wp=wp, period=period) }}">
-        <button class="btn small" onclick="return confirm('PDF 출력본을 빼고 엑셀 원본을 기준으로 쓸까요?')">PDF 빼고 엑셀 원본으로 쓰기</button>
-      </form>
-    </div>
-    {% endif %}
+    {% if x.ledger %}{% with ledger=x.ledger, key=x.key %}{% include "_paired.html" %}{% endwith %}{% endif %}
     <div class="file-links"><a href="{{ url_for('file_view', key=x.key) }}">파일 상세</a>
       <a href="{{ url_for('co_check', wp=wp, period=period) }}">직원별 내역</a>
       <a href="{{ url_for('dashboard') }}">대리인용 보기</a></div>

@@ -242,6 +242,19 @@ def check(browser, base, shots, pt=False, story=False):
         click("읽은 값으로 돌아가기")
         page.locator(".vals details.edit summary").first.click()
         snap("pt-office-edit")
+        page.goto(base + "/admin")
+        page.locator(".client-row").filter(has_text="말랑솔분식").first.locator('a[href$="/files"]').click()
+        form = page.locator(".pair-form")
+        form.scroll_into_view_if_needed()
+        assert "4명의 생년월일이나 사번" in page.locator(".ledger").inner_text()
+        snap("pt-pair")
+        click("PDF 별도 보관하기")
+        assert form.locator("input:invalid").count() == 1
+        form.get_by_role("checkbox").check()
+        click("PDF 별도 보관하기")
+        assert page.locator(".pair-form").count() == 0
+        assert "별도로 보관" in page.locator(".file-progress").inner_text()
+        snap("pt-pair-done")
     if errors:
         raise AssertionError(errors)
 

@@ -66,31 +66,44 @@ def process_folder(root: str, store=None) -> list[FileResult]:
     return results
 
 
-def _sig(rec: PayrollRecord):
-    return {(i.name_std or i.name_raw, i.kind.value): i.amount.value for i in rec.items if i.amount.value}
-
-
 def cross_check(results: list[FileResult]):
-    """VF-7: 같은 사업장·귀속월·성명이 다른 파일에 또 있으면 금액을 대조한다 (예: 같은 장부의 xlsx와 pdf)."""
-    idx = {}
+    """파일 간 행 대조. 성명은 후보 검색에만 쓰고, 동명이인과 두 번째 이후 파일도 구분한다."""
+    from collections import defaultdict
+    from itertools import combinations
+    from .comparison import difference, group_key, identity, items
+
+    groups = defaultdict(lambda: defaultdict(list))
     for res in results:
         for rec in res.records:
-            idx.setdefault((rec.workplace, rec.period, rec.employee.name), []).append(rec)
-    for key, recs in idx.items():
-        files = {r.file for r in recs}
-        if len(files) < 2:
-            continue
-        base = recs[0]
-        for other in recs[1:]:
-            a, b = _sig(base), _sig(other)
-            same = a == b and (base.net and other.net and base.net.value == other.net.value)
-            msg = (f"교차 대조: '{other.file if base is not other else base.file}'와 항목 {len(a)}개·실지급액 모두 일치"
-                   if same else f"교차 대조 불일치: '{other.file}'와 금액이 다름")
-            for r, o in ((base, other), (other, base)):
-                r.notes.append(msg.replace(f"'{other.file}'", f"'{o.file}'"))
-                if not same:
-                    r.questions.append(f"같은 직원이 '{o.file}'에 다른 금액으로 있음")
-                    r.status = Status.REVIEW
+            if all(group_key(rec)):
+                groups[group_key(rec)][rec.file].append(rec)
+    for files in groups.values():
+        for left, right in combinations(files.values(), 2):
+            for a in left:
+                for b in right:
+                    match = identity(a, b)
+                    if match == "different":
+                        continue
+                    if match == "unknown" and (len(left) > 1 or len(right) > 1):
+                        continue
+                    issue = difference(a, b)
+                    for r, other in ((a, b), (b, a)):
+                        other_file = f"'{other.file}'"
+                        if match == "conflict":
+                            question = f"다른 장부와 직원 식별 근거가 충돌함 ({other_file}) — 생년월일과 사번 대조 필요"
+                        elif not issue:
+                            detail = " · 동일인 여부 미확인" if match == "unknown" else ""
+                            r.notes.append(f"교차 대조: {other_file}와 성명·항목 {sum(items(r).values())}개·합계 모두 일치{detail}")
+                            continue
+                        elif match == "unknown":
+                            question = f"동일인 여부 미확인 — {other_file}에 같은 이름의 다른 내역이 있음 ({issue})"
+                        else:
+                            question = f"같은 직원이 {other_file}에 다른 금액으로 있음 ({issue})" if issue != "지급일" else (
+                                f"같은 직원이 {other_file}에 다른 지급일로 있음")
+                        if question not in r.questions:
+                            r.questions.append(question)
+                            r.notes.append(f"교차 대조 확인 필요 · {question}")
+                            r.status = Status.REVIEW
 
 
 def summarize(res: FileResult) -> dict:

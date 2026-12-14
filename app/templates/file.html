@@ -7,18 +7,8 @@
 <p class="read-method"><b>{{ method }}</b> {{ why }}</p>
 {% if msg %}<div class="flash {{ 'hold' if request.args.warning else 'ok' }}" role="status">{{ msg }}</div>{% endif %}
 {% if res.errors %}<div class="flash hold" role="alert">{% if res.records %}일부 시트를 읽지 못했어요. 발송 전 원본과 직원 수를 대조해 주세요.{% else %}직원 표를 읽지 못했어요. 파일이 열리는지 확인한 뒤 아래에서 새 버전으로 교체해 주세요.{% endif %}</div>{% endif %}
-{% if ledger %}
-<section class="card ledger">
-  <b>📎 같은 장부의 엑셀 원본이 올라와 있어요</b> — <a href="{{ url_for('file_view', key=ledger.other_key) }}">{{ ledger.other_file }}</a>
-  <div class="small">이 PDF의 직원 {{ ledger.n }}명 모두 엑셀과 지급·공제 금액, 실지급액이 일치해요. PDF는 출력본이라 근태 같은 근거가 빠질 수 있어요.
-    이 PDF에서는 보류 {{ ledger.pdf_hold }}건이지만, 엑셀 원본에서는 같은 직원이 확정 {{ ledger.other_confirmed }}건{% if ledger.other_hold %} · 보류 {{ ledger.other_hold }}건{% endif %}이에요.</div>
-  <form action="{{ url_for('file_use_original', key=key) }}" method="post" class="mini">
-    <button class="btn small" onclick="return confirm('PDF 출력본을 목록에서 빼고 엑셀 원본을 기준으로 쓸까요? 승인 이력에 남아요.')">PDF 빼고 엑셀 원본으로 쓰기</button>
-    <span class="small muted">같은 직원이 두 번 발송·저장되지 않게 하나만 남겨요</span>
-  </form>
-</section>
-{% endif %}
-{% if ledger_of %}<div class="flash">📎 같은 장부의 PDF 출력본도 올라와 있어요 (<a href="{{ url_for('file_view', key=ledger_of) }}">PDF 보기</a>). 금액은 모두 일치해요 — PDF 화면에서 'PDF 빼고 엑셀 원본으로 쓰기'를 누르면 하나로 정리돼요.</div>{% endif %}
+{% if ledger %}{% include "_paired.html" %}{% endif %}
+{% if ledger_of %}<div class="flash">금액이 일치하는 <a href="{{ url_for('file_view', key=ledger_of) }}">PDF 출력본</a>이 있어요. 같은 장부인지 확인한 뒤 PDF를 별도로 보관할 수 있어요.</div>{% endif %}
 {% if stale_n %}<div class="flash hold">이 파일의 이전 버전에 했던 담당자 조치 {{ stale_n }}건은 파일 내용이 바뀌어 적용하지 않았어요. 필요하면 검토 화면에서 다시 해 주세요 (이력은 승인 이력에 남아 있어요).</div>{% endif %}
 <p class="muted">{{ s.workplaces|join(', ') }} · {{ s.kind }} · {{ s.layouts|join(', ') }} · 레코드 {{ s.n }} (확정 {{ s['확정'] }} / 보류 {{ s['보류'] }} / 제외 {{ s['제외'] }})
  · <a href="{{ url_for('export', key=key) }}">표준 데이터 JSON 보기</a></p>

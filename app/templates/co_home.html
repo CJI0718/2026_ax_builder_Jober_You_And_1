@@ -68,7 +68,7 @@
   {% for k, led in ledgers.items() %}
   <div class="todo info">
     <span class="owner o-담당자">정리</span>
-    <span class="grow small">같은 장부의 PDF 출력본과 엑셀 원본이 둘 다 있어요 ('{{ led.other_file }}'). 엑셀 원본으로 정리하면 PDF 보류 {{ led.pdf_hold }}건이 사라져요.</span>
+    <span class="grow small">PDF와 금액이 일치하는 파일이 있어요. ‘{{ led.other_file }}’과 같은 장부인지 확인해 주세요.</span>
     <a class="btn small ghost" href="{{ url_for('co_files', wp=wp, period=period) }}">자료함에서 정리</a>
   </div>
   {% endfor %}

@@ -243,30 +243,32 @@ def _keep_aside(n, data):
 def _cross_check(main_recs, path):
     """같은 메일에 같이 온 같은 이름의 다른 형식 파일(PDF↔엑셀)로 대조만 한다. 금액은 바꾸지 않는다.
     → {"file", "same": True/False/None(못 읽음), "detail"}"""
+    from jober_payroll.comparison import compare
     from jober_payroll.extract import extract_file
     name = os.path.basename(path)
     try:
-        other = [r for r in extract_file(path).records if r.status != Status.EXCLUDED]
+        result = extract_file(path)
+        other = result.records if not result.errors else []
     except Exception:
         other = []
-    main = [r for r in main_recs if r.status != Status.EXCLUDED]
     if not other:
-        return {"file": name, "same": None, "detail": f"{name}은(는) 엔진이 직원을 읽지 못해서 대조하지 못했어요 (보관만)."}
-    net = lambda rs: sum((r.net.value for r in rs if r.net and r.net.value is not None), Decimal(0))
-    n_main, n_oth = sorted(r.employee.name for r in main), sorted(r.employee.name for r in other)
-    s_main, s_oth = net(main), net(other)
-    if n_main == n_oth and s_main == s_oth:
+        return {"file": name, "same": None, "detail": f"{name}의 전체 인원을 읽지 못해 대조하지 못했어요."}
+    pair = compare(main_recs, other)
+
+    def net(rows):
+        return sum((r.net.value for r in rows if r.net and r.net.value is not None), Decimal(0))
+
+    total, other_total = net(main_recs), net(other)
+    if pair.same and not pair.unverified:
         return {"file": name, "same": True,
-                "detail": f"같이 온 {name}과(와) 직원 {len(main)}명·실지급 합계 {AS.won(s_main)}원이 같아요 (대조용으로 보관)."}
-    diff = []
-    if n_main != n_oth:
-        only_m = sorted(set(n_main) - set(n_oth))
-        only_o = sorted(set(n_oth) - set(n_main))
-        diff.append(f"직원 {len(main)}명 vs {len(other)}명"
-                    + (f" (엑셀에만: {', '.join(only_m[:3])})" if only_m else "") + (f" ({name}에만: {', '.join(only_o[:3])})" if only_o else ""))
-    if s_main != s_oth:
-        diff.append(f"실지급 합계 {AS.won(s_main)}원 vs {AS.won(s_oth)}원")
-    return {"file": name, "same": False, "detail": f"같이 온 {name}과(와) 내용이 달라요: " + " · ".join(diff) + "."}
+                "detail": f"함께 온 {name}의 직원 {len(main_recs)}명과 지급일, 직원별 지급·공제가 같아요. 실지급 합계 {AS.won(total)}원이에요."}
+    if pair.same:
+        return {"file": name, "same": None,
+                "detail": f"{name}의 행별 금액은 같지만 {pair.unverified}명의 생년월일·사번을 대조하지 못했어요."}
+    detail = f"{name} 대조 결과 · {pair.issue} 확인이 필요해요."
+    if total != other_total:
+        detail += f" 실지급 합계 {AS.won(total)}원과 {AS.won(other_total)}원이 달라요."
+    return {"file": name, "same": False, "detail": detail}
 
 
 def mail_ingest(mst, m):
@@ -411,8 +413,8 @@ def mail_note(mst, entry):
     """메일 본문 중 특이사항으로 보이는 줄을 원문 그대로 할 일 카드로. 금액을 바꾸지 않고, 이름만 같다고 그 직원으로 확정하지 않는다."""
     nt = entry.get("note") or {}
     for c in nt.get("pairs") or []:       # 같은 장부의 다른 형식(PDF↔엑셀) 대조 결과 — 다르면 '평소와 다른 점'으로 막힘
-        mst.say(("[같은 장부 대조] " if c["same"] is not False else "[같은 장부 대조 · 확인 필요] ") + c["detail"]
-                + (" 엑셀 기준으로 읽었고, 확인 전에는 보내지 않아요." if c["same"] is False else ""))
+        mst.say(("[같은 장부 대조] " if c["same"] is True else "[같은 장부 대조 · 확인 필요] ") + c["detail"]
+                + (" 확인 전에는 보내지 않아요." if c["same"] is not True else ""))
     if not nt.get("lines") and not nt.get("others"):
         return
     rows = []
@@ -1118,11 +1120,11 @@ def detect_alerts(mst, wp, p):
     out = []
     files = [x["file"] for x in mst.data["mails"] if x["period"] == p]
     for x in mst.data["mails"]:
-        if x["period"] == p and x["company"] == wp and x.get("file") in mst.data.get("uploads", []):
+        if x["period"] == p and x["company"] == wp and R._key("upload", x.get("file")) in R.STATE["results"]:
             for c in x.get("pairs") or []:
-                if c["same"] is False:
-                    out.append({"code": f"pair:{c['file']}", "title": f"같이 온 {c['file']}과(와) 내용이 달라요",
-                                "detail": c["detail"] + " 엑셀 기준으로 읽었어요. 어느 쪽이 맞는지 작성처에 확인해 주세요."})
+                if c["same"] is not True:
+                    out.append({"code": f"pair:{c['file']}", "title": f"함께 온 {c['file']} 확인이 필요해요",
+                                "detail": c["detail"] + " 어떤 자료로 처리할지 작성처에 확인해 주세요."})
     for u in mst.data.get("unread", []):
         if u["period"] == p:
             out.append({"code": f"unread:{u['file']}", "kind": "unread", "title": f"읽지 못한 파일이 왔어요 ({u['file']})",

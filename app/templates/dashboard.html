@@ -88,7 +88,7 @@
   {% for s in rows %}
   <tr>
     <td><a href="{{ url_for('file_view', key=s.key) }}">{{ s.file }}</a>{% if s.source == 'sample' %} <span class="tag">미리 불러옴</span>{% endif %}
-      {% if s.ledger %}<div class="small"><a href="{{ url_for('file_view', key=s.key) }}" class="tag how">📎 같은 장부 엑셀 원본 있음 — 정리하기</a></div>{% endif %}
+      {% if s.ledger %}<div class="small"><a href="{{ url_for('file_view', key=s.key) }}" class="tag how">금액 일치 · 같은 장부인지 확인</a></div>{% endif %}
       {% if s.errors %}<div class="err">{{ '일부 시트 확인 필요' if s.n else '파일 확인 필요' }}</div>{% endif %}</td>
     <td>{{ s.workplaces|join(', ') }}</td>
     <td><span class="tag">{{ s.kind }}</span> {{ s.layouts|join(', ') }}</td>

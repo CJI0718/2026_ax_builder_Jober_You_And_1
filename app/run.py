@@ -824,24 +824,48 @@ def file_replace(key):
 
 @app.post("/file/<path:key>/use-original")
 def file_use_original(key):
-    """같은 장부의 PDF 출력본을 빼고 이미 올라와 있는 엑셀 원본을 기준으로 쓴다."""
+    """후보가 하나이며 담당자가 지금 버전을 확인했을 때만 PDF를 별도 보관한다."""
     _ensure()
     pdf = STATE["results"].get(key) or abort(404)
-    led = RV.same_ledger(STATE["results"]).get(key) or abort(400)
+    led = RV.same_ledger(STATE["results"]).get(key)
+    if not led or request.form.get("revision") != led["revision"]:
+        return render_template("message.html", title="자료가 변경됐어요",
+                               body="파일이나 확인 상태가 바뀌어 정리를 중단했어요. 현재 자료함에서 두 파일을 다시 대조해 주세요."), 409
+    if led["unverified"] and request.form.get("identity") != "checked":
+        return render_template("message.html", title="직원 식별 정보 확인이 필요해요",
+                               body="원본에서 생년월일 또는 사번을 확인한 뒤 같은 장부일 때만 정리해 주세요."), 400
     other = STATE["results"][led["other_key"]]
+    for k, source in ((key, pdf), (led["other_key"], other)):
+        path = STATE["paths"][k]
+        if not os.path.isfile(path) or RV.file_sha(path) != source.sha:
+            return render_template("message.html", title="원본이 변경됐어요",
+                                   body="거래처 현황의 ‘전체 다시 처리’로 현재 자료를 불러와 주세요."), 409
     before = _counts(pdf)
+    if key.startswith("upload:"):
+        archive = os.path.join(REVIEW_DIR, "paired")
+        os.makedirs(archive, exist_ok=True)
+        archived = os.path.join(tempfile.mkdtemp(dir=archive), os.path.basename(pdf.file))
+        os.replace(STATE["paths"][key], archived)
+    else:
+        STORE.hide_file(key)
+    try:
+        load_all()
+    except Exception:
+        if key.startswith("upload:"):
+            os.replace(archived, os.path.join(UPLOADS, os.path.basename(pdf.file)))
+        else:
+            STORE.unhide_file(key)
+        raise
     STORE.log({"event": "파일 교체", "by": reviewer(), "file": other.file, "old_file": pdf.file,
                "old_sha": pdf.records[0].file_sha if pdf.records else "", "sha": other.records[0].file_sha if other.records else "",
                "before": before, "after": _counts(other),
-               "reason": f"같은 장부 — PDF 출력본 대신 엑셀 원본 사용 (직원 {led['n']}명 금액 모두 일치)"})
-    _drop(key)
-    load_all()
+               "reason": f"장부 정리 · 직원 {led['n']}명 금액 일치, 식별 정보 직접 대조 {led['unverified']}명 · PDF 별도 보관"})
     after = _counts(STATE["results"][led["other_key"]])
-    msg = (f"PDF 출력본('{pdf.file}')을 빼고 엑셀 원본을 기준으로 씁니다. "
-           f"PDF(확정 {before['확정']} · 보류 {before['보류']}) → 엑셀 원본(확정 {after['확정']} · 보류 {after['보류']})")
-    nxt = request.form.get("next")
-    if nxt:
-        return redirect(nxt + ("&" if "?" in nxt else "?") + "msg=" + __import__("urllib.parse").parse.quote(msg))
+    msg = (f"PDF('{pdf.file}')는 별도로 보관하고 '{other.file}'을 기준으로 씁니다. "
+           f"확정 {after['확정']}건 · 보류 {after['보류']}건")
+    wp, period = request.form.get("wp"), request.form.get("period")
+    if wp and period and _co_records(wp, period):
+        return redirect(url_for("co_files", wp=wp, period=period, msg=msg))
     return redirect(url_for("file_view", key=led["other_key"], msg=msg))
 
 

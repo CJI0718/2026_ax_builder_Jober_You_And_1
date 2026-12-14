@@ -1,0 +1,17 @@
+<section class="ledger card">
+  <b>같은 급여대장인지 확인해 주세요</b>
+  <div><a href="{{ url_for('file_view', key=ledger.other_key) }}">{{ ledger.other_file }}</a></div>
+  <p>두 파일의 {{ ledger.n }}행에서 이름과 지급일, 지급·공제 항목별 금액과 합계가 일치해요.
+    PDF는 보류 {{ ledger.pdf_hold }}건, 비교한 파일은 확정 {{ ledger.other_confirmed }}건·보류 {{ ledger.other_hold }}건이에요.</p>
+  <form action="{{ url_for('file_use_original', key=key) }}" method="post" class="pair-form"
+        onsubmit="return confirm('PDF를 별도 보관하고 비교한 파일만 목록에 남길까요?')">
+    <input type="hidden" name="revision" value="{{ ledger.revision }}">
+    {% if wp and period %}<input type="hidden" name="wp" value="{{ wp }}"><input type="hidden" name="period" value="{{ period }}">{% endif %}
+    {% if ledger.unverified %}
+    <p class="q">두 파일에서 {{ ledger.unverified }}명의 생년월일이나 사번을 함께 확인할 수 없어요. 동명이인이 있는지 직원 명부와 대조해 주세요.</p>
+    <label><input type="checkbox" name="identity" value="checked" required> 직원 명부와 대조해 두 파일이 같은 장부임을 확인했어요.</label>
+    {% endif %}
+    <p class="small muted">정리하면 PDF는 별도로 보관해요. 비교한 파일의 내역만 급여 목록에 남아요.</p>
+    <button class="btn small">PDF 별도 보관하기</button>
+  </form>
+</section>
