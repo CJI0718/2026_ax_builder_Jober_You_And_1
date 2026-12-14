@@ -68,3 +68,58 @@ def test_demo_keeps_user_upload_of_same_name(desk):
     path.write_bytes(b"original")
     result = c.post("/demo", data={"month": "07"}, follow_redirects=True)
     assert "같은 이름의 다른 파일" in result.text and path.read_bytes() == b"original"
+
+
+def test_mixed_upload_recovers_readable_files_and_protects_existing(desk):
+    run, c = desk
+    original = DEMO[0].read_bytes()
+    files = [(io.BytesIO(original), "급여.csv"), (io.BytesIO(original), "급여.csv"),
+             (io.BytesIO(b"broken"), "문제.xlsx"), (io.BytesIO(b"x"), "임시.txt")]
+    page = c.post("/upload", data={"file": files}, follow_redirects=True)
+    assert page.status_code == 200
+    assert "1개 파일을 읽었어요" in page.text and "파일을 열지 못했어요" in page.text
+    assert "지원하지 않는 파일 1개" in page.text and len(run.STATE["index"]) == 5
+    result = c.post("/upload", data={"file": (io.BytesIO(DEMO[1].read_bytes()), "급여.csv")},
+                    follow_redirects=True)
+    assert "같은 이름의 다른 파일" in result.text
+    assert (Path(run.UPLOADS) / "급여.csv").read_bytes() == original
+    assert c.post("/upload", data={"file": (io.BytesIO(b"x"), "~$반드시무시.xlsx")}).status_code == 400
+
+
+def test_replace_checks_file_and_period_before_swapping(desk, monkeypatch):
+    run, c = desk
+    upload(c, DEMO[0], DEMO[1])
+    path = Path(run.UPLOADS) / DEMO[0].name
+    old = path.read_bytes()
+    key = "upload:" + path.name
+    sha = run.STATE["results"][key].sha
+
+    def replace(data, name):
+        return c.post(f"/file/{key}/replace", data={"file": (io.BytesIO(data), name)}, follow_redirects=True)
+
+    for data, name, why in [(b"invalid", "파손.xlsx", "직원 표"),
+                            (DEMO[1].read_bytes(), path.name, "귀속월"),
+                            (old, DEMO[1].name, "파일명")]:
+        page = replace(data, name)
+        assert page.status_code == 200 and why in page.text and "기존 파일은 그대로" in page.text
+        assert path.read_bytes() == old
+    with monkeypatch.context() as m:
+        m.setattr(run, "finish", lambda *a: (_ for _ in ()).throw(ValueError("fail")))
+        assert "기존 파일은 그대로" in replace(old, "새파일.csv").text
+        assert path.read_bytes() == old and not (path.parent / "새파일.csv").exists()
+    revised = old.replace("하현빈".encode(), "차현빈".encode())
+    page = replace(revised, path.name)
+    assert "새 버전으로 교체했어요" in page.text and path.read_bytes() == revised
+    assert run.STORE.read_log()[-1]["old_sha"] == sha != run.STATE["results"][key].sha
+    assert "차현빈" in page.text and len(run.STATE["index"]) == 10
+
+
+def test_expired_links_and_large_files_explain_recovery(desk, monkeypatch):
+    run, c = desk
+    page = c.get("/file/upload:stale.xlsx")
+    assert page.status_code == 404 and "이전 링크" in page.text
+    monkeypatch.setitem(run.app.config, "MAX_CONTENT_LENGTH", 1024 * 1024)
+    for url in ("/upload", "/m/upload"):
+        page = c.post(url, data={"file": (io.BytesIO(b"x" * 1024 * 1024), "커요.xlsx")})
+        assert page.status_code == 413 and "1MB 미만" in page.text
+    assert not run.STATE["index"]

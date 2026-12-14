@@ -18,7 +18,7 @@ from jober_payroll.llm import assist as A, config as C, layout as L, views as V
 HERE = os.path.dirname(__file__)
 ROOT = os.path.join(HERE, "..")
 RAW = os.path.join(ROOT, "data", "raw")
-CASE_A = os.path.join(ROOT, "data", "llm_cases", "회사A_2026-11_급상여대장.pdf")
+CASE_A = os.environ.get("JOBER_TEST_CASE_A") or os.path.join(ROOT, "data", "llm_cases", "회사A_2026-11_급상여대장.pdf")
 SPEC_A = os.path.join(HERE, "data", "llm", "caseA_spec.json")
 need_a = pytest.mark.skipif(not os.path.isfile(CASE_A), reason="회사A 없음")
 

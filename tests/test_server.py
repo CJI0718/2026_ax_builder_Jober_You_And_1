@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(ROOT, "app"))
 import server  # noqa: E402
 
 PW = "test-password-123"
-CASE_A = os.path.join(ROOT, "data", "llm_cases", "회사A_2026-11_급상여대장.pdf")
+CASE_A = os.environ.get("JOBER_TEST_CASE_A") or os.path.join(ROOT, "data", "llm_cases", "회사A_2026-11_급상여대장.pdf")
 
 
 def _inner(environ, start):

@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 from decimal import Decimal
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -73,7 +74,21 @@ def _key(source, fname):
     return f"{source}:{fname}"
 
 
-def load_all():
+@app.errorhandler(404)
+def missing_page(error):
+    return render_template("message.html", title="이 화면을 다시 열 수 없어요",
+                           body="원본을 교체하거나 자료를 초기화하면 이전 링크가 만료될 수 있어요. 현재 목록에서 다시 선택해 주세요."), 404
+
+
+@app.errorhandler(413)
+def too_large(error):
+    size = app.config.get("MAX_CONTENT_LENGTH")
+    hint = f"한 번에 {size / (1024 * 1024):g}MB 미만으로 " if size else ""
+    return render_template("message.html", title="파일 용량이 너무 커요",
+                           body=f"{hint}파일을 나눠 올리거나 엑셀 원본을 선택해 주세요."), 413
+
+
+def load_all(prepared=None):
     results, paths = {}, {}
     if PRELOAD_SAMPLES:
         for f in sorted(os.listdir(RAW)):
@@ -84,7 +99,7 @@ def load_all():
             if f.lower().endswith(SUPPORTED):
                 paths[_key("upload", f)] = os.path.join(UPLOADS, f)
     for k, p in paths.items():
-        results[k] = process_file(p, STORE)
+        results[k] = prepared[k] if prepared and k in prepared else process_file(p, STORE)
     finish(list(results.values()), STORE)
     STATE["results"], STATE["paths"] = results, paths
     STATE["index"] = {r.record_id: (k, r) for k, res in results.items() for r in res.records}
@@ -172,11 +187,15 @@ def _unread():
                 why = "AI 키가 설정되지 않았어요 (OPENAI_API_KEY 확인)"
             elif "OPENAI_API_KEY 형식 오류" in log:
                 why = "AI 키 모양이 이상해요. 키만 다시 복사해 넣어 주세요 (OPENAI_API_KEY)"
-            elif not why:       # 모르는 오류도 무엇인지는 보여 준다 (config._safe_error가 키를 뺀 설명만 남긴다)
-                m = re.search(r"호출 실패: RuntimeError: ([^→()]{1,80})", log)
-                why = "AI 호출에 실패했어요" + (f" — {m.group(1).strip()}" if m else "")
+            elif not why:
+                why = "AI 호출에 실패했어요. 연결 상태와 모델 설정을 확인해 주세요."
+                detail = re.search(r"HTTP \d{3}(?: [a-z][a-z0-9_]{1,45}(?![\w-]))?", log)
+                if detail:
+                    why += f" ({detail.group()})"
         elif "AI 사용 상한" in log:
             why = "오늘 AI로 읽을 수 있는 파일 수를 다 썼어요"
+        elif any("파일 열기 실패" in err for err in res.errors):
+            why = "파일을 열지 못했어요. 실제 형식과 확장자, 암호 설정이나 파일 손상 여부를 확인해 주세요."
         elif _ocr_blocked(STATE["paths"][k]):
             why = "스캔본·사진은 이 서버에서 읽을 수 없어요 (글자 인식은 Windows에서만 돼요)"
         else:
@@ -604,41 +623,62 @@ def demo():
 
 @app.post("/upload")
 def upload():
-    """여러 파일을 한 번에 받을 수 있다. 하나면 그 파일 화면, 여러 개면 대시보드로."""
+    """회사별 자료함으로 연결하고, 일부만 읽은 경우 다시 확인할 파일을 알려 준다."""
     files = [f for f in request.files.getlist("file") if f and f.filename]
     if not files:
         return redirect(url_for("dashboard"))
-    def safe(fn):
-        base = os.path.basename(fn.replace("\\", "/"))
-        return secure_filename(base) if not any(ord(ch) > 127 for ch in base) else base
-
-    pairs = [(f, safe(f.filename)) for f in files]
-    names = [n for _, n in pairs if n.lower().endswith(SUPPORTED)]
-    bad = [n for _, n in pairs if not n.lower().endswith(SUPPORTED)]
-    if not names:
-        return render_template("message.html", title="지원하지 않는 형식",
-                               body=f"엑셀, CSV, PDF, 한글, 워드, 이미지 중에서 골라 주세요. 확인할 파일은 {', '.join(bad)}입니다."), 400
+    names, bad, conflict = [], [], []
     os.makedirs(UPLOADS, exist_ok=True)
-    for f, n in pairs:
-        if n in names:
-            f.save(os.path.join(UPLOADS, n))
+    # 같은 이름의 다른 파일은 묵시적으로 교체하지 않는다. 같은 내용의 재업로드는 한 건이다.
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        for f in files:
+            name = _safe_name(f.filename)
+            if not name.lower().endswith(SUPPORTED):
+                bad.append(name or "파일명 확인 필요")
+                continue
+            target = os.path.join(UPLOADS, name)
+            staged = os.path.join(tmp, name)
+            f.save(staged)
+            if os.path.isfile(target):
+                # Windows에서는 이름의 대소문자만 달라도 같은 파일이다.
+                name = next((old for old in os.listdir(UPLOADS)
+                             if os.path.normcase(old) == os.path.normcase(name)), name)
+                if RV.file_sha(target) != RV.file_sha(staged):
+                    conflict.append(name)
+                    continue
+            else:
+                os.replace(staged, target)
+            if name not in names:
+                names.append(name)
+    if not names and not conflict:
+        return render_template("message.html", title="지원하지 않는 형식",
+                               body="엑셀, CSV, PDF, 한글, 워드, 이미지 파일을 선택해 주세요. "
+                                    "엑셀에서 만든 임시 파일은 건너뛰어요."), 400
     load_all()
-    wps = {(r.workplace, _pkey(r)) for n in names for r in STATE["results"].get(_key("upload", n)).records} \
-        if all(STATE["results"].get(_key("upload", n)) for n in names) else set()
+    read = [STATE["results"][_key("upload", n)] for n in names if _key("upload", n) in STATE["results"]]
+    wps = {(r.workplace, _pkey(r)) for res in read for r in res.records}
+    success = sum(bool(res.records) for res in read)
+    issues = []
+    if conflict:
+        issues.append(f"같은 이름의 다른 파일 {len(conflict)}개는 기존 파일을 유지했어요. 자료함에서 새 버전으로 교체하세요. "
+                      + ", ".join(conflict[:3]))
+    if bad:
+        issues.append(f"지원하지 않는 파일 {len(bad)}개는 건너뛰었어요.")
+    if len(names) > success:
+        issues.append(f"{len(names) - success}개 파일에서 직원을 찾지 못했어요.")
+    partial = [res.file for res in read if res.records and res.errors]
+    if partial:
+        issues.append("일부 시트를 읽지 못했어요. 발송 전에 파일별 인원과 원본을 대조해 주세요. " + ", ".join(partial[:3]))
     if request.form.get("next") == "admin":
-        if len(names) == 1 and not bad:
-            return redirect(url_for("file_view", key=_key("upload", names[0])))
-        return redirect(url_for("dashboard", uploaded=len(names), skipped=len(bad)))
+        return redirect(url_for("dashboard", uploaded=len(names), warning=" ".join(issues) or None))
+    if issues:
+        msg = (f"{success}개 파일을 읽었어요. " if success else "") + " ".join(issues)
+        return redirect(url_for("home_root", pick=1, msg=msg, warning=1))
     if len({w for w, _ in wps}) == 1:
         wp = next(iter(wps))[0]
         period = max(p for w, p in wps)
-        return redirect(url_for("co_files", wp=wp, period=period,
-                                msg=f"{len(names)}개 파일을 읽었어요" + (f" · 형식이 달라 {len(bad)}개 건너뜀" if bad else "")))
-    # 직원을 못 읽은 파일은 _unread()가 이유와 함께 따로 보여 주므로, 성공 문구는 읽은 게 있을 때만
-    msg = f"{len(names)}개 파일을 읽었어요. 회사를 골라 주세요." if wps else ""
-    if bad:
-        msg += f" · 형식이 달라 {len(bad)}개 건너뜀"
-    return redirect(url_for("home_root", pick=1, msg=msg.strip(" ·") or None))
+        return redirect(url_for("co_files", wp=wp, period=period, msg=f"{success}개 파일을 읽었어요"))
+    return redirect(url_for("home_root", pick=1, msg=f"{success}개 파일을 읽었어요. 회사를 골라 주세요."))
 
 
 @app.route("/file/<path:key>")
@@ -659,8 +699,19 @@ def file_view(key):
 
 
 def _safe_name(fn):
-    base = os.path.basename(fn.replace("\\", "/"))
-    return secure_filename(base) if not any(ord(ch) > 127 for ch in base) else base
+    base = os.path.basename(fn.replace("\\", "/")).strip()
+    base = re.sub(r'[\x00-\x1f<>:"|?*]', "_", base).rstrip(". ")
+    stem, ext = os.path.splitext(base)
+    if not stem.strip(" .") or stem.startswith("~$"):
+        return ""
+    if re.fullmatch(r"(?i:con|prn|aux|nul|com\d|lpt\d)", stem.split(".")[0]):
+        stem = "_" + stem
+    if len(stem.encode("utf-8")) > 160 or len(stem) > 95:
+        import hashlib
+        stem = (stem.encode("utf-8")[:144].decode("utf-8", "ignore")[:80] + "_"
+                + hashlib.sha256(stem.encode("utf-8")).hexdigest()[:10])
+    base = stem + ext
+    return secure_filename(base) if base.isascii() else base
 
 
 def _counts(res):
@@ -700,16 +751,50 @@ def file_replace(key):
         return redirect(url_for("file_view", key=key))
     name = _safe_name(up.filename)
     if not name.lower().endswith(SUPPORTED):
-        return render_template("message.html", title="지원하지 않는 형식", body="xlsx·csv·pdf만 올릴 수 있어요."), 400
+        return render_template("message.html", title="지원하지 않는 형식",
+                               body="엑셀, CSV, PDF, 한글, 워드, 이미지 파일을 선택해 주세요."), 400
     before = _counts(old)
-    old_sha = old.records[0].file_sha if old.records else ""
+    old_sha = old.sha
     new_key = _key("upload", name)
-    if new_key != key:
-        _drop(key)
     os.makedirs(UPLOADS, exist_ok=True)
-    up.save(os.path.join(UPLOADS, name))
-    load_all()
-    new = STATE["results"].get(new_key)
+    target = os.path.join(UPLOADS, name)
+
+    def keep(message):
+        return redirect(url_for("file_view", key=key, msg=message + " 기존 파일은 그대로 두었어요.", warning=1))
+
+    if new_key != key and os.path.exists(target):
+        return keep("교체할 파일 이름이 이미 자료함에 있어요. 파일명을 바꿔 주세요.")
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        staged = os.path.join(tmp, name)
+        up.save(staged)
+        try:
+            new = process_file(staged, STORE)
+        except Exception:
+            return keep("수정본을 읽지 못했어요. 파일과 형식을 확인해 주세요.")
+        if not new.records or new.errors:
+            return keep("수정본에서 직원 표 전체를 읽지 못했어요. 원본 파일을 확인해 주세요.")
+        old_pairs = {(r.workplace, r.period) for r in old.records if r.period and r.workplace_source}
+        new_pairs = {(r.workplace, r.period) for r in new.records if r.period and r.workplace_source}
+        if old_pairs and old_pairs != new_pairs:
+            return keep("사업장 또는 귀속월이 달라요. 다른 달 자료는 새 파일로 올려 주세요.")
+        # 새 파일을 읽고 확인하기 전까지 이전 파일을 삭제하지 않는다.
+        original = STATE["paths"][key]
+        backup = os.path.join(tmp, "original.bak")
+        if key.startswith("upload:"):
+            os.replace(original, backup)
+        else:
+            STORE.hide_file(key)
+        try:
+            os.replace(staged, target)
+            load_all(prepared={new_key: new})
+        except Exception:
+            if os.path.exists(target):
+                os.replace(target, staged)
+            if os.path.exists(backup):
+                os.replace(backup, original)
+            else:
+                STORE.unhide_file(key)
+            return keep("수정본을 반영하지 못했어요. 다시 시도해 주세요.")
     after = _counts(new) if new else {}
     STORE.log({"event": "파일 교체", "by": reviewer(), "file": name, "old_file": old.file, "old_sha": old_sha,
                "sha": new.records[0].file_sha if new and new.records else "", "before": before, "after": after,

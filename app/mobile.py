@@ -123,33 +123,58 @@ def _internal(path, data):
 
 def ingest(mst, path, sender):
     """메일 첨부 → 올린 파일로 저장 → 다시 읽기. (회사, 귀속월, 파일 key) 반환."""
-    os.makedirs(R.UPLOADS, exist_ok=True)
-    name = os.path.basename(path)
-    shutil.copy(path, os.path.join(R.UPLOADS, name))
+    with open(path, "rb") as f:
+        name, _ = _store_attachment(mst, os.path.basename(path), f.read())
     return _after_saved(mst, name, sender)
+
+
+def _store_attachment(mst, name, data):
+    """PC 자료함과 공유하는 파일은 모바일에서 덮어쓰거나 초기화하지 않는다."""
+    os.makedirs(R.UPLOADS, exist_ok=True)
+    name, new = _safe_name(name, data)
+    if new:
+        path = os.path.join(R.UPLOADS, name)
+        with open(path, "xb") as f:
+            f.write(data)
+        if name not in mst.data["uploads"]:
+            mst.data["uploads"].append(name)
+        mst.data.setdefault("upload_sha", {})[name] = R.RV.file_sha(path)
+    return name, new
+
+
+def _mobile_owned(mst, name):
+    path = os.path.join(R.UPLOADS, name)
+    expected = mst.data.get("upload_sha", {}).get(name)
+    return bool(expected and os.path.isfile(path) and R.RV.file_sha(path) == expected)
 
 
 def _after_saved(mst, name, sender):
     """UPLOADS에 저장된 파일을 읽고 '받은 메일/파일'로 기록한다."""
-    if name not in mst.data["uploads"]:
-        mst.data["uploads"].append(name)
     R.load_all()
     key = R._key("upload", name)
     res = R.STATE["results"].get(key)
-    recs = [r for r in res.records] if res else []
-    wp = recs[0].workplace if recs else None
-    period = max((R._pkey(r) for r in recs), default=None)
+    recs = res.records if res and not res.errors else []
+    pairs = {(r.workplace if r.workplace_source else None, r.period) for r in recs}
+    wp, period = next(iter(pairs)) if len(pairs) == 1 else (None, None)
+    if not wp or not period or period == "미상":
+        wp, period = None, None
     # 같은 회사·같은 달 급여대장이 이미 있으면 '수정본': 이전 판을 기억해 두고(값·원본 줄) 목록에서 뺀 뒤 비교한다
     olds = [x["file"] for x in mst.data["mails"] if x["company"] == wp and x["period"] == period and x["file"] != name
-            and os.path.exists(os.path.join(R.UPLOADS, x["file"]))] if wp else []
+            and _mobile_owned(mst, x["file"])] if wp and not misplaced(mst, wp, period) else []
     rev = None
     if olds:
         old_key = R._key("upload", olds[-1])
         snap = snapshot(wp, period, old_key)
         vdir = os.path.join(R.OUT, "mobile", "versions")
         os.makedirs(vdir, exist_ok=True)
-        shutil.move(os.path.join(R.UPLOADS, olds[-1]), os.path.join(vdir, olds[-1]))
-        R.load_all()
+        archived = os.path.join(vdir, olds[-1])
+        original = os.path.join(R.UPLOADS, olds[-1])
+        os.replace(original, archived)
+        try:
+            R.load_all()
+        except Exception:
+            os.replace(archived, original)
+            raise
         rev = compare_versions(mst, wp, period, snap, olds[-1], name)
     mst.data["mails"].append({"at": AS._now(), "from": sender, "file": name, "company": wp, "period": period,
                               "revision_of": olds[-1] if olds else None})
@@ -173,16 +198,19 @@ def _mail_fetch(P, **kw):
 
 
 def _safe_name(n, data):
-    n = os.path.basename(n).replace("/", "_").replace("\\", "_").strip() or "첨부"
+    n = R._safe_name(n) or "첨부"
     base, ext = os.path.splitext(n)
     i = 1
-    while os.path.exists(os.path.join(R.UPLOADS, n)):
-        with open(os.path.join(R.UPLOADS, n), "rb") as f:
-            if f.read() == data:
-                return n, False             # 같은 파일이 이미 있음
+    while True:
+        path = os.path.join(R.UPLOADS, n)
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                if f.read() == data:
+                    return n, False
+        elif not os.path.exists(os.path.join(R.OUT, "mobile", "versions", n)):
+            return n, True
         i += 1
         n = f"{base} ({i}){ext}"
-    return n, True
 
 
 PAIR_RANK = {".xlsx": 0, ".xlsm": 0, ".xls": 0, ".csv": 0, ".hwpx": 1, ".docx": 1, ".hwp": 1, ".pdf": 2}   # 칸 위치가 정확한 형식 먼저
@@ -192,6 +220,7 @@ def _keep_aside(n, data):
     """급여대장으로 쓰지 않는 첨부: R.OUT/mail_files 에 보관만."""
     d = os.path.join(R.OUT, MAIL_DIR)
     os.makedirs(d, exist_ok=True)
+    n = R._safe_name(n) or "첨부"
     base, ext = os.path.splitext(n)
     i, out = 1, n
     while os.path.exists(os.path.join(d, out)):
@@ -250,10 +279,7 @@ def mail_ingest(mst, m):
             if main_key:                    # 같은 장부의 다른 형식 → 대조용
                 rest.append((name, data))
                 continue
-            n, new = _safe_name(name, data)
-            if new:
-                with open(os.path.join(R.UPLOADS, n), "wb") as f:
-                    f.write(data)
+            n, new = _store_attachment(mst, name, data)
             wp, period, key = _after_saved(mst, n, m.from_name)
             if wp:
                 entry = mst.data["mails"][-1]
@@ -262,11 +288,12 @@ def mail_ingest(mst, m):
                 main_key = key
             else:                           # 국민연금 고지서 등: 급여대장이 아님 → 목록에서 빼고 보관
                 mst.data["mails"].pop()
-                mst.data["uploads"].remove(n)
-                with open(os.path.join(R.UPLOADS, n), "rb") as f:
-                    raw = f.read()
-                os.remove(os.path.join(R.UPLOADS, n))
-                _keep_aside(n, raw)
+                if new:
+                    mst.data["uploads"].remove(n)
+                    mst.data["upload_sha"].pop(n)
+                    os.remove(os.path.join(R.UPLOADS, n))
+                    R.load_all()
+                _keep_aside(n, data)
                 other.append(n)
         for name, data in rest:
             p = _keep_aside(os.path.basename(name), data)
@@ -346,11 +373,11 @@ def misplaced(mst, wp, period):
     """읽은 파일을 이 회사·어느 달에 둘지 못 정하면 그 이유. 직원은 읽었어도 회사 이름·귀속월이 파일에 없으면 짐작하지 않는다."""
     co = mst.profile.get("company")
     if not wp:
-        return "급여대장으로 읽지 못했어요"
+        return "직원과 한 회사의 귀속월을 확인하지 못했어요"
+    if not period or period == "미상":
+        return "직원은 읽었는데 파일에 귀속월이 없어 어느 달 것인지 정하지 못했어요"
     if not co:
         return ""
-    if not period:
-        return "직원은 읽었는데 파일에 귀속월이 없어 어느 달 것인지 정하지 못했어요"
     if wp != co:
         return f"직원은 읽었는데 파일의 회사 이름(‘{wp}’)이 {co}와 달라 그대로 두었어요"
     return ""
@@ -1333,7 +1360,7 @@ def _upload_found(mst, wp, period, name):
     if not wp:
         if mst.data["mails"] and mst.data["mails"][-1].get("file") == name:
             mst.data["mails"].pop()
-        mst.say(f"‘{name}’에서 직원을 찾지 못했어요. 다른 파일(엑셀 원본이 가장 잘 읽혀요)을 올려 주세요.",
+        mst.say(f"‘{name}’에서 직원과 회사·귀속월을 함께 확인하지 못했어요. 회사와 귀속월이 한 가지인 급여대장을 올려 주세요.",
                 [chip("시연 파일로 해 보기", "upload_demo"), chip("메일 연결로 바꿀래요", "way_mail")], kind="upload")
         return
     P["company"] = wp
@@ -1744,8 +1771,10 @@ def upload():
             if not name.lower().endswith(R.SUPPORTED):
                 bad.append(name)
                 continue
-            os.makedirs(R.UPLOADS, exist_ok=True)
-            f.save(os.path.join(R.UPLOADS, name))
+            name, new = _store_attachment(mst, name, f.read())
+            if not new and any(x["file"] == name for x in mst.data["mails"]):
+                mst.say(f"‘{name}’은 이미 받은 파일이에요. 한 번만 반영했어요.")
+                continue
             mst.me(f"(파일 올림) {name}")
             wp, period, _ = _after_saved(mst, name, UPLOAD_SENDER)
             got.append((wp, period, name))
@@ -1758,7 +1787,7 @@ def upload():
             hit = [g for g in got if g[0]]
             for wp, period, name in got:
                 if not wp and hit:
-                    mst.say(f"‘{name}’에서는 직원을 찾지 못했어요. 나머지 파일로 이어갈게요.")
+                    mst.say(f"‘{name}’에서는 직원과 회사·귀속월을 함께 확인하지 못했어요. 나머지 파일로 이어갈게요.")
             wp, period, name = max(hit, key=lambda g: g[1]) if hit else got[-1]
             _upload_found(mst, wp, period, name)
         mst.save()
@@ -1772,8 +1801,10 @@ def upload():
         if not name.lower().endswith(R.SUPPORTED):
             mst.say(f"‘{name}’은(는) 읽을 수 없는 형식이에요. 엑셀·csv·pdf·한글·워드·사진(스캔)만 돼요.")
             continue
-        os.makedirs(R.UPLOADS, exist_ok=True)
-        f.save(os.path.join(R.UPLOADS, name))
+        name, new = _store_attachment(mst, name, f.read())
+        if not new and any(x["file"] == name for x in mst.data["mails"]):
+            mst.say(f"‘{name}’은 이미 받은 파일이에요. 한 번만 반영했어요.")
+            continue
         wp, period, _ = _after_saved(mst, name, "직접 올림")
         why = misplaced(mst, wp, period)
         if why:
@@ -2747,9 +2778,11 @@ def reset():
     wp = mst.profile.get("company")
     for name in mst.data["uploads"]:
         p = os.path.join(R.UPLOADS, name)
-        if os.path.exists(p):
+        if _mobile_owned(mst, name):
             os.remove(p)
-    if wp:
+    # PC 자료함에 남은 회사의 검토·발송 이력은 유지한다.
+    shared = wp and any(os.path.isfile(R.STATE["paths"][k]) for k, r in R._co_records(wp, None))
+    if wp and not shared:
         st = R.STORE.data
         st["actions"] = [x for x in st["actions"] if (x.get("ctx") or {}).get("workplace") != wp]
         st["rules"] = [x for x in st["rules"] if x["params"].get("workplace") != wp]

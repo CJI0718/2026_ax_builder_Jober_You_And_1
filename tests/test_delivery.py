@@ -46,6 +46,66 @@ def payload(r):
             "contact_" + r.record_id: "person@example.test"}
 
 
+def test_mobile_reset_keeps_pc_files_actions_and_sent_history(company):
+    run, mobile, c, recs = company
+    path = next(Path(run.UPLOADS).glob("*.csv"))
+    raw = path.read_bytes()
+    c.post("/send", data=payload(recs[0]))
+    for _ in range(2):
+        assert c.post("/m/upload", data={"file": (io.BytesIO(raw), path.name)}).status_code == 302
+    assert not mobile.M().data["uploads"] and len(mobile.M().data["mails"]) == 1
+    assert c.post("/m/reset").status_code == 302
+    assert path.read_bytes() == raw and len(run.STATE["index"]) == 5
+    assert len(D.completed(run.read_log())) == 1
+
+
+def test_mobile_same_name_revision_retains_source_and_checks_before_replace(company):
+    run, mobile, c, recs = company
+    path = sorted((ROOT / "data" / "demo").glob("*.csv"))[1]
+    raw = path.read_bytes()
+    name = "수당.csv"
+
+    def post(data):
+        assert c.post("/m/upload", data={"file": (io.BytesIO(data), name)}).status_code == 302
+
+    post(raw)
+    post(raw)
+    assert len(mobile.M().data["mails"]) == 1
+    post(b"broken")
+    first = Path(run.UPLOADS) / name
+    assert first.read_bytes() == raw
+    changed = raw.replace("시간외수당".encode(), "연장수당".encode())
+    assert changed != raw
+    post(changed)
+    m = mobile.M().data["mails"][-1]
+    assert m["revision_of"] == name and m["file"] != name
+    assert not first.exists() and (Path(run.OUT) / "mobile" / "versions" / name).read_bytes() == raw
+    second = Path(run.UPLOADS) / m["file"]
+    assert second.read_bytes() == changed and len(run._co_records("데모카페", "2026-08")) == 5
+    # PC에서 같은 파일을 다시 교체했으면 초기화 대상에서 제외한다.
+    second.write_bytes(raw)
+    assert c.post("/m/reset").status_code == 302
+    assert second.read_bytes() == raw
+
+
+def test_mobile_does_not_merge_two_months_from_one_workbook(company):
+    import csv
+    run, mobile, c, _ = company
+    book = openpyxl.Workbook()
+    book.remove(book.active)
+    for path in sorted((ROOT / "data" / "demo").glob("*.csv"))[1:3]:
+        sheet = book.create_sheet()
+        for row in csv.reader(io.StringIO(path.read_text(encoding="utf-8-sig"))):
+            sheet.append(row)
+    data = io.BytesIO()
+    book.save(data)
+    data.seek(0)
+    assert c.post("/m/upload", data={"file": (data, "여러달.xlsx")}).status_code == 302
+    assert not mobile.M().data["mails"] and not mobile.M().data["scheduled"]
+    assert len(run.STATE["results"]["upload:여러달.xlsx"].records) == 10
+    assert "PC 화면" in mobile.M().data["messages"][-1]["text"]
+
+
 def test_single_click_duplicate_post_and_updated_statement(company):
     run, mobile, c, recs = company
     r = recs[0]
