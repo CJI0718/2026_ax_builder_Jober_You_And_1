@@ -22,7 +22,9 @@ from pt import prepare, require
 
 def check_archive(c, index):
     save = c.post("/save")
-    require(save.status_code == 303 and c.get(save.location).status_code == 200, "저장 결과 보기")
+    require(save.status_code == 303, "전체 저장")
+    saved = c.get(save.location)
+    require(saved.status_code == 200 and "8건의 이름·지급일·금액이 겹쳐요" in saved.text, "저장 결과와 중복 안내")
     response = c.get(save.location + "/download")
     require(response.status_code == 200 and response.mimetype == "application/zip", "급여 ZIP 다운로드")
     with ZipFile(BytesIO(response.data)) as z:

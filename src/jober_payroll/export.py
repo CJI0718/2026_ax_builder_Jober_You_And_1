@@ -265,6 +265,7 @@ def _write_results(results, base, settings_for):
 def save_batch(results, out_root, settings_for=None):
     """웹 저장본. 이 요청에서 만든 파일만 묶고, 모두 성공했을 때 내려받을 수 있게 한다."""
     import tempfile
+    from .comparison import repeated_rows
     parent = Path(out_root).resolve() / "결과"
     parent.mkdir(parents=True, exist_ok=True)
     now = dt.datetime.now()
@@ -283,6 +284,7 @@ def save_batch(results, out_root, settings_for=None):
                     archive.write(path, path.relative_to(root).as_posix())
         summary["groups"] = len({f["rel"] for f in summary["folders"]})
         summary["count"] = sum(f["n"] for f in summary["folders"])
+        summary["repeated"] = len(repeated_rows(r for res in results for r in res.records))
         summary["size"] = (root / "결과.zip").stat().st_size
         (root / "저장내역.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         root.rename(parent / batch)

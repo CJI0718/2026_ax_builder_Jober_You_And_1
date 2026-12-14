@@ -68,6 +68,20 @@ def _groups(records):
     return out
 
 
+def repeated_rows(records):
+    """중복으로 발송할 수 있는 행의 양쪽을 표시한다. 이름이나 총액만으로 합치지 않는다."""
+    from itertools import combinations
+    from .schema import Status
+    repeated = set()
+    for key, rows in _groups(r for r in records if r.status != Status.EXCLUDED).items():
+        if not all(key) or len(rows) < 2:
+            continue
+        for a, b in combinations(rows, 2):
+            if identity(a, b) != "different" and not difference(a, b):
+                repeated.update((a.record_id, b.record_id))
+    return repeated
+
+
 def compare(left, right):
     """행 순서와 무관한 전체 장부 대조. 이름만 있는 출력본은 복수 행의 금액 대조 후보로만 남긴다."""
     if not left or not right:

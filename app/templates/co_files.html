@@ -9,18 +9,33 @@
       <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" multiple hidden>
     </form>
 </div>
-<section class="file-progress {{ 'review' if s.hold or locked }}">
+<section class="file-progress {{ 'review' if s.hold or locked or s.repeated }}">
   <div>
     <div class="eyebrow" role="status">{{ msg or ('급여대장 ' ~ rows|length ~ '개') }}</div>
     <h2>급여 내역 {{ s.n }}건 중 {{ s.ok|length }}건 확정</h2>
     <div>확인 필요 {{ s.hold|length }}건 · 대상 제외 {{ s.ex|length }}건 · 새로 발송 가능 {{ ready }}건</div>
   </div>
-  {% if locked %}<a class="btn" href="{{ url_for('co_home', wp=wp, period=period) }}#draft">확정본 확인하기 →</a>
+  {% if s.repeated %}<a class="btn" href="#overlap">중복 내역 대조하기 ↓</a>
+  {% elif locked %}<a class="btn" href="{{ url_for('co_home', wp=wp, period=period) }}#draft">확정본 확인하기 →</a>
   {% elif s.hold %}<a class="btn" href="{{ url_for('co_check', wp=wp, period=period) }}">확인할 내용 보기 →</a>
   {% elif ready %}<a class="btn" href="{{ url_for('co_send', wp=wp, period=period) }}">명세서 확인하고 보내기 →</a>
   {% elif s.ok %}<a class="btn" href="{{ url_for('sent', wp=wp, period=period) }}">발송 이력 보기 →</a>
   {% else %}<a class="btn" href="{{ url_for('co_check', wp=wp, period=period) }}">대상 구분 확인 →</a>{% endif %}
 </section>
+{% if s.repeated %}
+<section id="overlap" class="flash hold" role="status">
+  <b>중복 가능성이 있는 {{ s.repeated }}건의 발송을 멈췄어요.</b>
+  <div>같은 파일의 출력본이면 하나만 남겨 주세요. 다른 직원이면 생년월일이나 사번을 구분한 파일로 교체해 주세요.</div>
+  <details><summary>겹치는 행과 원본 파일 보기</summary>
+    {% for x in rows if x.repeated %}
+    <p><b>{{ x.res.file }}</b></p>
+    {% for r in x.res.records if r.workplace == wp and (r.period or '미상') == period and repeated(r) %}
+      <div><a href="{{ url_for('review_view', rid=r.record_id) }}">{{ r.employee.name }} · {{ r.employee.birth or r.employee.emp_no or '식별 정보 없음' }} · {{ r.net.value|won }}원 · 원본 보기 →</a></div>
+    {% endfor %}
+    {% endfor %}
+  </details>
+</section>
+{% endif %}
 <section class="source-files">
   {% for x in rows %}{% set res = x.res %}
   <div class="filecard">
@@ -30,6 +45,7 @@
         <div class="muted">{{ res.kind|upper }} · {{ x.layouts|join(', ') }} · 이 회사 {{ x.n }}건{% if x.others %} · 다른 회사 {{ x.others }}곳 포함{% endif %}{% if x.sample %} · 시험 데이터{% endif %}</div>
       </div>
       <div>
+        {% if x.repeated %}<span class="badge b-보류">중복 확인 {{ x.repeated }}건</span>{% endif %}
         {% if x.draft %}<span class="badge b-보류">세무사 확인 요청 문구 있음 — 발송 잠김</span>
         {% elif x.final %}<span class="badge b-확정">확정본으로 확인함 ({{ x.final.by }})</span>
         {% elif res.errors %}<span class="badge b-보류">일부 시트 확인 필요</span>

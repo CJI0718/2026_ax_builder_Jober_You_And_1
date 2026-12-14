@@ -6,14 +6,22 @@
 {% set history = url_for('sent', wp=wp, period=period) %}
 {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
 <div class="page-context"><span>{{ wp }}</span><span>{{ (period ~ ' 귀속') if period != '미상' else '귀속월 확인 필요' }}</span></div>
-<section class="pay-summary {{ 'needs-review' if todos or locked else 'complete' if not ready else '' }}">
+<section class="pay-summary {{ 'needs-review' if todos or locked or s.repeated else 'complete' if not ready else '' }}">
   <div>
+    {% if s.repeated %}
+    <div class="eyebrow">실지급 합계 · 중복 확인 후 표시</div>
+    <h1>급여 내역 대조 필요</h1>
+    <div>이름과 지급일, 항목별 금액이 겹치는 {{ s.repeated }}건은 발송을 보류했어요.</div>
+    {% else %}
     <div class="eyebrow">실지급액 {{ '부분 합계' if s.missing else '합계' }} · 명세서 대상 {{ s.n - s.ex|length }}명</div>
     <h1>{{ s.net|won if s.missing < s.n - s.ex|length else '—' }}{% if s.missing < s.n - s.ex|length %}<small>원</small>{% endif %}</h1>
     <div>지급일 {{ s.dates|join(', ') or '확인 필요' }}{% if s.missing %} · 금액 미확인 {{ s.missing }}명 제외{% elif s.hold %} · 확인 중인 금액 포함{% endif %}</div>
+    {% endif %}
   </div>
   <div class="pay-action">
-    {% if locked %}<h2>발송 전에 확정본인지 확인해 주세요</h2>
+    {% if s.repeated %}<h2>같은 내역을 두 번 더하지 않도록 급여대장을 확인해 주세요.</h2>
+      <a class="btn" href="{{ url_for('co_files', wp=wp, period=period) }}">자료함에서 대조하기 →</a>
+    {% elif locked %}<h2>발송 전에 확정본인지 확인해 주세요</h2>
       <a class="btn" href="#draft">자료 확인하기 →</a>
     {% elif s.hold %}<h2>{{ s.hold|length }}명의 급여에 확인할 내용이 있어요</h2>
       <a class="btn" href="#tasks">확인할 항목 {{ todos|length }}가지 보기 ↓</a>
@@ -51,7 +59,7 @@
   <div class="head-row"><h2>{{ '확인할 항목' if todos else '검토 결과' }}</h2>
     <a href="{{ check }}">직원별 원본 대조 →</a>
   </div>
-  {% if not todos and not locked %}<p class="muted">명세서 발송을 위해 추가로 확인할 내용이 없어요.</p>{% endif %}
+  {% if not todos and not locked and not s.repeated %}<p class="muted">명세서 발송을 위해 추가로 확인할 내용이 없어요.</p>{% endif %}
   {% for t in todos %}
     {% set people = t.records.values()|list %}
     <div class="topic-row">

@@ -10,6 +10,7 @@
   </div>
   <a class="btn" href="{{ url_for('saved_zip', batch=batch) }}">ZIP 내려받기 <span>{{ (s.size / 1024)|round(0, 'ceil')|int }} KB</span></a>
 </section>
+{% if s.repeated %}<p class="flash hold">원본별로 저장한 내역 중 {{ s.repeated }}건의 이름·지급일·금액이 겹쳐요. 합산하거나 직원에게 전달하기 전에 자료함에서 중복 여부를 확인해 주세요.</p>{% endif %}
 {% if s.count > s.pdf + s.html_fallback %}
 <p class="flash hold">보류·제외 {{ s.count - s.pdf - s.html_fallback }}건은 명세서를 발급하지 않았어요. 엑셀의 ‘확인필요’ 시트에서 이유를 확인하세요.</p>
 {% endif %}

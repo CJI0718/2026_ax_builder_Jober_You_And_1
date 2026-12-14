@@ -65,7 +65,7 @@ function confirmSend() {
 {% for r in recs %}
 <tr class="st-{{ r.status.value }}">
   {% set v = version(r) %}
-  <td><input type="hidden" name="version_{{ r.record_id }}" value="{{ v }}"><input type="checkbox" class="pick" name="rid" value="{{ r.record_id }}" aria-label="{{ r.employee.name }} 선택" data-net="{{ r.net.value if r.net and r.net.value is not none else 0 }}" {% if locked or v in done or r.status.value != '확정' %}disabled{% endif %}>{% if v in done %}발송 완료{% elif locked %}잠김{% endif %}</td>
+  <td><input type="hidden" name="version_{{ r.record_id }}" value="{{ v }}"><input type="checkbox" class="pick" name="rid" value="{{ r.record_id }}" aria-label="{{ r.employee.name }} 선택" data-net="{{ r.net.value if r.net and r.net.value is not none else 0 }}" {% if locked or repeated(r) or v in done or r.status.value != '확정' %}disabled{% endif %}>{% if repeated(r) %}<a href="{{ url_for('co_files', wp=r.workplace, period=r.period) }}#overlap">중복 확인</a>{% elif v in done %}발송 완료{% elif locked %}잠김{% endif %}</td>
   <td><span class="badge b-{{ r.status.value }}">{{ r.status.value }}</span>{% if r.confirmed_by and r.confirmed_by != '자동' %}<div class="tag how">{{ r.confirmed_by }}</div>{% endif %}</td>
   <td><b>{{ r.employee.name }}</b>{% if r.section %}<div class="muted small">{{ r.section }}</div>{% endif %}
       {% if r.income_type.value != '근로소득' %}<div class="tag">{{ r.income_type.value }}</div>{% endif %}</td>

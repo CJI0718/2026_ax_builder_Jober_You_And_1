@@ -6,6 +6,11 @@
 .bundle-head .btn { padding: 16px 22px; }
 .bundle-head .btn span { margin-left: 8px; font-size: 13px; color: var(--lime); }
 .bundle-path { font-size: 14px; margin-bottom: 28px; }
+#overlap { scroll-margin-top: 150px; overflow-wrap: anywhere; }
+#overlap details { margin-top: 10px; }
+#overlap summary { cursor: pointer; font-weight: 700; }
+#overlap details p { margin: 12px 0 4px; }
+#overlap details a { display: inline-block; padding: 5px 0; }
 .bundle-item { border-top: 1px solid #e1e3e9; padding: 16px 0; }
 .bundle-item summary, .bundle-path summary { cursor: pointer; }
 .bundle-item[open] summary { margin-bottom: 12px; }

@@ -649,6 +649,16 @@ def company_recs(wp, period):
     return R._co_records(wp, period) if wp else []
 
 
+def _period_amount(s):
+    if s["repeated"]:
+        return "중복 확인 필요"
+    return "금액 확인" if s["missing"] else AS.won(s["net"]) + "원"
+
+
+def _compare_link(wp, period):
+    return {"href": url_for("co_files", wp=wp, period=period, _anchor="overlap"), "label": "자료함에서 대조하기"}
+
+
 def review_period(mst, wp, period, fresh_mail=True):
     """이번 달 상태를 보고 다음 말을 고른다: 전원 확정 → 예약, 아니면 질문."""
     recs = company_recs(wp, period)
@@ -661,6 +671,11 @@ def review_period(mst, wp, period, fresh_mail=True):
     hold = [r for _, r in recs if r.status == Status.REVIEW]
     ok = [r for _, r in recs if r.status == Status.CONFIRMED]
     ml = month_label(period)
+    if s["repeated"]:
+        mst.data["scheduled"].pop(period, None)
+        mst.say(f"{ml} 급여 내역 {s['repeated']}건이 겹쳐요. 중복 여부를 확인할 때까지 발송을 멈췄어요.",
+                link=_compare_link(wp, period))
+        return
     delegated = sorted({d.split(":", 1)[1].strip() for _, r in recs for d in r.delegated})
     if fresh_mail and delegated:
         mst.say("지난번에 정해 주신 규칙대로 처리했어요 — " + " / ".join(delegated[:3]) + (" 외" if len(delegated) > 3 else "") + ". 합계 검산은 이번 달에도 다시 했어요.")
@@ -902,6 +917,8 @@ def _recipients(mst, wp, period, only=None):
     reason = ""
     if not recs or (only is not None and people != set(only)):
         reason = "보낼 직원을 찾지 못했어요. 급여대장과 귀속월을 확인해 주세요."
+    elif any(R._repeated(r) for r in recs):
+        reason = "같은 급여 내역이 중복됐을 수 있어요. 자료함에서 원본을 대조해 주세요."
     elif len(people) != len(recs):
         reason = "같은 직원으로 보이는 행이 두 개 이상 있어요. PC 자료함에서 중복 파일이나 동명이인을 확인해 주세요."
     elif any(not delivery.roster_phone(r, mst.profile["roster"]) for r in recs):
@@ -973,6 +990,11 @@ def hero(mst, focus=None):
     locked = R._locked_files(R._co_files(wp, p))
     h = {"period": p, "year": p[:4], "label": month_label(p), "n": n, "amount": AS.won(s["net"]) + "원", "pay": pay,
          "wp": wp, "buttons": [], "focus": p != cur, "missing": s["missing"], "sent_n": sent_n}
+    if s["repeated"]:
+        h.update(tone="orange", repeated=True, amount=_period_amount(s), missing=0,
+                 state=f"급여 내역 {s['repeated']}건이 겹쳐요. 대조하기 전에는 보내지 않아요.",
+                 link=_compare_link(wp, p))
+        return h
     if sent and (sent_n == n or mst.data.get("corrections", {}).get(p)):
         h.update(tone="mint", state=f"명세서 {sent_n}명 발송 완료 · {sent['at'][5:10].replace('-', '/')}",
                  link={"href": url_for("mobile.employee_list", period=p), "label": "받은 알림톡 보기"})
@@ -1463,6 +1485,8 @@ def month_events(mst, p):
 
 def _month_status(mst, wp, p, summary, done):
     """PC·모바일을 합쳐 현재 명세서가 실제로 발송 처리된 인원만 센다."""
+    if summary["repeated"]:
+        return "중복 확인", False
     n = len(summary["ok"]) + len(summary["hold"])
     count = sum(delivery.version(r) in done for r in summary["ok"])
     if mst.data.get("corrections", {}).get(p):
@@ -1498,7 +1522,7 @@ def blocks(mst):
         disp = sum(1 for d in mst.data["disputes"] if d["period"] == p and d["status"] != "정정 완료")
         if disp:
             state += f" · 이의 {disp}"
-        out.append({"period": p, "year": p[:4], "label": month_label(p), "amount": AS.won(s["net"]) + "원" if not s["missing"] else "금액 확인",
+        out.append({"period": p, "year": p[:4], "label": month_label(p), "amount": _period_amount(s),
                     "state": state, "color": COLORS[i % 5] if sent else "#fff", "dashed": not sent})
     return out
 
@@ -1780,7 +1804,7 @@ def month(period):
                      "disp": sum(1 for d in mst.data["disputes"] if d["rid"] == r.record_id and d["status"] != "정정 완료")})
     b = next((x for x in blocks(mst) if x["period"] == period), None)
     return render_template("mobile_month.html", m=mst.data, period=period, label=month_label(period), s=s, rows=rows,
-                           b=b, events=month_events(mst, period), amount=AS.won(s["net"]) + "원", wp=wp)
+                           b=b, events=month_events(mst, period), amount=_period_amount(s), wp=wp)
 
 
 @bp.route("/m/archive")
@@ -1797,7 +1821,7 @@ def archive():
         s = R._summary(company_recs(wp, p))
         files = [x for x in mst.data["mails"] if x["period"] == p and x["company"] == wp]
         sent = mst.data["sent"].get(p)
-        f = {"period": p, "label": month_label(p), "amount": AS.won(s["net"]) + "원" if not s["missing"] else "금액 확인", "n": len(s["ok"]) + len(s["hold"]),
+        f = {"period": p, "label": month_label(p), "amount": _period_amount(s), "n": len(s["ok"]) + len(s["hold"]), "repeated": s["repeated"],
              "sent": sent, "files": files, "disp": [d for d in mst.data["disputes"] if d["period"] == p],
              "alerts": mst.data.get("alerts", {}).get(p, {}).get("items", []),
              "state": _month_status(mst, wp, p, s, done)[0]}
@@ -2226,6 +2250,7 @@ def confirm(period):
     pending = [r for r in recs if delivery.version(r) not in done]
     pending_net = sum((r.net.value for r in pending if r.net and r.net.value is not None), Decimal(0))
     return render_template("mobile_confirm.html", people=people, rules=rules, month=month_label(period), period=period, corr=corr,
+                           overlap=_compare_link(wp, period) if s["repeated"] else None,
                            pending_n=len(pending), pending_net=AS.won(pending_net),
                            total=AS.won(s["net"]), missing=s["missing"], pay=", ".join(s["dates"]) or "—", can=can, files=files, title="발송 대상 확인", already=already,
                            won=lambda v: AS.won(Decimal(v)) + "원" if v not in (None, "") else "없음",
@@ -2246,7 +2271,8 @@ def _sendable(wp, p):
     """멈춘 달이라도 전원 확정·잠금 없음이면 말로 보낼 수 있다."""
     recs = company_recs(wp, p)
     return (any(r.status == Status.CONFIRMED for _, r in recs)
-            and not any(r.status == Status.REVIEW for _, r in recs) and not R._locked_files(R._co_files(wp, p)))
+            and not any(r.status == Status.REVIEW or R._repeated(r) for _, r in recs)
+            and not R._locked_files(R._co_files(wp, p)))
 
 
 def _intent(mst, it):
@@ -2592,6 +2618,10 @@ def handle(mst, a, g):
         s = R._summary(recs)
         sent = mst.data["sent"].get(p)
         disp = [d for d in mst.data["disputes"] if d["period"] == p]
+        if s["repeated"]:
+            mst.say(f"{month_label(p)} 급여 내역 {s['repeated']}건이 겹쳐서 합계를 표시하지 않았어요.",
+                    link=_compare_link(wp, p))
+            return
         mst.say(f"{p[:4]}년 {month_label(p)} — 실지급 {AS.won(s['net'])}원 · 직원 {s['n'] - len(s['ex'])}명\n"
                 + (f"발송 {sent['at'][:16].replace('T', ' ')} · {sent['n']}명" if sent else "아직 안 보냈어요")
                 + (f"\n이의제기 {len(disp)}건" if disp else ""),

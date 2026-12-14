@@ -243,7 +243,12 @@ def check(browser, base, shots, pt=False, story=False):
         page.locator(".vals details.edit summary").first.click()
         snap("pt-office-edit")
         page.goto(base + "/admin")
-        page.locator(".client-row").filter(has_text="말랑솔분식").first.locator('a[href$="/files"]').click()
+        pair = page.locator(".client-row").filter(has_text="말랑솔분식").first
+        assert "중복 내역 대조 · 8건" in pair.inner_text()
+        pair.get_by_role("link", name="대조하기").click()
+        page.locator("#overlap summary").click()
+        assert page.locator("#overlap a").count() == 8
+        snap("pt-overlap")
         form = page.locator(".pair-form")
         form.scroll_into_view_if_needed()
         assert "4명의 생년월일이나 사번" in page.locator(".ledger").inner_text()
@@ -254,6 +259,7 @@ def check(browser, base, shots, pt=False, story=False):
         click("PDF 별도 보관하기")
         assert page.locator(".pair-form").count() == 0
         assert "별도로 보관" in page.locator(".file-progress").inner_text()
+        assert "새로 발송 가능 4건" in page.locator(".file-progress").inner_text()
         snap("pt-pair-done")
     if errors:
         raise AssertionError(errors)

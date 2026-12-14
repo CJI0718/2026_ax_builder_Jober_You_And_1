@@ -4,6 +4,7 @@
 <h1>명세서·발송 <span class="muted small">{{ wp }} · {{ period }}</span></h1>
 <p class="muted">확정한 명세서만 보낼 수 있어요. 받는 곳을 비우면 가상 연락처로 시연하고, 이력에는 일부만 표시해요. 실제 전송은 없어요.</p>
 {% if msg %}<div role="status" class="flash {{ 'hold' if request.args.get('blocked', '0') != '0' else 'ok' }}">{{ msg }}</div>{% endif %}
+{% if s.repeated %}<div class="flash hold">급여 내역 {{ s.repeated }}건이 겹쳐서 해당 행은 발송할 수 없어요. <a href="{{ url_for('co_files', wp=wp, period=period) }}#overlap">자료함에서 대조하기 →</a></div>{% endif %}
 {% if locked %}<div class="flash hold"><b>발송 잠김</b> — 받은 급여대장에 세무사 확인 요청 문구가 있어요. 확정본인지 먼저 확인해 주세요. <a href="{{ url_for('co_home', wp=wp, period=period) }}">홈에서 확인하기</a></div>{% endif %}
 
 <form action="{{ url_for('send') }}" method="post" onsubmit="return confirmSend()">
@@ -59,7 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
   <td><input type="hidden" name="version_{{ r.record_id }}" value="{{ version(r) }}"><input type="checkbox" class="pick" name="rid" value="{{ r.record_id }}" aria-label="{{ r.employee.name }} 고르기" data-net="{{ r.net.value if r.net and r.net.value is not none else 0 }}" {% if not x.can %}disabled{% endif %}></td>
   <td><b>{{ r.employee.name }}</b> <span class="small muted">{{ r.employee.birth or '' }}{% if r.section %} · {{ r.section }}{% endif %}</span></td>
   <td class="r">{{ r.net.value|won if r.net else '—' }}</td>
-  <td>{% if x.sent %}<span class="badge b-확정">발송 완료</span>{% elif x.can %}<span class="badge b-확정">보낼 수 있음</span>{% elif x.locked and r.status.value == '확정' %}<span class="badge b-보류">잠김 (확정본 확인 전)</span>{% else %}<span class="badge b-보류">확인 필요</span>{% endif %}
+  <td>{% if repeated(r) %}<span class="badge b-보류">중복 확인</span>{% elif x.sent %}<span class="badge b-확정">발송 완료</span>{% elif x.can %}<span class="badge b-확정">보낼 수 있음</span>{% elif x.locked and r.status.value == '확정' %}<span class="badge b-보류">잠김 (확정본 확인 전)</span>{% else %}<span class="badge b-보류">확인 필요</span>{% endif %}
     {% set ins_bad = r.audits|selectattr('state', 'equalto', '확인 필요')|selectattr('layer', 'in', ['공제검산', '유형신호', '법정하한', '고지대조'])|list %}
     {% if ins_bad %}<div><a class="au au-확인필요" href="{{ url_for('co_insurance', wp=wp, period=period) }}" title="{% for a in ins_bad %}{{ a.name }}: {{ a.detail }}&#10;{% endfor %}">4대보험 확인 {{ ins_bad|length }}</a> <span class="small muted">발송은 막지 않아요</span></div>{% endif %}</td>
   <td class="small muted">{% if x.sent %}{{ x.sent.contact }}{% elif x.can %}<input class="recipient" name="contact_{{ r.record_id }}" aria-label="{{ r.employee.name }} 받는 곳" data-phone="{{ demo_target(r, channels[0]) }}" data-email="{{ demo_target(r, '이메일') }}" autocomplete="off" maxlength="120">{% else %}확정 후 선택{% endif %}</td>

@@ -12,7 +12,7 @@
 <details class="afold{% if ye %} ye{% endif %}">
   <summary><b>{{ f.period[:4] if ye else '' }}{{ ' ' if ye else '' }}{{ f.label }}</b><span>{{ f.state }}{% if f.disp %} · 이의 {{ f.disp|length }}{% endif %}{% if f.alerts %} · 특이점 {{ f.alerts|length }}{% endif %}</span></summary>
   <div class="afold-body">
-    <div><b>실지급 {{ f.amount }}</b> · {{ f.n }}명</div>
+    <div><b>실지급 {{ f.amount }}</b> · {{ f.n }}{{ '건' if f.repeated else '명' }}</div>
     {% for x in f.files %}<div>📥 {{ x.at[5:10]|replace('-', '/') }} {{ x.from }} · {{ x.file }}</div>{% else %}<div class="muted">📥 받은 기록 없음 (PC에서 올린 파일)</div>{% endfor %}
     {% if f.sent %}<div>📤 {{ f.sent.at[5:10]|replace('-', '/') }} 명세서 {{ f.sent.n }}명 알림톡 (모의) · <a href="{{ url_for('mobile.employee_list', period=f.period) }}">받은 알림톡</a></div>{% endif %}
     {% for d in f.disp %}<div>💬 이의제기 #{{ d.no }} {{ d.name }} · {{ d.status }}</div>{% endfor %}

@@ -90,6 +90,14 @@ def test_uploaded_statement_pair_requires_current_review_then_archives_pdf(compa
     path = "/file/upload:" + pdf.name
     page = c.get(path)
     assert "4명의 생년월일이나 사번" in page.text
+    co_path = "/c/말랑솔분식/2026-11/"
+    assert "중복 확인 후 표시" in c.get(co_path).text
+    assert "급여 내역 8건이 겹쳐서" in c.get(co_path + "send").text
+    both = run._co_records("말랑솔분식", "2026-11")
+    assert len(both) == 8 and all(run._repeated(r) for _, r in both)
+    r = next(r for k, r in both if r.status == Status.CONFIRMED)
+    c.post("/send", data=payload(r))
+    assert not D.completed(run.read_log()) and "중복 확인" in run.read_log()[-1]["result"]
     token = re.search(r'name="revision" value="([a-f0-9]+)"', page.text)[1]
     url = path + "/use-original"
     data = dict(revision=token, identity="checked")
@@ -104,6 +112,25 @@ def test_uploaded_statement_pair_requires_current_review_then_archives_pdf(compa
     assert not source.exists() and archived.read_bytes() == pdf.read_bytes()
     assert (Path(run.UPLOADS) / xlsx.name).read_bytes() == xlsx.read_bytes()
     assert "식별 정보 직접 대조 4명" in run.STORE.read_log()[-1]["reason"]
+    assert "중복 확인 후 표시" not in c.get(co_path).text
+    assert "4명에게 명세서를 보낼 수 있어요" in c.get(co_path).text
+
+
+def test_mobile_duplicate_rows_pause_month_until_only_one_source_remains(company):
+    run, mobile, c, recs = company
+    raw = next(Path(run.UPLOADS).glob("*.csv")).read_bytes()
+    c.post("/upload", data={"file": (io.BytesIO(raw), "추가.csv")})
+    assert len(run._co_records("데모카페", "2026-07")) == 10
+    assert "중복 내역 대조" in c.get("/admin").text
+    for path in ["/m", "/m/archive", "/m/month/2026-07", "/m/confirm/2026-07"]:
+        page = c.get(path)
+        assert page.status_code == 200 and "중복 확인" in page.text
+        assert "15,736,064" not in page.text
+    c.post("/m/confirm/2026-07", data={"do": "now"})
+    assert not run.read_log()
+    assert c.post("/file/upload:추가.csv/remove").status_code == 302
+    assert "7,868,032" in c.get("/m").text
+    assert mobile.mock_send(mobile.M(), "데모카페", "2026-07") == 5
 
 
 def test_mobile_same_name_revision_retains_source_and_checks_before_replace(company):

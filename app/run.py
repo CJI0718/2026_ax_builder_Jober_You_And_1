@@ -38,6 +38,7 @@ import worklist  # noqa: E402
 
 from jober_payroll import offices as OF  # noqa: E402
 from jober_payroll import delivery  # noqa: E402
+from jober_payroll.comparison import repeated_rows  # noqa: E402
 from jober_payroll import review as RV  # noqa: E402
 from jober_payroll import suggest as SG  # noqa: E402
 from jober_payroll.headers import norm as hnorm  # noqa: E402
@@ -64,6 +65,7 @@ app.jinja_env.globals["describe"] = RV.describe
 app.jinja_env.globals["version"] = delivery.version
 app.jinja_env.globals["reading"] = worklist.reading
 app.jinja_env.globals["demo_target"] = delivery.target
+app.jinja_env.globals["repeated"] = lambda rec: _repeated(rec)
 from jober_payroll.audit import worst as _audit_worst  # noqa: E402 — docs/20 공제 검산 배지
 app.jinja_env.globals["audit_worst"] = _audit_worst
 
@@ -105,6 +107,7 @@ def load_all(prepared=None):
     finish(list(results.values()), STORE)
     STATE["results"], STATE["paths"] = results, paths
     STATE["index"] = {r.record_id: (k, r) for k, res in results.items() for r in res.records}
+    STATE["repeated"] = repeated_rows(r for res in results.values() for r in res.records)
     STATE["processed_at"] = dt.datetime.now().strftime("%H:%M:%S")
 
 
@@ -249,6 +252,10 @@ def _locked_files(keys):
     return [k for k in keys if RV.draft_open(STATE["results"][k], STORE)]
 
 
+def _repeated(rec):
+    return rec.record_id in STATE.get("repeated", ())
+
+
 def _co_render(tpl, wp, period, **kw):
     """회사 화면 공통: 쿠키에 현재 회사·귀속월을 기억한다 (시제품 — 로그인 대신)."""
     from flask import make_response
@@ -275,7 +282,8 @@ def _summary(recs):
     net = sum((r.net.value for r in ok + hold if r.net and r.net.value is not None), Decimal(0))
     dates = sorted({r.pay_date for _, r in recs if r.pay_date and r.status != Status.EXCLUDED})
     missing = sum(1 for r in ok + hold if not r.net or r.net.value is None)
-    return {"n": len(recs), "hold": hold, "ok": ok, "ex": ex, "net": net, "dates": dates, "missing": missing}
+    return {"n": len(recs), "hold": hold, "ok": ok, "ex": ex, "net": net, "dates": dates, "missing": missing,
+            "repeated": sum(_repeated(r) for _, r in recs)}
 
 
 def _co_sent(wp, period):
@@ -320,7 +328,7 @@ def co_home(wp, period):
     done = delivery.completed(sent)
     sent_ok = {delivery.version(r) for r in s["ok"] if delivery.version(r) in done}
     ready = [r for k, r in recs if r.status == Status.CONFIRMED
-             and k not in {key for key, _ in locked} and delivery.version(r) not in done]
+             and not _repeated(r) and k not in {key for key, _ in locked} and delivery.version(r) not in done]
     ledgers = {k: v for k, v in RV.same_ledger(STATE["results"]).items() if k in keys}
     office = sum(g["count"] for g in todos if g["owner"] == RV.OWNER_OFFICE)
     # 보험료 확인은 발송 잠금과 별도로 요약한다.
@@ -372,12 +380,13 @@ def co_files(wp, period):
     done = delivery.completed(_co_sent(wp, period))
     locked = set(_locked_files(keys))
     ready = {delivery.version(r) for key, r in recs if r.status == Status.CONFIRMED
-             and key not in locked and delivery.version(r) not in done}
+             and not _repeated(r) and key not in locked and delivery.version(r) not in done}
     rows = []
     for k in keys:
         res = STATE["results"][k]
         mine = [r for r in res.records if r.workplace == wp and _pkey(r) == period]
         rows.append({"key": k, "res": res, "n": len(mine), "others": len({r.workplace for r in res.records} - {wp}),
+                     "repeated": sum(_repeated(r) for r in mine),
                      "layouts": sorted({r.layout for r in mine}), "draft": RV.draft_open(res, STORE),
                      "hold": sum(r.status == Status.REVIEW for r in mine),
                      "verified": sum(len(r.checks) >= 3 and all(c.ok for c in r.checks) for r in mine),
@@ -498,7 +507,7 @@ def co_send(wp, period):
             continue
         previous = done.get(delivery.version(r))
         rows.append({"r": r, "locked": k in locked_keys, "sent": previous,
-                     "can": r.status == Status.CONFIRMED and k not in locked_keys and not previous})
+                     "can": r.status == Status.CONFIRMED and k not in locked_keys and not previous and not _repeated(r)})
     rows.sort(key=lambda x: (not x["can"], x["r"].section or "", x["r"].employee.name))
     return _co_render("co_send.html", wp, period, rows=rows, s=_summary(recs), locked=bool(locked_keys),
                       channels=CHANNELS, sent=list(reversed(sent)), msg=request.args.get("msg"))
@@ -583,7 +592,7 @@ def dashboard():
     tot = {x: sum(r[x] for r in rows) for x in ("n", "확정", "보류", "제외")}
     allrecs = [r for res in STATE["results"].values() for r in res.records]
     log = read_log()
-    clients, counts = worklist.clients(STATE["results"], set(_locked_files(STATE["results"])), log)
+    clients, counts = worklist.clients(STATE["results"], set(_locked_files(STATE["results"])), log, STATE.get("repeated", ()))
     return render_template("dashboard.html", rows=rows, tot=tot, processed_at=STATE["processed_at"],
                            clients=clients, counts=counts, unread=_unread(),
                            nsent=len(delivery.completed(log)), how=_breakdown(allrecs), owners=_owners(allrecs))
@@ -928,6 +937,8 @@ def send():
             reason = ""
             if request.form.get("version_" + rid) != v:
                 reason = "화면을 연 뒤 명세서 변경"
+            elif _repeated(rec):
+                reason = "같은 급여 내역 중복 확인 필요"
             elif key in locked:
                 reason = "세무사 확정본 확인 전"
             elif rec.status != Status.CONFIRMED:

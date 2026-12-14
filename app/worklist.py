@@ -48,7 +48,7 @@ def topics(records):
                                                    -len(x["records"]), x["label"]))
 
 
-def clients(results, locked, log):
+def clients(results, locked, log, repeated=()):
     """세무대리인이 확인할 거래처를 먼저 정렬하고 발송과 보류를 따로 집계한다."""
     grouped = defaultdict(list)
     done = delivery.completed(log)
@@ -59,19 +59,20 @@ def clients(results, locked, log):
     for (wp, period), entries in grouped.items():
         held = [r for _, r in entries if r.status == Status.REVIEW]
         confirmed = [(k, r) for k, r in entries if r.status == Status.CONFIRMED]
-        versions = {delivery.version(r) for k, r in confirmed if k not in locked}
+        overlap = sum(r.record_id in repeated for _, r in entries)
+        versions = {delivery.version(r) for k, r in confirmed if k not in locked and r.record_id not in repeated}
         files = sorted({r.file for _, r in entries})
         groups = topics(held)
         office = [g for g in groups if g["owner"] == review.OWNER_OFFICE]
         focus = next(iter(office or groups), None)
         draft = any(key in locked for key, _ in entries)
         ready = len(versions - done.keys())
-        sent = sum(delivery.version(r) in done for _, r in confirmed)
-        state = ("office" if office else "check" if held or draft else "ready" if ready
+        sent = len({delivery.version(r) for _, r in confirmed} & done.keys())
+        state = ("office" if office else "check" if held or draft or overlap else "ready" if ready
                  else "sent" if sent else "excluded")
         rows.append({"wp": wp, "period": period, "files": files, "n": len(entries),
                      "hold": len(held), "ready": ready, "sent": sent, "locked": draft,
-                     "office": len(office), "focus": focus, "state": state,
+                     "office": len(office), "focus": focus, "state": state, "repeated": overlap,
                      "ins": sum(any(a.state == "확인 필요" and a.layer in ("공제검산", "유형신호", "법정하한")
                                     for a in r.audits) for _, r in entries)})
     order = ["office", "check", "ready", "sent", "excluded"]
