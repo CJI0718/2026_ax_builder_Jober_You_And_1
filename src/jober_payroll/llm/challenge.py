@@ -1,7 +1,7 @@
-"""LLM 도전 세트: 규칙 엔진이 0명을 읽는 양식 + 정답 (docs/22).
+"""LLM 도전 세트: 일반 표 인식이 실패하거나 여러 줄을 놓친 양식 + 정답 (docs/22).
 
 카페소라결 원본 5명의 금액으로, 기존 규칙 엔진이 표를 찾지 못하는 배치를 만든다.
-정답은 원본 csv를 규칙 엔진으로 읽은 결과(전원 확정)다. 생성 직후 '규칙만으로 0명'인지 확인하고, 아니면 세트에서 뺀다.
+정답은 원본 csv를 규칙 엔진으로 읽은 결과(전원 확정)다. 모델 시험에서는 후속 패턴 규칙을 끈다.
 
 사용: python -m jober_payroll.llm.challenge [--label 메모] [--only C1,C3] [--no-cache]
 남는 것: loop/llm/challenge.jsonl (1줄 = 파일 1개 시도), loop/llm/RUNS.md 표, loop/llm/runs/ 시도 전체 기록
@@ -140,12 +140,18 @@ def run(label="", only=None):
         if trigger(extract_file(path)) is None and tag != "C5":
             print(f"{tag}: 규칙만으로 읽힘 → 도전 세트에서 뺌")
             continue
+        prev = os.environ.get("JOBER_LLM")
         os.environ["JOBER_LLM"] = "1"
         try:
             t0 = time.time()
-            res = _read(path)
+            from ..pipeline import process_file, finish
+            res = process_file(path, patterns=False)
+            finish([res])
         finally:
-            os.environ["JOBER_LLM"] = "0"
+            if prev is None:
+                os.environ.pop("JOBER_LLM", None)
+            else:
+                os.environ["JOBER_LLM"] = prev
         has_truth = tag != "C5"
         sc = score(res, tr if has_truth else {})
         llm = res.llm or {}

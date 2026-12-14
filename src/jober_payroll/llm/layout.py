@@ -38,7 +38,8 @@ ROLES = {"id": H.ID, "att": H.ATT, "pay": H.PAY, "ded": H.DED, "gross": H.GROSS,
 ID_STD = {"성명", "사번", "부서", "직위", "생년월일", "입사일", "퇴사일", "급여형태", "메모", "No"}
 TOTAL_STD = {H.GROSS: "지급총액", H.DEDTOT: "공제총액", H.NET: "실지급액"}
 MAX_BLOCK = 30
-SPEC_KEYS = ("views", "first_data_row", "block_height", "start_rows", "fields", "context")
+SPEC_KEYS = ("views", "first_data_row", "block_height", "start_rows", "fields", "context",
+             "last_data_row", "header_row", "header_rows")
 FIELD_KEYS = ("dr", "c", "part", "label", "role", "std")
 MONEY = ("pay", "ded", "gross", "dedtot", "net")
 SETTLE_STD = {"건강보험정산", "장기요양정산"}
@@ -92,6 +93,20 @@ def validate(spec: dict, views: dict) -> list[str]:
         errs.append("first_data_row: 1 이상 정수 (또는 start_rows)")
     elif vs and all(v in views and spec["first_data_row"] > views[v].nrows for v in vs):
         errs.append("first_data_row: 보기의 마지막 행을 넘음")
+    # 예전 도구 호출에 붙은 표 범위는 검증만 한다. last_data_row로 원본 뒷부분을 자르지 않는다.
+    if any(k in spec for k in ("header_row", "header_rows", "last_data_row")):
+        top = spec.get("first_data_row")
+        if len(vs) != 1 or vs[0] not in views or type(top) is not int:
+            errs.append("표 범위는 첫 직원 행을 지정한 단일 보기에서만 쓸 수 있음")
+        else:
+            rows = spec.get("header_rows", [])
+            if "header_row" in spec:
+                rows = [spec["header_row"]] + rows if isinstance(rows, list) else None
+            if not isinstance(rows, list) or any(type(x) is not int or not 1 <= x < top for x in rows):
+                errs.append("헤더 행은 첫 직원 행보다 앞이어야 함")
+            last = spec.get("last_data_row", views[vs[0]].nrows)
+            if type(last) is not int or not top <= last <= views[vs[0]].nrows:
+                errs.append("마지막 행이 보기 범위 밖임")
     if spec.get("context") is not None and (not isinstance(spec["context"], list)
                                              or not all(isinstance(t, str) for t in spec["context"])):
         errs.append("context: 제목·단위 글자 목록이 필요")
@@ -219,6 +234,8 @@ def flatten(g: Grid, spec: dict, vid: str | None = None) -> Grid:
     hdr = r
     for i, f in enumerate(fields, 1):
         out.cells[(hdr, i)] = Cell(f["_label"], _ctx_ref(g, f["label"]))
+        if f["c"] in g.hidden_cols:
+            out.hidden_cols.add(i)
     from ..context import find_unit
     unit, _ = find_unit([("제목", t) for t in ctx])
     out.unread = list(_earlier_rows(g, fields, first, spec["block_height"], unit))
@@ -353,11 +370,19 @@ def _ctx_ref(g, text):
     return SourceRef(g.file, sheet=g.sheet, raw_text=str(text)[:80])
 
 
-def apply(spec: dict, views: dict, year: int = 2026) -> Applied:
+def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
     """배치표를 적용해 레코드를 만든다 (판정 전). 형식 오류면 SpecError."""
     errs = validate(spec, views)
     if errs:
         raise SpecError("; ".join(errs))
+    proof = None
+    if not rule:
+        from ..patterns import refine
+        spec, proof = refine(spec, views)
+        if proof:
+            errs = validate(spec, views)
+            if errs:
+                raise SpecError("; ".join(errs))
     spec = {**spec, "fields": [dict(f) for f in spec["fields"]]}
     _unique_labels(spec["fields"])
     out = Applied()
@@ -381,8 +406,11 @@ def apply(spec: dict, views: dict, year: int = 2026) -> Applied:
             for rec in res.records:
                 if seen:
                     rec.questions.append(f"금액이 있는데 직원으로 읽지 않은 줄이 있음 ({', '.join(map(str, seen[:5]))}행) — 빠진 직원인지 확인")
-                rec.notes.append(f"LLM 배치표로 읽음 (보기 {vid}, 블록 {spec['block_height']}행) — 금액은 원본 셀 그대로")
-                rec.layout = f"LLM배치 {rec.layout}"
+                if proof:
+                    rec.notes.append(proof)
+                if not rule:
+                    rec.notes.append(f"LLM 배치표로 읽음 (보기 {vid}, 블록 {spec['block_height']}행) — 금액은 원본 셀 그대로")
+                rec.layout = rule or f"LLM배치 {rec.layout}"
             out.records.extend(res.records)
             out.skipped.extend(f"{vid}: {s}" for s in res.skipped)
             out.errors.extend(f"{vid}: {e}" for e in res.errors)

@@ -14,6 +14,7 @@ import re
 import time
 
 from ..std_items import ITEMS
+from ..patterns import legend
 from . import config, layout as L, views as V
 from .agent import Run
 
@@ -220,19 +221,6 @@ def label_of(g, top, h, dr, c, part=None, ex=()):
         if cc < c and isinstance(v, str) and v.strip() and not re.search(r"\d", v):
             return piece(v)
     return ""
-
-
-def legend(g) -> dict:
-    """표 밖 범례 줄 '코드 | 뜻' → {코드: 뜻}. 같은 코드에 뜻이 둘이면 쓰지 않는다."""
-    out, dup = {}, set()
-    for r in range(1, g.nrows + 1):
-        vals = g.row_values(r)
-        if len(vals) == 2 and all(isinstance(v, str) for _, v in vals):
-            code, mean = (v.strip() for _, v in vals)
-            if re.fullmatch(r"[A-Za-z][A-Za-z0-9_\-]{1,15}", code) and re.search(r"[가-힣]", mean) and len(mean) <= 20:
-                dup |= {code} if code in out else set()
-                out[code] = mean
-    return {k: v for k, v in out.items() if k not in dup}
 
 
 def _cname(key):

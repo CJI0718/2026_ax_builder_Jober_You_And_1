@@ -58,6 +58,10 @@ KINDS = [
          "원본의 인원과 누락된 행을 확인하고 직원마다 성명과 금액이 있는 파일을 다시 올려 주세요."),
     Kind("layout_verify", r"LLM 배치표로 읽은 표", OWNER_STAFF, "ack", "AI가 연결한 열 확인",
          "왼쪽 원본에서 직원, 지급·공제 항목과 합계의 열이 맞는지 확인해 주세요. 맞으면 대조한 근거를 남기세요."),
+    Kind("block_layout", r"여러 줄 급여대장 배치 확인", OWNER_STAFF, "ack", "직원별 여러 줄 대조",
+         "직원 한 명의 지급·공제와 실지급액이 어느 줄까지 이어지는지 원본과 나란히 확인하세요."),
+    Kind("layout_identity", r"새 양식에서 생년월일·사번", OWNER_STAFF, "identity", "직원 식별 정보",
+         "직원 명부에서 생년월일을 확인한 뒤 입력하세요. 이름만으로 다른 달의 기록과 연결하지 않아요."),
     Kind("dup_name", r"같은 이름이 둘", OWNER_STAFF, "identity", "동명이인 구분",
          "생년월일을 넣어 같은 이름의 직원을 구분하면 풀립니다."),
     Kind("weekly_hours", r"산정 시간\(주휴시간", OWNER_STAFF, "weekly_hours", "주휴 산정 시간",
@@ -379,6 +383,7 @@ def _apply_op(rec: PayrollRecord, a: dict) -> bool:
         rec.period, rec.period_source = args["value"], f"담당자 입력 ({tag})"
     elif op == "set_birth":
         rec.employee.birth = args["value"]
+        rec.questions = [q for q in rec.questions if not q.startswith("새 양식에서 생년월일·사번")]
     elif op == "set_att":
         unit = "원" if args["key"] == "시급" else ("일" if args["key"] == "근무일수" else "시간")
         rec.attendance[args["key"]] = Amount(Decimal(args["value"]), _human_ref(rec, by), unit=unit, note=tag)
@@ -744,7 +749,10 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
         extra = set()
         if hrow:
             # 2단 헤더는 윗줄(그룹)·아랫줄(항목) 위치가 표마다 달라 앞뒤 한 줄씩 보되, 비어 있지 않은 줄만
-            extra = {h for h in (hrow - 1, hrow, hrow + 1) if 0 < h < rmin and grid.row_values(h)}
+            header_end = hrow + 1
+            if rec.layout == "다단 급여대장":
+                header_end = hrow + max(rows) - rmin
+            extra = {h for h in range(hrow - 1, header_end + 1) if 0 < h < rmin and grid.row_values(h)}
         rset = sorted(rows | extra)
         cset = list(range(min(cols), max(cols) + 1))
     rec_rows = {r for (r, _), lab in hits.items()}

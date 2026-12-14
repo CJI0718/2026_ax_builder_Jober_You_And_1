@@ -19,10 +19,13 @@ SUPPORTED = (".xlsx", ".xlsm", ".csv", ".pdf", ".xls", ".docx", ".hwpx", ".hwp",
              ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
 
 
-def process_file(path: str, store=None) -> FileResult:
+def process_file(path: str, store=None, *, patterns=True) -> FileResult:
     """추출 → (ver1) 담당자 조치·위임 규칙 적용 → 검산·판정. 교차 대조·확인 처리는 finish()에서."""
     from .review import apply_pre, file_sha
     res = extract_file(path)
+    if patterns:
+        from .patterns import recover
+        recover(path, res)
     from .llm.config import enabled as _llm_on      # 탈부착 LLM 보조 (docs/22). 꺼져 있으면 아무것도 하지 않음
     if _llm_on():
         from .llm.assist import assist

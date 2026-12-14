@@ -32,6 +32,10 @@ def fingerprint(path: str) -> str:
                 if isinstance(v, str) and not re.fullmatch(r"[\d,.\-\s/:()]+", v):
                     label = v if re.fullmatch(r"[a-zA-Z]+[\w.-]*\d[\w.-]*", v.strip()) else re.sub(r"\d", "", v)
                     words.append(f"{r},{c}:" + " ".join(label.split()))
+        # ERP 양식은 같은 코드라도 아래 범례가 바뀌면 전혀 다른 항목이다.
+        if g.kind in ("xlsx", "csv", "xls"):
+            from ..patterns import legend
+            words.extend(f"{k}={v}" for k, v in sorted(legend(g).items()))
         parts.append(vid.split(":")[0] + "|" + "|".join(words))
     return hashlib.sha1("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 

@@ -18,7 +18,8 @@ _CACHE: dict = {}
 
 
 def views(path: str) -> dict[str, Grid]:
-    key = (path, os.path.getmtime(path))
+    stat = os.stat(path)
+    key = (path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
     if key in _CACHE:
         return _CACHE[key]
     out: dict[str, Grid] = {}
