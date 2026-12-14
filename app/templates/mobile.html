@@ -54,7 +54,8 @@
         {% endif %}
         <a class="mmenu-item" href="{{ url_for('home_root', pick=1) }}">PC 화면<span>원본과 나란히 확인 · 회사 설정</span></a>
         <div class="mmenu-demo">
-          <b>시연 조작</b>
+          <b>{{ '실사용 모드' if real_mode else '시연 조작' }}</b>
+          {% if not real_mode %}
           {% if stage == 'ready' and demo_next %}
           <form action="{{ url_for('mobile.act') }}" method="post"><input type="hidden" name="action" value="next_mail"><input type="hidden" name="args" value="{}">
             <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
@@ -68,12 +69,13 @@
           <form action="{{ url_for('mobile.act') }}" method="post"><input type="hidden" name="action" value="reserve_due"><input type="hidden" name="args" value="{}">
             <button class="chip">예약 시간이 됐다고 치기</button></form>
           {% endif %}
+          {% endif %}
           <details class="mreset"><summary class="chip">처음부터</summary>
             <form action="{{ url_for('mobile.reset') }}" method="post">
               <p class="small">모바일 비서 대화·설정과, 이 회사로 받은 파일·규칙·발송 기록을 지우고 처음부터 할까요?</p>
               <button class="chip dark">네, 지우고 처음부터</button></form>
           </details>
-          <p class="small muted">데모카페(가상) · 메일 연결·알림톡은 모의</p>
+          <p class="small muted">{{ '실제 메일·실제 파일 · 알림톡은 보낼 화면까지만 (실제 전송 없음)' if real_mode else '데모카페(가상) · 메일 연결·알림톡은 모의' }}</p>
         </div>
       </div>
     </details>
@@ -210,6 +212,12 @@
     <div class="mrow {{ x.who }}">
       <div class="mbubble">{{ x.text }}</div>
       {% if x.link %}<a class="mlink" href="{{ x.link.href }}">{{ x.link.label }} →</a>{% endif %}
+      {% if x.kind == 'roster' and stage == 'roster' and loop.last %}
+      <form action="{{ url_for('mobile.roster_upload') }}" method="post" enctype="multipart/form-data" class="mupload">
+        <label class="chip dark">📎 직원 명단 파일 고르기
+          <input type="file" name="file" multiple accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwp,.hwpx" onchange="this.form.submit()" hidden></label>
+      </form>
+      {% endif %}
       {% if x.kind == 'upload' and stage == 'upload' and loop.last %}
       <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mupload">
         <label class="chip dark">📎 급여대장 파일 고르기
@@ -243,9 +251,9 @@
     </button>
   </form>
 </div>
-{% set can_drop = stage == 'ready' or stage in ['start', 'way', 'upload', 'inbox', 'mail'] %}
+{% set can_drop = stage == 'ready' or stage in ['start', 'way', 'upload', 'inbox', 'mail', 'roster'] %}
 {% if can_drop %}
-<div class="mdrop" id="mdrop" hidden><div class="mdrop-box"><b>📂 여기에 놓으면 급여대장을 읽어요</b><span>엑셀 · csv · pdf · 한글 · 워드 · 사진 · 여러 개 한 번에</span></div></div>
+<div class="mdrop" id="mdrop" hidden><div class="mdrop-box">{% if stage == 'roster' %}<b>📇 여기에 놓으면 직원 명단을 읽어요</b><span>이름 · 생년월일 · 휴대폰이 있는 엑셀 · csv</span>{% else %}<b>📂 여기에 놓으면 급여대장을 읽어요</b><span>엑셀 · csv · pdf · 한글 · 워드 · 사진 · 여러 개 한 번에</span>{% endif %}</div></div>
 <div class="mdrop-hint" id="mdrophint">💡 노트북에서는 급여대장 파일을 이 창 아무 곳에나 <b>끌어다 놓으면</b> 바로 읽어요</div>
 <div class="mdrop-busy" id="mdropbusy" hidden><div class="mdrop-box"><b>읽는 중…</b><span id="mdropname"></span></div></div>
 <script>

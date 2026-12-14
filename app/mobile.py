@@ -26,6 +26,7 @@ from jober_payroll.schema import Status
 
 import gmailconn as GC
 import mailconn as MC
+import rosterfile as RF
 
 bp = Blueprint("mobile", __name__)
 R = None                      # run 모듈 (register에서 받음)
@@ -103,8 +104,30 @@ def _poll_loop(app):
             print(f"[메일 자동 확인] 실패: {type(e).__name__}")
 
 
+def real():
+    """실사용 모드 (app/serve_real.py, JOBER_REAL=1): 시연 메일함·시연용 번호·시연 조작을 숨기고 실제 메일·실제 파일만 쓴다.
+    알림톡은 여전히 모의 화면까지만 (실제 발송 없음)."""
+    return os.environ.get("JOBER_REAL") == "1"
+
+
+# 실사용 모드에서 숨기는 버튼: 가상 메일함·가상 번호·시간 흉내, 그리고 메일 수신 서버가 있어야 하는 '전용 주소'
+DEMO_ACTIONS = {"connect_demo", "upload_demo", "inbox_demo", "way_inbox", "contacts_demo", "next_mail", "demo_reply", "reserve_due"}
+
+
+class _Store(AS.MobileStore):
+    def say(self, text, chips=None, who="bot", kind="", link=None):
+        if real() and chips:
+            chips = [c for c in chips if c["action"] not in DEMO_ACTIONS]
+        return super().say(text, chips, who=who, kind=kind, link=link)
+
+
 def M():
-    return AS.MobileStore(os.path.join(R.OUT, "mobile"))
+    return _Store(os.path.join(R.OUT, "mobile"))
+
+
+@bp.app_context_processor
+def _real_ctx():
+    return {"real_mode": real()}
 
 
 def _cfg(name, default=""):
@@ -1267,7 +1290,7 @@ def ask_contacts(mst):
     P = mst.profile
     mst.set_stage("contacts")
     f = mst.data.get("contact_found") or {}
-    demo = P.get("mail") in ("시연 메일함", UPLOAD_WAY, INBOX_WAY)
+    demo = P.get("mail") in ("시연 메일함", UPLOAD_WAY, INBOX_WAY) and not real()
     found = []
     if f.get("phones"):
         found.append(f"· {P.get('office_name') or P.get('office')}"
@@ -1276,6 +1299,7 @@ def ask_contacts(mst):
     text = ("문제가 생기면 바로 연락할 수 있게 세무사·노무사 연락처를 저장해 둘게요.\n"
             + (f"{P.get('office_name')} 메일 서명에서 찾았어요 (원문 그대로):\n" + "\n".join(found)
                + "\n이대로 저장할까요? 노무사 연락처는 ‘직접 넣기’에서 더할 수 있어요." if found else
+               "급여대장을 보내 주는 세무사·노무사 이름과 전화번호를 넣어 주세요." if not demo and P.get("mail") in (UPLOAD_WAY, INBOX_WAY) else
                "메일 서명에서 전화번호를 찾지 못했어요. 직접 넣어 주세요." if not demo else
                "급여대장을 보내 주는 세무사·노무사 이름과 전화번호를 넣어 주세요. 시연이면 시연용 번호로 채워도 돼요."
                if P.get("mail") in (UPLOAD_WAY, INBOX_WAY) else
@@ -1340,9 +1364,97 @@ def _after_contacts(mst):
 def _ask_roster(mst):
     wp = mst.profile["company"]
     mst.set_stage("roster")
-    names = sorted({r.employee.name for _, r in company_recs(wp, None)})
-    mst.say(f"직원 {len(names)}명을 찾았어요: {' · '.join(names)}.\n알림톡 받을 휴대폰 번호가 필요해요.",
-            [chip("시연용 번호로 채우기", "roster_fill", dark=True), chip("명부 엑셀 올리기 (다음 단계)", "roster_fill")])
+    ppl = sorted({(r.employee.name, r.employee.birth or "") for _, r in company_recs(wp, None)})
+    cnt = {}
+    for n, _ in ppl:
+        cnt[n] = cnt.get(n, 0) + 1
+    names = [f"{n}({b[2:4]}년생)" if cnt[n] > 1 and b else n for n, b in ppl]
+    mst.say(f"직원 {len(ppl)}명을 찾았어요: {' · '.join(names)}.\n알림톡 받을 휴대폰 번호가 필요해요.\n"
+            "직원 명단 파일(엑셀·csv)을 올리면 이름·생년월일로 맞춰 번호를 한 번에 넣어요. 노트북은 창에 끌어다 놓아도 돼요."
+            + (" (알림톡은 아직 실제로 보내지 않고, 보낼 화면까지만 만들어요)" if real() else ""),
+            ([] if real() else [chip("시연용 번호로 채우기", "roster_fill")]) + [chip("번호는 나중에 넣을게요", "roster_fill", blank=True)],
+            kind="roster", link={"href": url_for("mobile.roster_page"), "label": "한 명씩 직접 넣기"})
+
+
+ROSTER_DIR = "roster_files"        # 명단 파일은 급여대장 폴더(uploads)와 따로 둔다 — 급여대장으로 읽지 않게
+
+
+def roster_from_file(mst, path, fname):
+    """직원 명단 파일 → 급여대장 직원에게 번호 잇기. 번호는 명단 칸에서만, 동명이인은 생년월일·사번이 맞을 때만."""
+    P = mst.profile
+    wp = P.get("company")
+    rows, how = RF.read(path)
+    if not rows:
+        mst.say(f"‘{fname}’에서 직원 명단을 읽지 못했어요. {how}", kind="roster" if mst.stage == "roster" else "",
+                link={"href": url_for("mobile.roster_page"), "label": "한 명씩 직접 넣기"})
+        return 0
+    people = sorted({(r.employee.name, r.employee.birth or "", r.employee.emp_no or "") for _, r in company_recs(wp, None)})
+    hit, w = RF.match(people, rows)
+    old = {(x["name"], x.get("birth") or ""): x for x in P.get("roster", [])}
+    new = []
+    for n, b, _ in people:
+        x = hit.get((n, b))
+        if x:
+            new.append({"name": n, "birth": b, "phone": x["phone"], "src": f"명단 파일 {x['src']}"})
+        else:
+            o = old.pop((n, b), None)
+            new.append(o or {"name": n, "birth": b, "phone": ""})
+        old.pop((n, b), None)
+    new += list(old.values())                 # 급여대장엔 없지만 전에 직접 넣어 둔 사람은 그대로 둔다
+    P["roster"] = new
+    R.STORE.log({"event": "직원 명단 파일로 번호 넣기", "by": "담당자", "workplace": wp,
+                 "reason": f"{fname}: {len(hit)}명 / 급여대장 {len(people)}명"})
+    lines = [f"‘{fname}’ {how}", f"급여대장 직원 {len(people)}명 중 {len(hit)}명 번호를 넣었어요."]
+    if w["ambiguous"]:
+        lines.append("· 같은 이름이 여럿이라 생년월일(또는 사번)이 맞아야 넣어요 — 못 넣음: " + ", ".join(w["ambiguous"]))
+    if w["diff_birth"]:
+        lines.append("· 이름은 같지만 생년월일이 달라 다른 사람으로 봤어요: " + ", ".join(w["diff_birth"]))
+    if w["bad_phone"]:
+        lines.append("· 휴대폰 번호 꼴이 아니라 넣지 않았어요: " + ", ".join(w["bad_phone"]))
+    if w["no_phone"]:
+        lines.append("· 명단에 없어요: " + ", ".join(w["no_phone"]))
+    if w["extra"]:
+        lines.append(f"· 명단에만 있고 급여대장엔 없는 사람 {len(w['extra'])}명은 넣지 않았어요 (퇴사·다른 회사일 수 있어요): "
+                     + ", ".join(w["extra"][:8]) + (" 외" if len(w["extra"]) > 8 else ""))
+    missing = [x["name"] for x in new if not x.get("phone") and any(x["name"] == n for n, _, _ in people)]
+    if missing:
+        lines.append(f"번호가 빈 직원 {len(missing)}명은 ‘한 명씩 직접 넣기’에서 채우거나 고칠 수 있어요.")
+    chips = [chip("이대로 좋아요", "roster_fill", dark=True, keep=True)] if mst.stage == "roster" else []
+    mst.say("\n".join(lines), chips, kind="roster" if mst.stage == "roster" else "",
+            link={"href": url_for("mobile.roster_page"), "label": "번호 확인 · 직접 고치기"})
+    return len(hit)
+
+
+def _save_roster_files(mst, files):
+    """올린 명단 파일을 저장하고 읽는다 (여러 개면 차례로 — 뒤 파일이 앞 파일 번호를 덮음)."""
+    d = os.path.join(R.OUT, ROSTER_DIR)
+    os.makedirs(d, exist_ok=True)
+    if not files:
+        mst.say("올린 파일이 없어요.", kind="roster" if mst.stage == "roster" else "")
+    for f in files:
+        name = R._safe_name(f.filename)
+        if not name.lower().endswith(R.SUPPORTED):
+            mst.say(f"‘{name}’은(는) 읽을 수 없는 형식이에요. 엑셀·csv가 가장 잘 읽혀요.", kind="roster" if mst.stage == "roster" else "")
+            continue
+        p = os.path.join(d, name)
+        f.save(p)
+        mst.me(f"(직원 명단 올림) {name}")
+        roster_from_file(mst, p, name)
+
+
+@bp.post("/m/roster/upload")
+def roster_upload():
+    R._ensure()
+    mst = M()
+    mst.data["flash"] = len(mst.data["messages"])
+    _save_roster_files(mst, [f for f in request.files.getlist("file") if f and f.filename])
+    if request.form.get("from") == "page":
+        last = mst.data["messages"][-1]
+        mst.data["roster_note"] = last["text"] if last["who"] == "bot" else ""
+        mst.save()
+        return redirect(url_for("mobile.roster_page"))
+    mst.save()
+    return redirect(url_for("mobile.home") + "#end")
 
 
 @bp.route("/m/contacts", methods=["GET", "POST"])
@@ -1537,7 +1649,7 @@ def _connected(mst, prov, mails):
                 + [chip("여기 없어요", "office_none")])
     else:
         mst.say(f"{prov}에 연결했어요 (읽기만 해요). 그런데 최근 4개월 메일 {len(mails)}통에서 급여대장으로 보이는 첨부를 못 찾았어요.",
-                [chip("시연 메일함으로 대신 해 보기", "connect_demo", provider="시연 메일함")])
+                [chip("시연 메일함으로 대신 해 보기", "connect_demo", provider="시연 메일함"), chip("파일을 직접 올릴게요", "way_upload")])
     mst.save()
 
 
@@ -1703,6 +1815,10 @@ def upload():
     mst = M()
     mst.data["flash"] = len(mst.data["messages"])
     files = [f for f in request.files.getlist("file") if f and f.filename]
+    if mst.stage == "roster":                 # 초기 설정의 직원 번호 단계에서 올린(끌어다 놓은) 파일은 직원 명단으로 읽는다
+        _save_roster_files(mst, files)
+        mst.save()
+        return redirect(url_for("mobile.home") + "#end")
     if mst.stage in SETUP_DROP:               # 초기 설정 중 파일을 올림(끌어다 놓기 포함) → '직접 올리기'로 보고 회사를 찾는다
         if mst.stage != "upload":
             mst.profile["mail"] = UPLOAD_WAY
@@ -2151,6 +2267,12 @@ def handle(mst, a, g):
     P = mst.profile
     if a == "start":               # 먼저 받는 방법: 메일 연결(자동) 또는 파일 직접 올리기
         mst.set_stage("way")
+        if real():
+            mst.say("세무사·노무사에게 급여대장을 어떻게 받으세요?\n"
+                    "· 내 메일 연결: Gmail은 구글 로그인 한 번(메일 보기 권한만), 네이버 등은 IMAP 설정 후 아이디·비밀번호.\n"
+                    "· 직접 올리기: 받은 파일을 그때그때 올려요 (노트북은 창에 끌어다 놓아도 돼요).",
+                    [chip("내 메일 연결하기", "way_mail", dark=True), chip("파일을 직접 올릴게요", "way_upload")])
+            return
         mst.say("세무사·노무사에게 급여대장을 어떻게 받으세요?\n"
                 "· 전용 주소 (추천): 이 회사만의 받는 주소를 드려요. 세무사님이 참조(CC)에 넣기만 하면 제가 알아서 읽어요 — 메일 비밀번호·2단계 인증 필요 없음.\n"
                 "· 내 메일 연결: Gmail은 구글 로그인 한 번, 네이버 등은 메일 설정이 필요해요.\n"
@@ -2261,9 +2383,16 @@ def handle(mst, a, g):
     elif a == "roster_fill":
         wp = P["company"]
         names = sorted({(r.employee.name, r.employee.birth or "") for _, r in company_recs(wp, None)})
-        P["roster"] = [{"name": n, "birth": b, "phone": f"010-0000-{i + 1:04d} (시연용)"} for i, (n, b) in enumerate(names)]
+        if g.get("keep"):                        # 직원 번호 화면에서 직접 넣음
+            names = [(x["name"], x.get("birth") or "") for x in P.get("roster", [])]
+        elif g.get("blank") or real():           # 실사용: 가짜 번호를 만들지 않음 — 이름만 두고 번호는 비움
+            had = {(x["name"], x.get("birth") or ""): x.get("phone", "") for x in P.get("roster", [])}
+            P["roster"] = [{"name": n, "birth": b, "phone": had.get((n, b), "")} for n, b in names]
+        else:
+            P["roster"] = [{"name": n, "birth": b, "phone": f"010-0000-{i + 1:04d} (시연용)"} for i, (n, b) in enumerate(names)]
         mst.set_stage("rules")
-        mst.say(f"{len(names)}명 연락처를 넣었어요.\n마지막으로 보내는 규칙이에요:\n· 전원 확인되면 ‘발송 대상 확인’을 알려 드림 — 마지막 발송은 사장님이 눌러요\n"
+        nph = sum(1 for x in P.get("roster", []) if x.get("phone"))
+        mst.say(f"{len(names)}명 {f'중 {nph}명 번호를 저장했어요' + (' (빈 번호는 메뉴 → 설정 · 고치기 → 직원 번호)' if nph < len(names) else '') if g.get('keep') else '명단을 만들었어요 (번호는 메뉴 → 설정 · 고치기 → 직원 번호)' if g.get('blank') or real() else '연락처를 넣었어요'}.\n마지막으로 보내는 규칙이에요:\n· 전원 확인되면 ‘발송 대상 확인’을 알려 드림 — 마지막 발송은 사장님이 눌러요\n"
                 f"· 하나라도 이상하면 보내지 않고 먼저 여쭤봄\n· 직원 이의제기는 사장님(담당자)에게만 와요. 세무사에게 물을 땐 제가 메일 초안을 써 드려요",
                 [chip("좋아요", "rules_ok", dark=True)])
     elif a == "rules_ok":
@@ -2274,7 +2403,8 @@ def handle(mst, a, g):
                 "바꿀 게 생기면 메뉴 → ‘설정 · 고치기’에서 하나씩 고칠 수 있어요. 처음부터 다시 할 필요 없어요.\n" + AS.HELP)
         m0 = mst.data["mails"][0] if mst.data["mails"] else None
         if m0:
-            mst.say(f"[메일] 아까 찾은 {m0['from']}의 {month_label(m0['period'])}분 급여대장부터 볼게요.")
+            mst.say(f"아까 올린 {month_label(m0['period'])}분 급여대장부터 볼게요." if m0["from"] == UPLOAD_SENDER
+                    else f"[메일] 아까 찾은 {m0['from']}의 {month_label(m0['period'])}분 급여대장부터 볼게요.")
             review_period(mst, m0["company"], m0["period"])
             if m0.get("note"):
                 mail_note(mst, m0)
@@ -2297,7 +2427,8 @@ def handle(mst, a, g):
         handle(mst, "office_ok", {})
     elif a == "office_none":
         mst.say("최근 4개월 메일에서 급여대장으로 보이는 첨부를 못 찾았어요. 사무소에서 급여대장 메일이 오면 메뉴의 ‘새 메일 확인’을 눌러 주세요. "
-                "지금은 시연 메일함으로 이어 갈 수 있어요.", [chip("시연 메일함으로 대신 해 보기", "connect_demo", provider="시연 메일함")])
+                + ("파일이 있으면 직접 올려도 돼요." if real() else "지금은 시연 메일함으로 이어 갈 수 있어요."),
+                [chip("시연 메일함으로 대신 해 보기", "connect_demo", provider="시연 메일함"), chip("파일을 직접 올릴게요", "way_upload")])
     elif a == "mail_check":
         if not P.get("office_addr"):
             mst.say("실제 메일이 연결돼 있지 않아요. 시연 메일함은 ‘다음 메일’로 받아요.")
@@ -2679,6 +2810,9 @@ def roster_page():
     P = mst.profile
     err = None
     rows = P.get("roster", [])
+    if not rows and P.get("company"):         # 초기 설정 중 처음 열면: 엔진이 찾은 직원 이름·생년월일을 미리 채움 (번호는 빈칸)
+        rows = [{"name": n, "birth": b, "phone": ""} for n, b in
+                sorted({(r.employee.name, r.employee.birth or "") for _, r in company_recs(P["company"], None)})]
     if request.method == "POST":
         f = request.form
         new = [{"name": n.strip(), "birth": b.strip(), "phone": ph.strip()}
@@ -2691,10 +2825,18 @@ def roster_page():
             P["roster"] = new
             R.STORE.log({"event": "직원 번호 수정", "by": "담당자", "workplace": P.get("company"), "reason": f"{len(new)}명"})
             mst.data["flash"] = len(mst.data["messages"])
+            if mst.stage == "roster":              # 초기 설정 중이면 다음 단계(보내는 규칙)로
+                handle(mst, "roster_fill", {"keep": True})
+                mst.save()
+                return redirect(url_for("mobile.home") + "#end")
             mst.say(f"직원 알림톡 번호 {len(new)}명을 저장했어요.")
             mst.save()
             return redirect(url_for("mobile.settings"))
-    return render_template("mobile_roster.html", title="직원 알림톡 번호", rows=rows, err=err, m=mst.data)
+    note = mst.data.pop("roster_note", None)
+    if note is not None:
+        mst.save()
+    return render_template("mobile_roster.html", title="직원 알림톡 번호", rows=rows, err=err, m=mst.data, note=note,
+                           back=url_for("mobile.home") + "#end" if mst.stage == "roster" else url_for("mobile.settings"))
 
 
 @bp.post("/m/reset")

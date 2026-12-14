@@ -226,7 +226,8 @@
 .mform .minp{display:block;width:100%;margin-top:4px}
 .mcheck input{margin-right:6px}
 .merr{background:#FFE4E1}
-.mrow3{display:grid;grid-template-columns:1fr 1fr 1.3fr 32px;gap:6px;margin:6px 0}
+.mrow3{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1fr) minmax(0,1.25fr) 28px;gap:5px;margin:6px 0}
+.mrow3 .minp{min-width:0;width:100%;box-sizing:border-box;padding:0 8px;font-size:14px}
 .mdel{border:0;background:none;font-size:16px;cursor:pointer}
 .mset-reset{margin-top:16px}
 .mpick{border-color:var(--fg);color:var(--fg);background:#fff}.mpick.on{background:var(--bg);font-weight:700;box-shadow:inset 0 0 0 1px var(--fg)}

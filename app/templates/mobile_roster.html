@@ -9,10 +9,17 @@
 </head>
 <body class="mbody">
 <div class="mapp">
-  <header class="mhead"><a class="mback" href="{{ url_for('mobile.settings') }}" aria-label="돌아가기">←</a><b>직원 알림톡 번호</b><span class="mco"></span></header>
+  <header class="mhead"><a class="mback" href="{{ back }}" aria-label="돌아가기">←</a><b>직원 알림톡 번호</b><span class="mco"></span></header>
   <main class="mhome">
     {% if err %}<div class="mnote merr" role="alert">{{ err }}</div>{% endif %}
-    <p class="small muted">이름 칸을 비우면 그 줄은 지워져요. 같은 이름이 둘이면 생년월일로 구분해요.</p>
+    {% if note %}<div class="mnote" role="status" style="white-space:pre-line">{{ note }}</div>{% endif %}
+    <form action="{{ url_for('mobile.roster_upload') }}" method="post" enctype="multipart/form-data" class="mupload">
+      <input type="hidden" name="from" value="page">
+      <label class="chip dark">📇 직원 명단 파일로 한 번에 넣기
+        <input type="file" name="file" multiple accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwp,.hwpx" onchange="this.form.submit()" hidden></label>
+    </form>
+    <p class="small muted">이름 · 생년월일 · 휴대폰이 있는 엑셀·csv면 돼요. 같은 이름이 둘이면 생년월일(또는 사번)이 맞는 줄만 넣어요.<br>
+      아래에서 한 명씩 직접 넣거나 고칠 수도 있어요. 이름 칸을 비우면 그 줄은 지워져요.</p>
     <form method="post" id="rf">
       <div id="rows">
       {% for r in rows %}
