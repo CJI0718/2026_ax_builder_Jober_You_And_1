@@ -15,6 +15,7 @@ import bench_suite as bench
     ("agent", {"fault": "연결끊김"}, "normal", {"error": "ConnectionError"}),
     ("agent", {"target": 0, "read": 0, "exact": 0, "fault": "후보없음"}, "abstain", {"read": 1}),
     ("context", {"scenario": "회사명 충돌", "exact": 0, "blocked": 3}, "conflict", {"blocked": 2}),
+    ("row", {"scenario": "행의 지급일 공란", "exact": 0, "blocked": 3}, "conflict", {"blocked": 2}),
     ("header", {"scenario": "코드만", "exact": 0}, "unlabelled", {"confirmed": 1}),
     ("sheet", {"scenario": "다른 코드", "exact": 2, "read": 2, "missing": 1, "warning": 1}, "unmapped", {"warning": 0}),
 ])

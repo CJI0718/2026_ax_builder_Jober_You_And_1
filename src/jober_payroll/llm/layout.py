@@ -188,11 +188,30 @@ def validate(spec: dict, views: dict) -> list[str]:
     return errs
 
 
+def _fields_with_context(g, spec):
+    """한 행이 직원 한 명일 때, 원본 헤더가 명시한 귀속월·지급일·사업장을 그대로 옮긴다."""
+    fields = [dict(f) for f in spec["fields"]]
+    first = spec.get("first_data_row")
+    if (g.kind not in ("xlsx", "xls", "csv") or spec["block_height"] != 1
+            or spec.get("start_rows") or not first or first < 2):
+        return fields
+    row = g.row_values(first - 1)
+    labels = {c: (str(text).strip(), hit[1]) for c, text in row if (hit := H.row_context(text))}
+    if not labels:
+        return fields
+    if any(f["c"] in labels and f["role"] not in ("info", "ignore") for f in fields):
+        raise SpecError("귀속월·지급일·사업장 열을 다른 직원 정보나 금액으로 사용할 수 없음")
+    fields = [f for f in fields if f["c"] not in labels]
+    for c, (label, std) in labels.items():
+        fields.append({"c": c, "dr": 0, "role": "info", "label": label, "std": std, "_from_header": True})
+    return fields
+
+
 def _overrides(fields) -> dict:
     """label(고유하게 만든 것) → (역할, 표준명)."""
     out = {}
     for f in fields:
-        role = ROLES[f["role"]]
+        role = H.CTX if f.get("_from_header") else ROLES[f["role"]]
         if role is None:
             continue
         std = f.get("std") or TOTAL_STD.get(role)
@@ -296,6 +315,8 @@ def flatten(g: Grid, spec: dict, vid: str | None = None) -> Grid:
             if any(rr in g.hidden_rows for rr in range(top, top + H_)):
                 out.hidden_rows.add(r)
             for i, f in enumerate(fields, 1):
+                if f.get("_from_header") and i not in row:
+                    out.cells[(r, i)] = Cell(None, g.empty_ref(top, f["c"]))
                 if (top + f["dr"], f["c"]) in g.uncached:
                     out.uncached[(r, i)] = g.uncached[(top + f["dr"], f["c"])]
     out.nrows, out.ncols = r, len(fields)
@@ -436,18 +457,18 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
             errs = validate(spec, views)
             if errs:
                 raise SpecError("; ".join(errs))
-    spec = {**spec, "fields": [dict(f) for f in spec["fields"]]}
     # 세로 명세서는 AI가 '지급 합계' 라벨과 오른쪽 숫자를 모두 총액으로 보는 경우가 있다.
     # 원본의 반복 라벨을 대조한 뒤에도 총액 후보가 둘 이상 남으면 어느 쪽도 임의로 채택하지 않는다.
     for role, label in TOTAL_STD.items():
         if sum(f["role"] == role for f in spec["fields"]) > 1:
             raise SpecError(f"{label}은 한 칸만 선택")
-    _unique_labels(spec["fields"])
     out = Applied()
     codes = {v: _unverified_codes(views[v], spec) if not rule else [] for v in spec["views"]}
-    with header_overrides(_overrides(spec["fields"])):
-        for vid in spec["views"]:
-            flat = flatten(views[vid], spec, vid)
+    for vid in spec["views"]:
+        fields = _fields_with_context(views[vid], spec)
+        _unique_labels(fields)
+        with header_overrides(_overrides(fields)):
+            flat = flatten(views[vid], {**spec, "fields": fields}, vid)
             out.unread.extend(f"{vid} {r}행" for r in flat.unread if r not in views[vid].hidden_rows)
             out.grids.append((vid, flat))
             out.money_blocks += flat.money_blocks

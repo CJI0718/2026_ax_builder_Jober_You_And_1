@@ -114,14 +114,14 @@ def workbook(folder, data, index, coded):
     return path, {"views": ["grid:" + ws.title], "first_data_row": data.first, "block_height": 1, "fields": fields}
 
 
-def mismatch(rec, data):
+def mismatch(rec, data, workplace="가상카페"):
     """원본 이름 칸의 행으로 찾아 비교한다. 동명이인은 사라지거나 덮어써지지 않아야 한다."""
     row = rec.row_source.row if rec.row_source else None
     if row is None or not data.first <= row < data.first + len(data.rows):
         return ["행"]
     target = data.rows[row - data.first]
     checks = {"성명": rec.employee.name == target["성명"], "생일": rec.employee.birth == target["생년월일"].isoformat(),
-              "사업장": rec.workplace == "가상카페", "귀속": rec.period == data.period,
+              "사업장": rec.workplace == workplace, "귀속": rec.period == data.period,
               "지급일": rec.pay_date == data.pay_date, "항목수": len(rec.items) == 4}
     amounts = {"지급총액": rec.gross, "공제총액": rec.deduction_total, "실지급액": rec.net}
     amounts.update({item.name_std: item.amount for item in rec.items})
@@ -133,7 +133,7 @@ def mismatch(rec, data):
     return [k for k, ok in checks.items() if not ok]
 
 
-def measure(folder, data, path, spec, mode, fault):
+def measure(folder, data, path, spec, mode, fault, *, compare=mismatch):
     res = extract_file(str(path))
     summary = {}
     if mode != "rule":
@@ -144,7 +144,7 @@ def measure(folder, data, path, spec, mode, fault):
     exact = unsafe = 0
     reasons = Counter()
     for r in res.records:
-        errors = mismatch(r, data)
+        errors = compare(r, data)
         if r.row_source and counts[r.row_source.row] > 1:
             errors.append("중복")
         reasons.update(errors)

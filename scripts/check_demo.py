@@ -430,6 +430,22 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
         hours.click()
         snap("pt-hours")
         page.goto(base + "/admin")
+        csv_month = page.locator('.client-row[data-files*="payroll_export_"]').filter(has_text="2026-10")
+        csv_month.get_by_role("link", name="파일 1개", exact=True).click()
+        page.get_by_role("link", name="읽은 칸과 금액 보기").first.click()
+        origin = page.locator(".context-proof .cell-link")
+        assert origin.count() == 2
+        origin.first.click()
+        assert page.locator(".orig td.current").inner_text() == "202610"
+        assert "귀속월" in page.locator("#cell-note").inner_text()
+        snap("pt-month-proof")
+        page.set_viewport_size({"width": 360, "height": 800})
+        origin.last.click()
+        assert "지급일" in page.locator("#cell-note").inner_text()
+        assert page.locator(".orig td.current").inner_text()
+        snap("pt-date-proof")
+        page.set_viewport_size({"width": 1366, "height": 900})
+        page.goto(base + "/admin")
         name = "봄/가을 #1 & 공방"
         pair = [{"name": f"본점{m}.csv", "mimeType": "text/csv",
                  "buffer": path.read_text(encoding="utf-8-sig").replace("데모카페 급여대장 (귀속", f"회사명: {name} 귀속").encode("utf-8-sig")}

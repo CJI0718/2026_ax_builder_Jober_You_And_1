@@ -95,11 +95,20 @@ _add(GROSS, "지급총액", "지급액계", "총지급액", "지급합계", "급
 _add(DEDTOT, "공제총액", "공제액계", "총공제액", "공제합계", "공제총액", "공제계", "totalded")
 _add(NET, "실지급액", "차인지급액", "실지급액", "실수령", "실수령액", "입금액", "netpay", "차감지급액", "실지급")
 # 맥락·표시
-_add(CTX, "귀속기간", "payperiod")
-_add(CTX, "지급일", "paydate")
+_add(CTX, "귀속기간", "payperiod", "귀속기간", "귀속월", "귀속년월", "귀속연월", "급여귀속월", "급여귀속년월", "급여귀속연월")
+_add(CTX, "지급일", "paydate", "지급일", "지급일자", "임금지급일", "임금지급일자", "급여지급일", "급여지급일자")
+_add(CTX, "사업장명", "사업장명", "회사명")
 _add(INFO, "비과세", "비과세")
 _add(INFO, "과세소득", "과세소득")
 _add(INFO, "전송현황", "나하고전송현황")
+
+
+def row_context(label):
+    """한 열의 값이 직원별 맥락인지 원본 헤더로만 판단한다. 모델 제안과 참고용 열은 제외한다."""
+    if not isinstance(label, str) or re.search(r"전월|이전|기존|변경\s*전|참고|예정|예상", label):
+        return None
+    hit = _SYN.get(norm(label))
+    return hit if hit and hit[0] == CTX else None
 
 # 2단 헤더 윗줄 그룹 라벨
 GROUP_LABELS = {
@@ -142,6 +151,8 @@ def lookup(text) -> tuple[str, str] | None:
     if isinstance(text, str) and "(" in text and other_person(text):
         return INFO, "참고인"
     hit = _SYN.get(norm(text))
+    if hit and hit[0] == CTX and not row_context(text):
+        return INFO, "참고용 " + hit[1]
     return hit if hit else rule_lookup(text)
 
 

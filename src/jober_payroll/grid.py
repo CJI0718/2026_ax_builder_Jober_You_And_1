@@ -51,6 +51,15 @@ class Grid:
     def cell(self, r, c):
         return self.cells.get((r, c))
 
+    def empty_ref(self, r, c):
+        """비어 있는 직원별 정보도 표를 펼치기 전의 원본 위치를 표시한다."""
+        if self.transposed:
+            r, c = c, r
+        if self.kind in ("xls", "xlsx"):
+            from openpyxl.utils import get_column_letter
+            return SourceRef(self.file, sheet=self.sheet, row=r, col=c, cell=f"{get_column_letter(c)}{r}")
+        return SourceRef(self.file, row=r, col=c)
+
     def row_values(self, r):
         return [(c, self.cells[(r, c)].value) for c in range(1, self.ncols + 1)
                 if (r, c) in self.cells and _nonempty(self.cells[(r, c)].value)]

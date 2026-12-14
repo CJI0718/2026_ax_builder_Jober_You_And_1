@@ -21,7 +21,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from . import attendance, headers as H
 from .context import (DEFAULT_YEAR, UNIT_LABELS, find_pay_date, find_period, find_unit,
-                      find_workplace, parse_date, title_fields)
+                      find_workplace, parse_date, row_field, title_fields)
 from .grid import Grid, source_grids
 from .normalize import parse_amount, parse_hours
 from .schema import (Amount, Employee, IncomeType, ItemKind, LineItem,
@@ -501,7 +501,8 @@ def _columns(g, h):
             # 위아래로 병합된 헤더 칸 (2단 헤더에서 '실수령액'처럼 두 줄을 차지): 엑셀은 값을 위 줄에만 둔다.
             # 이 줄이 비고 위 줄 글자가 아는 헤더 이름(묶음 이름 아님)일 때만 쓴다 — 제목 줄은 헤더 이름이 아니라 걸리지 않음.
             for c, v in g.row_values(h - 1):
-                if c not in cols and g.get(h, c) is None and isinstance(v, str) and H.lookup(v) and not H.group_role(v):
+                if (c not in cols and g.get(h, c) is None and isinstance(v, str) and H.lookup(v)
+                        and not H.group_role(v) and not title_fields([x for _, x in g.row_values(h - 1)])):
                     cols[c] = _coldef(v, None)
         if len(lk_n) >= 2 and not has_name_next and not _row_has_money(g, h + 1):
             layout, start = "2행1인", h + 2
@@ -1325,7 +1326,21 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
     if _MASKED_RE.search(emp.name):
         rec.questions.append(f"성명 일부가 가려져 있음('{emp.name}') — 명세서에는 실명이 필요하므로 원본 작성자에게 실명 확인")
     _record_unit(rec, unit, unit_src)
-    if period_assumed:
+    row_fields = {}
+    for c, (role, std, raw) in cols.items():
+        if role == H.CTX:
+            cell = g.cell(r, c)
+            ref = cell.ref if cell else g.empty_ref(r, c)
+            rec.context_refs.setdefault(std, []).append(ref)
+            row_fields.setdefault(std, []).append((raw, cell, ref.label(), c in g.hidden_cols))
+    for std, cells in row_fields.items():
+        if std == "귀속기간":
+            rec.period, rec.period_source = row_field(std, cells, period, period_src)
+        elif std == "지급일":
+            rec.pay_date, rec.pay_date_source = row_field(std, cells, pay_date, pay_src)
+        elif std == "사업장명":
+            rec.workplace, rec.workplace_source = row_field(std, cells, workplace, wp_src)
+    if period_assumed and "귀속기간" not in row_fields:
         rec.notes.append(f"귀속연도 가정: {period_src}")
     for c, (role, std, raw) in cols.items():
         cell = g.cell(r, c)
@@ -1377,14 +1392,7 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
         elif role == H.NET:
             rec.net = _money(cell, unit)
         elif role == H.CTX:
-            if std == "귀속기간":
-                m = re.fullmatch(r"(20\d{2})-?(\d{2})", str(v).strip())
-                if m:
-                    rec.period, rec.period_source = f"{m.group(1)}-{m.group(2)}", f"행의 '{raw}' 값 {v} ({cell.ref.label()})"
-            elif std == "지급일":
-                d, _, _ = parse_date(v, year)
-                if d:
-                    rec.pay_date, rec.pay_date_source = d, f"행의 '{raw}' 값 ({cell.ref.label()})"
+            continue
         elif role == H.INFO:
             rec.notes.append(f"{raw}: {v}")
         else:

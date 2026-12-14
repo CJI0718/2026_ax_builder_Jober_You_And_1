@@ -146,6 +146,52 @@ def _ymd(y, m, d):
         return None
 
 
+def _row_value(kind, value):
+    """열 머리말이 명시한 범위의 값만 읽는다. 달력 날짜와 연월, 상호는 서로 대체하지 않는다."""
+    if value is None:
+        return None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    raw = str(value).strip()
+    if kind == "사업장명":
+        if isinstance(value, str) and re.search(r"[가-힣A-Za-z]", raw) and raw not in ("미정", "확인중", "없음", "해당없음"):
+            return raw
+        return None
+    if kind == "귀속기간":
+        if isinstance(value, dt.date):
+            return _ym(value.year, value.month)
+        m = re.fullmatch(r"(20\d{2})(?:\s*[년./-]\s*(\d{1,2})\s*월?|(\d{2}))", raw)
+        return _ym(m[1], m[2] or m[3]) if m else None
+    if isinstance(value, dt.date) or re.fullmatch(_FULL_DATE + r"\.?|\d{1,2}/\d{1,2}/20\d{2}", raw):
+        return parse_date(value)[0]
+    return None
+
+
+def row_field(kind, cells, prior, source):
+    """행의 이름·값·원본 위치를 검증한다. 제목과 다르거나 셀이 비면 담당자가 지정한다."""
+    label = {"귀속기간": "귀속월", "지급일": "임금지급일", "사업장명": "사업장명"}[kind]
+    empty = "(사업장명 확인 필요)" if kind == "사업장명" else None
+    evidence = {}
+    for raw, cell, loc, hidden in cells:
+        if hidden:
+            return empty, f"{label} 근거 확인 필요 — 행의 '{raw}' 열이 숨겨져 있음 ({loc})"
+        value = _row_value(kind, cell.value if cell else None)
+        if value is None:
+            return empty, f"{label} 근거 확인 필요 — 행의 '{raw}' 값이 비었거나 형식을 확인할 수 없음 ({loc})"
+        shown = f" {cell.value}" if kind == "귀속기간" else ""
+        evidence.setdefault(value, f"행의 '{raw}' 값{shown} ({loc})")
+    source = source or ""
+    if source.startswith(label + " 근거"):
+        return empty, source
+    # 파일명에서 추정한 회사명 등의 우선순위는 행의 명시값보다 낮다.
+    inferred_company = kind == "사업장명" and source.startswith("시트명")
+    if prior and source and not source.startswith("파일명") and not inferred_company and "연도 없음" not in source:
+        evidence.setdefault(prior, source)
+    if len(evidence) > 1:
+        return empty, _conflict(label, evidence)
+    return next(iter(evidence.items()))
+
+
 def find_pay_date(texts, default_year=DEFAULT_YEAR):
     # 앞뒤의 명시된 지급일이 서로 다르면 먼저 나온 날짜로 발급하지 않는다.
     explicit = {}

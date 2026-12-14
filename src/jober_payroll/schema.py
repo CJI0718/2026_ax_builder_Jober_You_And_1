@@ -136,6 +136,7 @@ class PayrollRecord:
     escalated: list[str] = field(default_factory=list)    # 담당자 몫이지만 담당자가 '사무소에 묻기'로 넘긴 사유 코드
     # docs/20 검증 층 (audit.py) — 판정(status)을 바꾸지 않는 확인 결과
     audits: list = field(default_factory=list)            # [audit.Audit] 공제검산·유형신호·달력·시점
+    context_refs: dict[str, list[SourceRef]] = field(default_factory=dict)  # 원본 직원행의 사업장·월·지급일 칸
 
     def pay_items(self):
         return [i for i in self.items if i.kind == ItemKind.PAY]

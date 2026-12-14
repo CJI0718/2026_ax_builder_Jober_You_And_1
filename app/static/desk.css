@@ -87,6 +87,11 @@
 .rv .att-item b { text-align: right; font-variant-numeric: tabular-nums; }
 .rv .att-item :last-child { text-align: right; }
 .rv .att-item.current { background: var(--lime); }
+.context-proof { margin-block: 12px; overflow-wrap: anywhere; }
+.context-proof summary { padding: 10px 0; font-size: 14px; font-weight: 600; cursor: pointer; }
+.context-proof .cell-link { display: block; padding-block: 5px; }
+.context-proof .muted { padding: 0 8px 8px; }
+.context-proof .att-item { grid-template-columns: auto minmax(0,1fr) minmax(0,1fr); }
 .rv a.cell-link { font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; color: var(--hr-ink); }
 .cell-note:not([hidden]) { background: var(--gray); border-radius: 12px; padding: 12px; margin: 12px 0 0;
   display: flex; align-items: center; flex-wrap: wrap; gap: 10px; justify-content: space-between; font-size: 14px; }

@@ -1,4 +1,4 @@
-"""가상 대장 7종을 인터넷 연결 없이 반복하고, 실패 조건과 시드를 JSON Lines로 기록한다."""
+"""가상 대장 시험을 인터넷 연결 없이 반복하고, 실패 조건과 시드를 JSON Lines로 기록한다."""
 from __future__ import annotations
 
 import argparse
@@ -13,12 +13,12 @@ import tempfile
 from time import perf_counter
 
 ROOT = Path(__file__).resolve().parents[1]
-FAMILIES = ("csv", "book", "header", "sheet", "agent", "column", "context")
+FAMILIES = ("csv", "book", "header", "sheet", "agent", "column", "context", "row")
 
 
 def trials(family, folder, seed, count):
     from jober_payroll import (random_ledgers, workbook_trials, header_trials, sheet_trials, agent_trials,
-                               column_trials, context_trials)
+                               column_trials, context_trials, row_trials)
     if family == "agent":
         # 한 반복에서 14개 장애와 2개 중단 조건을 두 경로로 모두 실행한다.
         size = len(agent_trials.FAULTS) + len(agent_trials.CONTROLS)
@@ -26,14 +26,15 @@ def trials(family, folder, seed, count):
     if family == "column":
         return column_trials.iter_trials(folder, seed, count, column_trials.TRAPS)
     module = {"csv": random_ledgers, "book": workbook_trials, "header": header_trials,
-              "sheet": sheet_trials, "context": context_trials}[family]
+              "sheet": sheet_trials, "context": context_trials, "row": row_trials}[family]
     return module.run(folder, seed, count)
 
 
 def category(family, row):
-    from jober_payroll import context_trials, agent_trials
+    from jober_payroll import context_trials, agent_trials, row_trials
     scenario = row.get("scenario")
-    if family == "context" and scenario in context_trials.CONFLICT:
+    if ((family == "context" and scenario in context_trials.CONFLICT)
+            or (family == "row" and scenario in row_trials.REVIEW)):
         return "conflict"
     if family == "header" and scenario == "코드만":
         return "unlabelled"

@@ -783,6 +783,9 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
             want.setdefault(a.source, label)
     for k, a in rec.attendance.items():
         want.setdefault(a.source, f"근태 · {k}")
+    metadata = {ref: k for k, locations in rec.context_refs.items() for ref in locations}
+    for ref, key in metadata.items():
+        want.setdefault(ref, "귀속월" if key == "귀속기간" else key)
     want.setdefault(rec.row_source, "성명")
     grid = hits = refs = None
     if rec.row_source.page and re.fullmatch(r"p\d+표\d+", rec.row_source.sheet or ""):
@@ -800,6 +803,9 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
                 continue
             cell = g.cell(ref.row, ref.col)
             if not cell:
+                if ref in metadata and ref == g.empty_ref(ref.row, ref.col):
+                    matches[ref] = ref.row, ref.col
+                    found[ref.row, ref.col] = label
                 continue
             # 한 칸에서 여러 조각을 읽을 때 원문이 출처에 추가된다. 나머지 좌표는 전부 일치해야 한다.
             if cell.ref != ref and not (ref.raw_text == str(cell.value) and replace(cell.ref, raw_text=ref.raw_text) == ref):
