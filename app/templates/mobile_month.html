@@ -21,6 +21,7 @@
       {% if action %}<div class="mchips"><a class="chip dark" href="{{ action.href }}">{{ action.label }}</a></div>{% endif %}
     </section>
 
+    {% include '_period_compare.html' %}
     <div class="msec mpeople-title">직원별 내역 <a href="{{ url_for('mobile.archive') }}">보관함에서 찾기</a></div>
     <div class="mlist">
       {% for x in rows %}{{ person(x) }}{% endfor %}

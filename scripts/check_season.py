@@ -131,6 +131,20 @@ def rehearse(browser, base, run, width, shots, backup):
         show("apr-back", "가게 직원은 이제 7명입니다.", more, "5월 메일 받기")
         month = 5
         require("9,879,422" in hero.inner_text(), "5월 수정 전")
+        # 담당자가 선택하면 원본을 대조할 수 있다. 이 절차는 대본의 이의제기나 승인 상태를 바꾸지 않는다.
+        for address in ("/m/month/2027-05", "/c/데모카페/2027-05/"):
+            extra = ctx.new_page()
+            extra.goto(base + address)
+            box = extra.locator("#month-compare")
+            box.locator("summary").click()
+            require("윤동우 · 식대" in box.inner_text() and "100,000원" in box.inner_text(), "반복 지급 항목 비교")
+            require(box.evaluate("""e => [e, ...e.querySelectorAll('*')].every(
+                n=>!n.clientWidth || n.scrollWidth <= n.clientWidth + 2)"""), "월 비교 가로 넘침")
+            if shots:
+                box.screenshot(path=shots / ("compare-mobile.png" if "/m/" in address else "compare-pc.png"))
+            box.get_by_text("4월 원본").click()
+            require("윤동우" in extra.locator("body").inner_text(), "전월 원본")
+            extra.close()
         confirm("may", 7)
         show("may-inbox", "5월 합계는 맞지만 윤동우의 식대가 빠져 있습니다.",
              hero.get_by_text("받은 알림톡 보기"), "알림톡 보기")

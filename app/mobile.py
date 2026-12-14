@@ -2409,6 +2409,7 @@ def month(period):
     b = next((x for x in blocks(mst) if x["period"] == period), None)
     action = (hero(mst, period) or {}).get("link")
     return render_template("mobile_month.html", m=mst.data, period=period, label=month_label(period), s=s, rows=rows,
+                           comparison=R._period_comparison(wp, period, recs), mobile_compare=True,
                            action=action, b=b, events=month_events(mst, period), amount=_period_amount(s), wp=wp)
 
 

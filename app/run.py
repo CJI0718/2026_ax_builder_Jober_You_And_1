@@ -369,6 +369,37 @@ def _summary(recs):
             "repeated": sum(_repeated(r) for _, r in recs), "scope": scope}
 
 
+def _period_comparison(wp, period, recs):
+    """읽기가 끝난 두 달만 대조한다. 미확정·중복 자료나 파일 선택 대기 중에는 합계를 비교하지 않는다."""
+    import period_compare
+
+    before = period_compare.previous(period)
+    if not before or missing_workplace(wp):
+        return None
+
+    def ready(pairs):
+        s = _summary(pairs)
+        if (not s["ok"] or s["hold"] or s["missing"] or s["repeated"] or s["scope"]
+                or _locked_files({key for key, _ in pairs})):
+            return []
+        return s["ok"]
+
+    current = ready(recs)
+    if not current:
+        return None
+    prior = ready(_co_records(wp, before))
+    if not prior:
+        return None
+    earlier = period_compare.previous(before)
+    older = ready(_co_records(wp, earlier)) if earlier else []
+    result = period_compare.compare(wp, period, current, prior, older)
+    if result:
+        by_id = {r.record_id: r for r in current + prior + older}
+        result["versions"] = {rid: _review_revision(by_id[rid]) for change in result["changes"]
+                              for rid in (change["current"], change["prior"], change["older"])}
+    return result
+
+
 def _co_sent(wp, period):
     return [x for x in read_log() if x.get("workplace") == wp and (x.get("period") or "미상") == period]
 
@@ -427,7 +458,7 @@ def co_home(wp, period):
     has_notice = bool(_saved)
     return _co_render("co_home.html", wp, period, s=s, keys=keys, locked=locked, drafts=drafts, todos=todos, memos=memos,
                       ins=ins, ins_checks=ins_checks, has_notice=has_notice, ready=ready, sent_count=len(sent_ok),
-                      ledgers=ledgers, office=office,
+                      ledgers=ledgers, office=office, comparison=_period_comparison(wp, period, recs),
                       msg=request.args.get("msg"))
 
 
@@ -1295,6 +1326,12 @@ def _stale_review(rid):
 @app.route("/review/<rid>")
 def review_view(rid):
     _ensure()
+    if "comparison" in request.args:
+        hit = STATE["index"].get(rid)
+        if not hit or request.args["comparison"] != _review_revision(hit[1]):
+            return render_template("message.html", title="대조했던 급여가 바뀌었어요",
+                                   body="현재 회사와 귀속월을 선택한 뒤 지난달과 다시 비교해 주세요.",
+                                   resume_url=url_for("home_root", pick=1)), 409
     key, rec = STATE["index"].get(rid) or abort(404)
     res = STATE["results"][key]
     _notice_lines(rec.workplace, _pkey(rec), _co_records(rec.workplace, _pkey(rec)))   # docs/20: 저장된 고지내역 대조를 붙여 둠

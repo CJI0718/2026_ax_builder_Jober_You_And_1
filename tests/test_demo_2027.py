@@ -114,6 +114,17 @@ def test_demo_2027_full_story(env):
     assert mobile.M().data["sent"]["2027-04"]["n"] == 7
     # 5월: 윤동우 식대 누락 — 검산은 맞아서 그대로 보냄 → 직원이 알림톡 보고 이의제기
     _act(c, "next_mail")
+    import re
+    for url in ["/m/month/2027-05", "/c/데모카페/2027-05/"]:
+        section = c.get(url).text.split('id="month-compare">')[1].split("</details>")[0]
+        assert "윤동우 · 식대" in section and "지난 두 달 매월 100,000원" in section
+        assert "지급 항목 변동 1건" in section and "-100,000원" in section
+        links = re.findall(r'href="([^"]+)"', section)
+        assert len(links) == 3
+        for href in links:
+            page = c.get(href.replace("&amp;", "&"))
+            assert page.status_code == 200 and "윤동우" in page.text
+    assert len(run.read_log()) == 22 and not mobile.todos(mobile.M())
     press_confirm(c, "2027-05", "now")
     page = c.get("/m/sent/2027-05").get_data(as_text=True)
     assert page.count("임금명세서 발급 안내") == 7 and "지급일 : 2027-05-25" in page
@@ -126,6 +137,8 @@ def test_demo_2027_full_story(env):
     assert "식대 이번 달 없음 (지난달 100,000원)" in mail
     _act(c, "next_mail")                                                       # 5월 수정본
     assert "식대 0원 → 100,000원" in _bots(mobile)
+    assert "윤동우 · 식대" not in c.get("/m/month/2027-05").text
+    assert c.get(links[-1]).status_code == 409
     corr = mobile.M().data["corrections"]["2027-05"]
     assert len(corr) == 1 and "윤동우" in corr[0]
     press_confirm(c, "2027-05", "now")

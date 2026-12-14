@@ -92,6 +92,7 @@
   {% endfor %}
   {% if s.ex %}<p class="small muted">사업소득 등 명세서 대상에서 제외한 내역이 {{ s.ex|length }}건 있어요.</p>{% endif %}
 </section>
+{% include '_period_compare.html' %}
 {% if ins %}
 <section class="card head-row">
   <div><h2>4대보험 대조{% if ins_checks %} · {{ ins_checks|length }}명 확인 권장{% endif %}</h2>
