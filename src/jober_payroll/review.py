@@ -138,6 +138,9 @@ KINDS = [
     Kind("fraction", r"원 단위 아래 소수가 있음", OWNER_STAFF, "ack", "소수 금액 확인",
          "원 단위 아래 소수가 있는 금액이에요. 천 단위를 마침표로 적은 파일(유럽식 설정 CSV 등)이면 금액이 1000분의 1로 읽혔을 수 있어요. "
          "원본과 대조해 맞으면 근거를 적고 '확인 처리'로 닫고, 틀리면 원본(엑셀)을 다시 받으세요."),
+    Kind("formula_link", r"수식이 다른 직원의 금액 칸", OWNER_OFFICE, "ack", "다른 직원 칸 참조",
+         "합계가 맞아도 참조한 직원이 다를 수 있어요. 작성처에 수식과 대상 직원을 확인하세요. "
+         "잘못 연결됐다면 수정본을 요청하고, 의도한 참조라면 확인 근거를 남겨 주세요."),
     Kind("formula_override", r"수식이 아니라 숫자를 직접 입력함", OWNER_OFFICE, "ack", "수식 대신 직접 입력",
          "같은 열의 다른 직원은 수식(예: 시급×시간)으로 계산되는데 이 칸만 숫자를 직접 쳐 넣었어요. 항목 금액은 합계 검산으로 "
          "잡히지 않아서 물어요. 고친 이유를 확인했으면 근거를 적고 '확인 처리', 틀렸으면 금액을 고치세요."),
@@ -673,7 +676,7 @@ def apply_post(records: list[PayrollRecord], store: Store | None):
             for q in rec.questions:
                 k = classify(q)
                 exact = a["args"].get("question")
-                if k.code == code and k.code in ACKABLE and (q == exact if exact else code != "other"):
+                if k.code == code and k.code in ACKABLE and (q == exact if exact else code not in {"other", "formula_link"}):
                     rec.resolved.append({"question": q, "reason": a["reason"], "by": a["by"], "at": a["at"],
                                          "action_id": a["id"]})
                     closed = True

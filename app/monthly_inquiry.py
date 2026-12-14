@@ -19,6 +19,7 @@ _TOPICS = {
     "color_mark": ("색으로 표시한 칸", "색 표시가 이번 달에 수정한 금액을 뜻하는지 알려 주세요."),
     "provisional": ("임시 금액", "확정 금액과 일치하는지 확인해 주세요."),
     "formula_override": ("수식 대신 직접 입력한 값", "이번 달에만 조정한 금액인지 확인해 주세요."),
+    "formula_link": ("다른 직원 칸 참조", "이 직원에게 적용할 금액과 수식이 가리킨 위치를 확인하고, 잘못 연결된 경우 수정본을 부탁드립니다."),
     "hidden_col": ("숨긴 열의 금액", "이번 달 지급·공제에 포함하는 열인지 확인해 주세요."),
     "attendance_conflict": ("근태표 대조", "이번 달에 적용할 직원별 근태 기록을 알려 주세요."),
     "cross": ("장부 간 차이", "어느 장부를 기준으로 해야 할지 알려 주세요."),
@@ -52,6 +53,9 @@ def _detail(rec, code, label, q):
         return ("표 합계", m[2] if m else label, m[1] if m else _loc(rec.row_source))
     title = rec.employee.name or "성명 확인"
     src = _loc(rec.row_source)
+    if code == "formula_link":
+        cells = re.search(r" ([A-Z]{1,3}\d+) 수식이 다른 직원의 금액 칸\(((?:다른 시트 )?[A-Z]{1,3}\d+)\)", q)
+        return title, label, (f"{cells[1]} → {cells[2]}" if cells else src)
     if code == "no_formula_result" and rec.formula_refs:
         keys = [(name, _loc(ref)) for name, refs in rec.formula_refs.items() for ref in refs]
         return title, "·".join(name for name, _ in keys), "·".join(loc for _, loc in keys)

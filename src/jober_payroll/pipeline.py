@@ -44,7 +44,10 @@ def process_file(path: str, store=None, *, patterns=True) -> FileResult:
     from .offices import detect_origin
     if res.kind in ("xlsx", "xlsm", "xls") and res.records:
         from .sheets import check_coverage
-        check_coverage(res, _grids(path))
+        from .formula_links import check_formula_links
+        grids = _grids(path)
+        check_coverage(res, grids)
+        check_formula_links(res.records, grids)
     res.signals = draft_signals(path)
     try:
         res.origin = detect_origin(_grids(path), res.file)

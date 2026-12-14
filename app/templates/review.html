@@ -293,7 +293,7 @@
       <form action="{{ url_for('review_act', rid=rec.record_id) }}" method="post" class="mini"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="op" value="ack"><input type="hidden" name="code" value="{{ k.code }}">
         <input name="reason" placeholder="확인 근거 (필수, 예: 사무소 회신 — 환급 맞음)" size="34" required>
         <input type="hidden" name="question" value="{{ q }}">
-        {% if k.code != 'other' %}<label class="small"><input type="checkbox" name="scope" value="file"> 이 파일의 같은 사유 모두</label>{% endif %}
+        {% if k.code not in ('other', 'formula_link') %}<label class="small"><input type="checkbox" name="scope" value="file"> 이 파일의 같은 사유 모두</label>{% endif %}
         <button class="btn small">확인 처리</button></form>
       {% if k.owner == '사무소' %}<div class="small"><a href="{{ url_for('inquiry', key=key) }}">사무소 확인 요청문 만들기 →</a></div>{% endif %}
     {% endif %}

@@ -1371,6 +1371,8 @@ def review_act(rid):
                 return _stale_review(rid)
             if scope_file and code == "other":
                 raise ValueError("기타 사유는 같은 직원의 질문도 하나씩 대조한 뒤 확인해 주세요.")
+            if scope_file and code == "formula_link":
+                raise ValueError("다른 직원을 참조한 수식은 직원별로 각 칸의 근거를 확인해 주세요.")
             args = {"code": code} if scope_file else {"code": code, "question": question}
             STORE.add_action("ack", target, args, by, reason, ctx)
         else:
