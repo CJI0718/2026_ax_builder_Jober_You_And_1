@@ -14,6 +14,8 @@ import sys
 import openpyxl
 import pytest
 
+from mobile_form import press_confirm
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEMO = os.path.join(ROOT, "data", "demo")
 D07 = os.path.join(DEMO, "데모카페_급여대장_2026-07_처음보는헤더.csv")
@@ -146,7 +148,7 @@ def test_report_card_three_choices(boot):
     open(junk, "wb").write(b"%PDF-1.4 not really a payroll")
     run, mobile, c = start([D07, _month08_as_xlsx(tmp), junk])
     _setup(c, mobile)
-    c.post("/m/confirm/2026-07", data={"do": "now"})
+    press_confirm(c, "2026-07", "now")
 
     # 8월이 엑셀로 옴 → 요약 카드 하나, 선택지 3개 (연락처가 없으면 전화 대신 '연락처 넣기')
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})
@@ -191,12 +193,12 @@ def test_dispute_revision_any_shape(boot, kind):
     tmp, start = boot
     run, mobile, c = start([D07, D08, D09, _revised_09(tmp, kind)])
     _setup(c, mobile)
-    c.post("/m/confirm/2026-07", data={"do": "now"})
+    press_confirm(c, "2026-07", "now")
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})
     _press(c, mobile, "다음 달부터 자동")
-    c.post("/m/confirm/2026-08", data={"do": "now"})
+    press_confirm(c, "2026-08", "now")
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})
-    c.post("/m/confirm/2026-09", data={"do": "now"})
+    press_confirm(c, "2026-09", "now")
     st = mobile.M().data
     tok = next(t for t, a in st["alimtalk"].items() if a["period"] == "2026-09" and a["name"] == "윤동우")
     c.post(f"/e/{tok}/dispute", data={"code": "pay", "text": "식대가 덜 들어온 것 같아요"})
@@ -297,7 +299,7 @@ def test_offices_colored_and_switch(boot):
     offs = mobile.offices(mobile.M())
     assert [(o["role"], o["sender"]) for o in offs] == [("세무사", True), ("노무사", False)]
     assert offs[0]["fg"] != offs[1]["fg"]                                         # 역할마다 다른 색
-    c.post("/m/confirm/2026-07", data={"do": "now"})
+    press_confirm(c, "2026-07", "now")
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})                 # 8월: 평소와 다른 점 카드
     home = c.get("/m").get_data(as_text=True)
     assert "사무소 전체 ▾" in home and "mbadge" in home and offs[1]["name"] in home

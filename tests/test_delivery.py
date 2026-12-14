@@ -11,6 +11,7 @@ import openpyxl
 
 from jober_payroll import delivery as D
 from jober_payroll.schema import Status
+from mobile_form import confirm_data, press_confirm
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
@@ -74,7 +75,7 @@ def test_corrupt_log_keeps_good_rows_and_blocks_pc_mobile_and_reset(company, bro
     assert log.read_bytes() == original and len(mobile.M().profile["roster"]) == 5
     log.write_bytes(good)
     assert "이번에 보낼 명세서 3명" in c.get("/m/confirm/2026-07").text
-    c.post("/m/confirm/2026-07", data={"do": "now"})
+    press_confirm(c, "2026-07", "now")
     assert len(D.completed(run.read_log())) == 5 and len(mobile.M().data["alimtalk"]) == 3
 
 
@@ -90,7 +91,7 @@ def test_history_line_missing_final_newline_is_preserved_and_separated(company):
 
 def test_bad_history_stops_reservation_and_cannot_issue_a_link(company):
     run, mobile, c, recs = company
-    c.post("/m/confirm/2026-07", data={"do": "reserve"})
+    press_confirm(c, "2026-07", "reserve")
     mst = mobile.M()
     assert mst.data["reserved"]
     log = Path(run.SEND_LOG)
@@ -127,7 +128,7 @@ def test_write_failure_cannot_issue_links_or_complete_a_partial_batch(company, m
             raise PermissionError
         return original_replace(src, dst)
     monkeypatch.setattr(os, "replace", refused)
-    for path, args in (("/send", payload(recs[1])), ("/m/confirm/2026-07", {"do": "now"})):
+    for path, args in (("/send", payload(recs[1])), ("/m/confirm/2026-07", confirm_data(c, "2026-07", "now"))):
         response = c.post(path, data=args)
         assert response.status_code == 409 and "저장하지 못했어요" in response.text
         assert log.read_bytes() == before
@@ -149,7 +150,7 @@ def test_competing_history_change_keeps_newer_log(company):
 @pytest.mark.parametrize("when", ["2026-11-31T14:45", "2026-01-01", "24:96", None, {}])
 def test_reservation_with_broken_time_does_not_fire(company, when):
     run, mobile, c, _ = company
-    c.post("/m/confirm/2026-07", data={"do": "reserve"})
+    press_confirm(c, "2026-07", "reserve")
     mst = mobile.M()
     mst.data["reserved"]["2026-07"]["when"] = when
     mst.save()
@@ -170,7 +171,7 @@ def test_invalid_clock_does_not_turn_booking_into_immediate_send(company):
 
 def test_due_reservation_after_pc_sent_all_does_not_create_blank_receipt(company):
     run, mobile, c, recs = company
-    c.post("/m/confirm/2026-07", data={"do": "reserve"})
+    press_confirm(c, "2026-07", "reserve")
     for rec in recs:
         c.post("/send", data=payload(rec))
     mst = mobile.M()
@@ -333,7 +334,7 @@ def test_same_statement_sent_once_across_devices(company):
     run, mobile, c, recs = company
     c.post("/send", data=payload(recs[0]))
     assert "이번에 보낼 명세서 4명" in c.get("/m/confirm/2026-07").text
-    c.post("/m/confirm/2026-07", data={"do": "now"})
+    press_confirm(c, "2026-07", "now")
     assert len(mobile.M().data["alimtalk"]) == 4
     assert len(D.completed(run.read_log())) == 5
     assert "이미 발송" in c.post("/send", data=payload(recs[1]), follow_redirects=True).text
@@ -363,12 +364,79 @@ def test_reservation_rechecks_phone_and_excludes_non_wages(company):
     run, mobile, c, recs = company
     recs[0].status = Status.EXCLUDED
     assert "이번에 보낼 명세서 4명" in c.get("/m/confirm/2026-07").text
-    c.post("/m/confirm/2026-07", data={"do": "reserve"})
+    press_confirm(c, "2026-07", "reserve")
     mst = mobile.M()
     assert mst.data["reserved"]
     mst.profile["roster"][2]["phone"] = "010-0000-0123"
     assert not mobile.fire_reservations(mst, force=True)
     assert not mst.data["reserved"] and run.read_log() == []
+
+
+@pytest.mark.parametrize("bad", ["empty", "no_action", "no_batch", "unknown", "duplicate", "other_action", "other_batch"])
+def test_mobile_requires_explicit_displayed_choice(company, bad):
+    run, mobile, c, _ = company
+    data = confirm_data(c, "2026-07", "now")
+    if bad == "empty":
+        data.clear()
+    elif bad == "no_action":
+        del data["do"]
+    elif bad == "no_batch":
+        del data["batch"]
+    elif bad == "unknown":
+        data["do"] = "later"
+    elif bad == "duplicate":
+        data["do"] = ["now", "reserve"]
+    elif bad == "other_action":
+        data["do"] = "reserve"
+    elif bad == "other_batch":
+        data["batch"] = [data["batch"], "old"]
+    page = c.post("/m/confirm/2026-07", data=data, follow_redirects=True)
+    st = mobile.M().data
+    assert not run.read_log() and not st["sent"] and not st["alimtalk"] and not st.get("reserved")
+    assert page.status_code == 200 and "다시 확인해 주세요" in page.text
+
+
+@pytest.mark.parametrize("action", ["reserve", "now"])
+def test_mobile_reconfirms_if_pc_sent_to_one_person(company, action):
+    run, mobile, c, recs = company
+    data = confirm_data(c, "2026-07", action)
+    c.post("/send", data=payload(recs[0]))
+    page = c.post("/m/confirm/2026-07", data=data, follow_redirects=True)
+    assert len(run.read_log()) == 1 and not mobile.M().data.get("reserved")
+    assert "이번에 보낼 명세서 4명" in page.text and "다시 확인해 주세요" in page.text
+    press_confirm(c, "2026-07", action)
+    if action == "reserve":
+        with run.app.test_request_context("/m"):
+            assert mobile.fire_reservations(mobile.M(), force=True) == 4
+    assert len(run.read_log()) == 5
+
+
+def test_mobile_reconfirms_booking_time_and_double_press_is_safe(company):
+    run, mobile, c, _ = company
+    old = confirm_data(c, "2026-07", "reserve")
+    mst = mobile.M()
+    mst.profile["send_time"] = "12:34"
+    mst.save()
+    page = c.post("/m/confirm/2026-07", data=old, follow_redirects=True)
+    assert not mobile.M().data.get("reserved")
+    assert "다시 확인해 주세요" in page.text and "오후 12시 34분" in page.text
+    fresh = confirm_data(c, "2026-07", "reserve")
+    c.post("/m/confirm/2026-07", data=fresh)
+    first = mobile.M().data
+    assert first["reserved"]["2026-07"]["when"].endswith("12:34")
+    c.post("/m/confirm/2026-07", data=fresh)
+    assert mobile.M().data == first and not run.read_log()
+
+
+@pytest.mark.parametrize("period", ["garbage", "2026-00", "2026-13", "2026-1", "미상"])
+def test_invalid_period_links_do_not_send_or_crash(company, period):
+    run, mobile, c, _ = company
+    data = confirm_data(c, "2026-07", "now")
+    for tab in ["month", "sent", "confirm", "diff"]:
+        page = c.get(f"/m/{tab}/{period}", follow_redirects=True)
+        assert page.status_code in (200, 404)
+    c.post(f"/m/confirm/{period}", data=data)
+    assert not run.read_log() and not mobile.M().data.get("reserved")
 
 
 def test_old_link_cannot_display_replaced_row_or_namesake(company):

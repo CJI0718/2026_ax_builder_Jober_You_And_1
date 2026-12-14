@@ -44,8 +44,12 @@ def won(v) -> str:
     return f"{v:,}"
 
 
+def valid_period(period) -> bool:
+    return isinstance(period, str) and re.fullmatch(r"20[0-9]{2}-(?:0[1-9]|1[0-2])", period) is not None
+
+
 def month_label(period: str) -> str:
-    if not period or period == "미상" or len(period) < 7:
+    if not valid_period(period):
         return "귀속월 미상"
     return f"{int(period[5:7])}월"
 

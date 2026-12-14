@@ -10,6 +10,8 @@ import sys
 
 import pytest
 
+from mobile_form import press_confirm
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -73,7 +75,7 @@ def test_mobile_full_flow(env):
     # 7월: 모두 확정 → '발송 대상 확인'만 알림 (앱이 알아서 보내지 않음) → 사람이 지금 보내기
     assert "2026-07" in st["scheduled"] and "2026-07" not in st["sent"]
     assert not any(ch["action"] == "send" for m in st["messages"] for ch in m["chips"])
-    c.post("/m/confirm/2026-07", data={"do": "now"})
+    press_confirm(c, "2026-07", "now")
     assert "2026-07" in mobile.M().data["sent"]
 
     # 8월: 모르는 항목 질문 → 규칙으로 저장 → 음성으로 보내기
@@ -82,20 +84,20 @@ def test_mobile_full_flow(env):
     assert any(r["type"] == "column_std" for r in run.STORE.rules)
     r = c.post("/m/say", data={"text": "8월 명세서 보내줘", "voice": "1"})   # 말로는 바로 안 보내고 확인 화면으로
     assert r.headers["Location"].endswith("/m/confirm/2026-08") and "2026-08" not in mobile.M().data["sent"]
-    c.post("/m/confirm/2026-08", data={"do": "now"})
+    press_confirm(c, "2026-08", "now")
     assert "2026-08" in mobile.M().data["sent"]
 
     # 9월: 규칙 자동 적용 → 멈춰 → 말로 보내기
     c.post("/m/act", data={"action": "next_mail", "args": "{}"})
     assert any("규칙" in m["text"] for m in _msgs(mobile)[-4:])
     # 9월: 사람이 '오전 9시에 보내기'로 예약 → 멈춰(예약 취소) → 다시 예약 → 시각이 되면 보냄
-    c.post("/m/confirm/2026-09", data={"do": "reserve"})
+    press_confirm(c, "2026-09", "reserve")
     st = mobile.M().data
     assert "2026-09" in st["reserved"] and st["reserved"]["2026-09"]["when"][11:16] == "09:00"
     assert "2026-09" not in st["sent"]
     _say(c, "멈춰")
     assert "2026-09" not in mobile.M().data.get("reserved", {}) and "2026-09" not in mobile.M().data["sent"]
-    c.post("/m/confirm/2026-09", data={"do": "reserve"})
+    press_confirm(c, "2026-09", "reserve")
     c.post("/m/act", data={"action": "reserve_due", "args": "{}"})          # 시연: 예약 시각이 됐다고 치기
     assert "2026-09" in mobile.M().data["sent"] and not mobile.M().data["reserved"]
 
@@ -179,7 +181,7 @@ def test_home_cards_month_upload_and_mail_draft(env):
     assert h["link"]["href"].endswith("/m/confirm/2026-07")
     pg = c.get("/m/confirm/2026-07").get_data(as_text=True)
     assert "지금 보내기" in pg and "에 보내기 (예약)" in pg and "번호 ✓" in pg
-    c.post("/m/confirm/2026-07")
+    press_confirm(c, "2026-07", "now")
     page = c.get("/m").get_data(as_text=True)
     assert "보냈어요" in page and "발송 완료" in page
     assert "보냈어요" not in c.get("/m").get_data(as_text=True)          # 알림은 한 번만
@@ -212,7 +214,7 @@ def test_home_cards_month_upload_and_mail_draft(env):
     assert len(st["corrections"]["2026-07"]) == 1
     pg = c.get("/m/confirm/2026-07").get_data(as_text=True)
     assert "정정본 보내기" in pg and who in pg
-    c.post("/m/confirm/2026-07")
+    press_confirm(c, "2026-07", "now")
     st = mobile.M().data
     assert "2026-07" not in st.get("corrections", {})
     fixed = [a for a in st["alimtalk"].values() if a["period"] == "2026-07" and a.get("kind") == "정정 안내"]
@@ -278,7 +280,7 @@ def test_alerts_and_archive(env):
     for lab in ["네, 시작", "내 메일 연결", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
     assert mobile.detect_alerts(mobile.M(), "데모카페", "2026-07") == []      # 첫 달: 비교 대상 없음
-    c.post("/m/confirm/2026-07", data={"do": "now"})
+    press_confirm(c, "2026-07", "now")
     for _ in range(2):                                                          # 8월(질문→규칙), 9월
         c.post("/m/act", data={"action": "next_mail", "args": "{}"})
         if any(t["type"] == "msg" for t in mobile.todos(mobile.M())):
@@ -380,7 +382,7 @@ def test_alerts_and_archive(env):
     assert acts and "담당자 확인" in acts[-1]["reason"]
 
     # 사람이 예약해 둔 뒤 확인할 것이 생기면, 예약 시각이 돼도 보내지 않고 예약을 푼다
-    c.post("/m/confirm/2026-09", data={"do": "reserve"})
+    press_confirm(c, "2026-09", "reserve")
     assert "2026-09" in mobile.M().data["reserved"]
     st = mobile.M()
     st.data["alerts"]["2026-09"] = {"items": [{"code": "net", "title": "시험", "detail": "", "state": "new"}], "at": ""}

@@ -212,8 +212,27 @@ def check(browser, base, shots, pt=False, story=False, history=None):
         page.go_back()
         page.reload()
         assert "이번에 보낼 명세서 4명" in page.locator(".send-preview").inner_text()
+        # 휴대폰에서 확인한 4명 중 한 명을 PC 탭에서 먼저 보낸 뒤, 이전 버튼을 누른다.
+        desk = context.new_page()
+        desk.goto(base + "/c/데모카페/2026-07/send")
+        desk.locator(".pick:enabled").first.check()
+        desk.get_by_role("button", name="고른 직원 발송").last.click()
+        assert "모의 발송 1건 완료" in desk.locator("body").inner_text()
+        desk.close()
+        after_pc = history.read_bytes()
+        click("지금 보내기")
+        assert "다시 확인해 주세요" in page.get_by_role("alert").inner_text()
+        assert "이번에 보낼 명세서 3명" in page.locator(".send-preview").inner_text()
+        assert "남은 직원 3명" in page.locator(".mhero-k").inner_text()
+        assert page.locator(".mhero-v").inner_text() in page.locator(".send-preview").inner_text()
+        assert page.locator(".mconf-r.sent-receipt").count() == 2
+        assert page.locator(".mconf-r").first.inner_text().endswith("보낼 예정")
+        assert history.read_bytes() == after_pc
+        snap("mobile-reconfirm")
     click("지금 보내기")
     assert "발송 완료" in page.locator("body").inner_text()
+    if history:
+        assert len(history.read_bytes().splitlines()) == 5
     page.goto(base + "/m?p=2026-07")
     page.locator("#hero").get_by_text("받은 알림톡 보기").click()
     snap("mobile-sent")

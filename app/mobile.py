@@ -7,6 +7,7 @@ run.py가 register(app_module)로 붙인다. 엔진·검토·사무소 기능은
 from __future__ import annotations
 
 import glob
+import hashlib
 import json
 import os
 import re
@@ -71,6 +72,13 @@ def _release(exc=None):
     # 이 요청이 직접 획득한 잠금만 한 번 해제한다.
     if request.environ.pop("jober.locked", False):
         LOCK.release()
+
+
+@bp.before_request
+def _check_period_link():
+    args = request.view_args or {}
+    if "period" in args and not AS.valid_period(args["period"]):
+        return redirect(url_for("mobile.home"))
 
 
 def _poll_min():
@@ -950,9 +958,15 @@ def _recipients(mst, wp, period, only=None):
 
 def _batch(mst, recs):
     # 예약 후 같은 파일에서 직접 금액·연락처만 고친 경우도 다시 확인한다.
-    import hashlib
     return hashlib.sha256(json.dumps([sorted((r.file_sha, delivery.version(r)) for r in recs),
                                      mst.profile["roster"]], sort_keys=True).encode()).hexdigest()
+
+
+def _confirmation(batch, action, pending, corr, reserved, when):
+    """확인한 화면과 같은 발송 종류·미발송 대상·예약 시각일 때만 단추를 처리한다."""
+    shown = [batch, action, sorted(delivery.version(r) for r in pending),
+             bool(corr), reserved, when if action == "reserve" else None]
+    return hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()
 
 
 def fire_reservations(mst, force=False):
@@ -961,7 +975,7 @@ def fire_reservations(mst, force=False):
     for p, rv in list(mst.data.get("reserved", {}).items()):
         when = _reservation_date(rv.get("when")) if isinstance(rv, dict) else None
         if (when is None or not rv.get("wp") or rv["wp"] != mst.profile.get("company")
-                or not re.fullmatch(r"20[0-9]{2}-(?:0[1-9]|1[0-2])", p)):
+                or not AS.valid_period(p)):
             mst.data["reserved"].pop(p)
             mst.say("예약 정보를 확인할 수 없어 발송을 멈췄어요. 회사와 귀속월, 시각을 확인한 뒤 다시 예약해 주세요.")
             continue
@@ -2248,18 +2262,25 @@ def confirm(period):
     already = not R.send_history().problem and bool(recs) and all(delivery.version(r) in done for r in recs)
     can = not reason and not already
     when = _next_9am(mst, (s["dates"] or [None])[0])
-    if request.method == "POST" and request.form.get("batch", batch) != batch:
-        return redirect(url_for("mobile.confirm", period=period, changed=1))
-    if request.method == "POST" and not can:
-        return redirect(url_for("mobile.confirm", period=period))
+    pending = [r for r in recs if delivery.version(r) not in done]
+    reserved = mst.data.get("reserved", {}).get(period)
+    choices = {}
+    if can:
+        choices["now"] = _confirmation(batch, "now", pending, corr, reserved, when)
+        if not corr and when and not reserved:
+            choices["reserve"] = _confirmation(batch, "reserve", pending, corr, reserved, when)
     if request.method == "POST":
-        if request.form.get("do") == "reserve":
-            if corr or not when:
-                return redirect(url_for("mobile.confirm", period=period))
+        if not can:
+            return redirect(url_for("mobile.confirm", period=period))
+        actions = request.form.getlist("do")
+        if (len(actions) != 1 or actions[0] not in choices
+                or request.form.getlist("batch") != [choices[actions[0]]]):
+            return redirect(url_for("mobile.confirm", period=period, changed=1))
+        if actions[0] == "reserve":
             mst.data.setdefault("reserved", {})[period] = {"wp": wp, "when": when, "at": AS._now(), "by": "담당자",
                                                           "batch": batch}
             R.STORE.log({"event": "발송 예약", "by": "담당자", "workplace": wp, "period": period, "reason": f"{when} 알림톡 (모의)"})
-            count = sum(delivery.version(r) not in done for r in recs)
+            count = len(pending)
             mst.say(f"{month_label(period)} 명세서 {count}명을 {_when_label(when)}에 보내도록 예약했어요 (모의). "
                     "그 전에 수정본이 오거나 확인할 게 생기면 보내지 않고 먼저 알려 드릴게요.")
             mst.data["flash"] = len(mst.data["messages"]) - 1
@@ -2279,7 +2300,7 @@ def confirm(period):
         return redirect(url_for("mobile.home"))
     rev = (mst.data.get("revisions", {}).get(period) or [None])[-1]
     people = []
-    for r in recs:
+    for r in sorted(recs, key=lambda item: delivery.version(item) in done):
         vk = _vkey(period, r.employee)
         if corr and vk not in corr:
             continue
@@ -2289,14 +2310,13 @@ def confirm(period):
                        "sent": done.get(delivery.version(r)), "changed": ch})
     rules = sorted({d.split(":", 1)[1].strip() for r in recs for d in r.delegated})
     files = sorted({r.file for r in recs})
-    pending = [r for r in recs if delivery.version(r) not in done]
     pending_net = sum((r.net.value for r in pending if r.net and r.net.value is not None), Decimal(0))
     return render_template("mobile_confirm.html", wp=wp, people=people, rules=rules, month=month_label(period), period=period, corr=corr,
                            overlap=_compare_link(wp, period) if s["repeated"] else None,
                            pending_n=len(pending), pending_net=AS.won(pending_net),
                            total=AS.won(s["net"]), missing=s["missing"], pay=", ".join(s["dates"]) or "—", can=can, files=files, title="발송 대상 확인", already=already,
                            won=lambda v: AS.won(Decimal(v)) + "원" if v not in (None, "") else "없음",
-                           reserved=mst.data.get("reserved", {}).get(period), when_label=_when_label, batch=batch, reason=reason,
+                           reserved=reserved, when_label=_when_label, choices=choices, reason=reason,
                            when=_when_label(when))
 
 
