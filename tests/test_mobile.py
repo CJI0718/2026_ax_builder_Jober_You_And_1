@@ -199,6 +199,9 @@ def test_home_cards_month_upload_and_mail_draft(env):
     for col in ("식대", "세전 급여", "세후 지급액"):
         k = hdr.index(col)
         rows[2][k] = f"{int(rows[2][k].replace(',', '')) + 10000:,}"
+        for tot in rows:                                       # 사무소가 고친 수정본이면 합계 행도 같이 고쳐져 있다
+            if tot and "합계" in tot[0] and tot[k].replace(',', '').isdigit():
+                tot[k] = f"{int(tot[k].replace(',', '')) + 10000:,}"
     buf = io.StringIO()
     _csv.writer(buf).writerows(rows)
     r = c.post("/m/upload", data={"file": (io.BytesIO(buf.getvalue().encode("utf-8-sig")), "데모카페_급여대장_2026-07_정정.csv")},

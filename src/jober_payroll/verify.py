@@ -92,8 +92,9 @@ def memo_candidates(memo, diff):
     if not memo or diff is None:
         return []
     out = []
-    for m in re.finditer(r"(\D*?)(\d+(?:\.\d+)?)\s*(만)?", memo):
-        n = Decimal(m.group(2))
+    # 천 단위 쉼표('200,000원')도 한 숫자로 읽는다 — 차이 금액과 정확히 같을 때만 후보가 되므로 넓혀도 안전
+    for m in re.finditer(r"(\D*?)(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(만)?", memo):
+        n = Decimal(m.group(2).replace(",", ""))
         for mult in ((10000,) if m.group(3) else (1, 10000)):
             if n * mult == diff:
                 out.append((re.sub(r"\s", "", m.group(1)) or "메모 항목", n * mult))
@@ -329,7 +330,23 @@ def judge(rec: PayrollRecord, same_name_count: int = 1):
 def verify_all(records: list[PayrollRecord]):
     from collections import Counter
     cnt = Counter((r.file, r.workplace, r.period, r.employee.name) for r in records)
+    # 같은 사람(성명 + 생년월일/사번)이 같은 파일·같은 달에 두 번 → 동명이인이 아니라 중복 (예: 시트를 복사해 둠).
+    # 명세서가 두 번 나가지 않도록 둘 다 보류하고 어느 쪽이 맞는지 묻는다.
+    def ident(r):
+        e = r.employee
+        return (r.file, r.workplace, r.period, e.name, e.birth or e.emp_no) if (e.birth or e.emp_no) else None
+    same = {}
+    for r in records:
+        if ident(r):
+            same.setdefault(ident(r), []).append(r)
     for rec in records:
         run_checks(rec)
         derive_calc_basis(rec)
         judge(rec, cnt[(rec.file, rec.workplace, rec.period, rec.employee.name)])
+    for group in same.values():
+        if len(group) > 1:
+            where = ", ".join(r.row_source.label() if r.row_source else "?" for r in group)
+            for r in group:
+                r.questions.append(f"같은 직원(성명·생년월일)이 같은 달에 {len(group)}번 있음 ({where}) — 명세서는 한 번만 보내야 하므로 "
+                                   "어느 쪽이 맞는지 확인 (시트 복사·수정 전 표가 남았는지)")
+                r.status = Status.REVIEW

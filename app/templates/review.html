@@ -65,6 +65,21 @@
 </section>
 </div>
 
+
+{% if rec.audits %}
+<section class="card" id="audit">
+  <h4>공단 계산과 맞나요? <span class="muted small">4대보험·지방소득세 공제를 요율표로 다시 계산해 본 결과 — 확인용이고, 확정·보류 판정이나 금액은 바꾸지 않아요</span></h4>
+  {% for layer, title in [('공제검산', '공제 검산'), ('고지대조', '공단 고지내역 대조'), ('법정하한', '최저임금·가산수당'), ('유형신호', '근로자 유형 신호'), ('사업장', '사업장 규모'), ('시점', '시점'), ('달력', '이번 달 일정')] %}
+    {% set rows = rec.audits|selectattr('layer', 'equalto', layer)|list %}
+    {% if rows %}<div class="au-group"><div class="small muted">{{ title }}</div>
+      {% for a in rows %}<div class="ckrow"><span class="au au-{{ a.state|replace(' ', '') }}">{{ a.state }}</span> <b class="small">{{ a.name }}</b>
+        <span class="small">{{ a.detail }}</span>{% if a.basis %}<div class="muted small src">근거: {{ a.basis }}</div>{% endif %}</div>{% endfor %}
+    </div>{% endif %}
+  {% endfor %}
+  <div class="muted small">일치 = 원 단위까지 같음 · 근사 = 10원 이내 끝수 차이 · 참고 = 다르지만 제도상 정상일 수 있음 · 확인 필요 = 설명되지 않음.
+    요율·근거는 rates.py와 docs/research 리서치(공식/2차/미확정 표시)를 따름.</div>
+</section>
+{% endif %}
 {% if linked %}
 <section class="card linked">
   <h4>고친 금액에 맞춘 연동 후보 <span class="muted small">프로그램이 다시 계산한 값이에요 — 확인하고 고른 것만 반영돼요</span></h4>

@@ -93,6 +93,39 @@ KINDS = [
          "지급·공제 어디에도 넣지 않은 열입니다. 명세서에 넣지 않아도 되면 '확인 처리'로 닫으세요."),
     Kind("legal", r"법정 기재사항 6/6 미충족", OWNER_STAFF, "none", "법정 기재사항",
          "비어 있는 기재사항을 채워야 확정됩니다."),
+    Kind("total_row", r"합계 행\(.*\)과 직원 금액 합이 다름", OWNER_STAFF, "ack", "합계 행 대조",
+         "원본 표의 합계(소계) 행과 직원 금액의 합이 달라요. 빠진 직원 행(퇴사자·성명 칸이 빈 행 등)이나 잘못 읽은 금액이 있는지 "
+         "원본과 대조해 다른 칸은 고치고, 원본 합계 행이 틀린 것이면 근거를 적고 '확인 처리'로 닫으세요."),
+    Kind("scale", r"1억 원 이상 — ", OWNER_STAFF, "ack", "금액 단위 확인",
+         "월 지급액이 1억 원을 넘어요. '천원' 표기가 있는데 금액은 원 단위로 적혔거나 자릿수가 틀렸을 수 있어요. "
+         "원본과 대조해 단위가 맞으면 근거를 적고 '확인 처리'로 닫고, 틀리면 사무소에 원본 확인을 요청하세요."),
+    Kind("fraction", r"원 단위 아래 소수가 있음", OWNER_STAFF, "ack", "소수 금액 확인",
+         "원 단위 아래 소수가 있는 금액이에요. 천 단위를 마침표로 적은 파일(유럽식 설정 CSV 등)이면 금액이 1000분의 1로 읽혔을 수 있어요. "
+         "원본과 대조해 맞으면 근거를 적고 '확인 처리'로 닫고, 틀리면 원본(엑셀)을 다시 받으세요."),
+    Kind("formula_override", r"수식이 아니라 숫자를 직접 입력함", OWNER_OFFICE, "ack", "수식 대신 직접 입력",
+         "같은 열의 다른 직원은 수식(예: 시급×시간)으로 계산되는데 이 칸만 숫자를 직접 쳐 넣었어요. 항목 금액은 합계 검산으로 "
+         "잡히지 않아서 물어요. 고친 이유를 확인했으면 근거를 적고 '확인 처리', 틀렸으면 금액을 고치세요."),
+    Kind("hidden_row", r"원본 엑셀에서 숨긴 행", OWNER_STAFF, "ack", "숨긴 행",
+         "원본 엑셀에서 숨겨 둔 행이에요. 퇴사자나 지난달 행일 수 있어요. 이번 달 대상이면 근거를 적고 '확인 처리', "
+         "대상이 아니면 이 직원을 제외하세요."),
+    Kind("hidden_col", r"숨긴 열의 금액", OWNER_STAFF, "ack", "숨긴 열 금액",
+         "원본 엑셀에서 숨긴 열의 금액도 읽었어요. 이번 달 지급·공제에 들어가는 열이 맞는지 확인하세요."),
+    Kind("strike", r"취소선", OWNER_STAFF, "ack", "취소선 표시",
+         "원본에서 취소선을 그은 행·칸이에요. 보통 '빼라'는 표시예요. 대상이 아니면 제외하고, 대상이면 근거를 적고 '확인 처리'로 닫으세요."),
+    Kind("color_mark", r"색으로 표시된 칸", OWNER_STAFF, "ack", "색 표시 칸",
+         "같은 열의 다른 칸과 다른 색으로 칠해진 칸이에요. 이번 달 고친 금액이라는 표시인 경우가 많아요. "
+         "고친 이유를 확인했으면 근거를 적고 '확인 처리'로 닫으세요."),
+    Kind("dup_person", r"같은 직원\(성명·생년월일\)이 같은 달에", OWNER_STAFF, "ack", "같은 직원 중복",
+         "같은 사람이 같은 달에 두 번 들어 있어요 (시트를 복사해 두었거나 수정 전 표가 남은 경우). 맞는 쪽 하나만 남기고 "
+         "다른 쪽은 제외하세요. 명세서가 두 번 나가지 않게 둘 다 멈춰 두었어요."),
+    Kind("block_month", r"블록 제목 .*을 말함", OWNER_OFFICE, "ack", "다른 달·소급분 표",
+         "표 위 제목에 다른 달이나 소급분이 적혀 있어요. 이번 달 정기 급여로 봐도 되는지 사무소에 확인하고, 맞으면 근거를 적어 "
+         "'확인 처리', 소급분이면 귀속월을 고치세요."),
+    Kind("masked_name", r"성명 일부가 가려져", OWNER_OFFICE, "ack", "가린 이름",
+         "원본에 이름 일부가 가려져(예: 김*우) 있어요. 명세서에는 실명이 들어가야 하니 사무소에 실명을 확인하세요."),
+    Kind("ocr_scan", r"스캔본\(OCR\)", OWNER_STAFF, "ack", "스캔본 금액 대조",
+         "스캔본·사진은 글자 인식(OCR)으로 읽어 숫자를 잘못 읽을 수 있어요. 왼쪽 원본과 금액을 대조해 다른 칸은 고치고, "
+         "모두 맞으면 근거(예: '원본 이미지와 대조')를 적고 '확인 처리'로 닫으세요. 가능하면 사무소에 엑셀·PDF 원본을 요청하세요."),
 ]
 _OTHER = Kind("other", "", OWNER_STAFF, "ack", "기타", "내용을 확인한 뒤 '확인 처리'로 닫을 수 있어요.")
 ACKABLE = {k.code for k in KINDS if k.form == "ack"} | {"other"}
@@ -265,6 +298,19 @@ class Store:
         changed = {k: v for k, v in self.data["settings"][workplace].items() if before.get(k) != v}
         if changed:
             self.log({"event": "명세서 설정 변경", "by": by or "담당자", "workplace": workplace, "changed": changed})
+
+    # docs/20: 사업장 정보 (4대보험 맞춰보기 탭) — 상시근로자 수·사업자 형태·두루누리 지원
+    @property
+    def profiles(self) -> dict:
+        return self.data.setdefault("profiles", {})
+
+    def save_profile(self, workplace: str, values: dict, by: str):
+        before = dict(self.profiles.get(workplace, {}))
+        self.profiles[workplace] = values
+        self._save()
+        changed = {k: v for k, v in values.items() if before.get(k) != v}
+        if changed:
+            self.log({"event": "사업장 정보 변경", "by": by or "담당자", "workplace": workplace, "changed": changed})
 
     # 사무소 확인 요청
     def record_inquiry(self, file: str, workplace: str, channel: str, n: int, by: str, text: str, kind: str = "보류 사유",

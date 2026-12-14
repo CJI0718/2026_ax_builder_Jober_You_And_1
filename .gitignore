@@ -29,3 +29,5 @@ Thumbs.db
 
 # 자버 톤 데모 영상 캡처 (video_capture_jober.py가 다시 만듦)
 presentation/scripts/shots_jober/
+loop/holdout/*
+!loop/holdout/README.md

@@ -1,0 +1,146 @@
+"""팀원(전유정)이 만든 가상 급여대장 8종 — 바깥에서 온 첫 시험 (docs/25). 네트워크 없음.
+
+AI가 푸는 02·07·08은 실제 호출에서 나온 배치표(tests/data/llm/team*_spec.json)를 저장해 두고 실행기만 시험한다.
+"""
+import collections
+import glob
+import json
+import os
+
+import openpyxl
+import pytest
+
+from jober_payroll.extract import extract_file
+from jober_payroll.llm import assist as A, decide as DC, layout as L, views as V
+from jober_payroll.normalize import parse_amount
+from jober_payroll.schema import IncomeType, Status
+from jober_payroll.verify import verify_all
+
+HERE = os.path.dirname(__file__)
+DIR = os.path.join(HERE, "..", "data", "test_ledgers_20261214")
+pytestmark = pytest.mark.skipif(not os.path.isdir(DIR), reason="팀원 시험 파일 없음")
+
+
+def path(k):
+    return glob.glob(os.path.join(DIR, "엔진입력_8종", f"{k}_*"))[0]
+
+
+def spec(k):
+    return json.load(open(os.path.join(HERE, "data", "llm", f"team{k}_spec.json"), encoding="utf-8"))
+
+
+def truth():
+    out = collections.defaultdict(dict)
+    ws = openpyxl.load_workbook(glob.glob(os.path.join(DIR, "정답지", "00*"))[0], data_only=True).worksheets[0]
+    for r in ws.iter_rows(min_row=4, values_only=True):
+        if isinstance(r[0], int):
+            out[r[1][:2]][str(r[3])] = (r[4], (r[8], r[9], r[10]))
+    ws = openpyxl.load_workbook(glob.glob(os.path.join(DIR, "정답지", "08*"))[0], data_only=True)["99_정답지_및_엔진판정기준"]
+    for r in ws.iter_rows(min_row=4, values_only=True):
+        if isinstance(r[0], int):
+            out["08"][str(r[1])] = (r[2], (r[6], r[8], r[9]))
+    return out
+
+
+def test_income_type_is_decided_per_employee():
+    """강사 2명 때문에 같은 표의 정규직·일용직까지 '제외'되던 문제."""
+    recs = {r.employee.name: r for r in extract_file(path("04")).records}
+    verify_all(list(recs.values()))
+    kinds = {n: r.income_type for n, r in recs.items()}
+    assert [kinds[n] for n in ("서동현", "문채원", "조진웅")] == [IncomeType.WAGE] * 3
+    assert [kinds[n] for n in ("유시민", "김태리")] == [IncomeType.BUSINESS] * 2
+    assert [kinds[n] for n in ("박성웅", "곽도원")] == [IncomeType.DAILY] * 2
+    assert {n for n, r in recs.items() if r.status == Status.EXCLUDED} == {"유시민", "김태리"}
+
+
+@pytest.mark.parametrize("k", ["01", "03", "04", "05"])
+def test_formula_without_saved_result_is_asked(k):
+    recs = extract_file(path(k)).records
+    assert recs and all("엑셀에서 열어 저장" in r.questions[0] for r in recs)
+
+
+@pytest.mark.parametrize("k,n", [("02", 4), ("07", 8), ("08", 12)])
+def test_layouts_with_irregular_blocks_and_shared_cells(k, n):
+    views = V.views(path(k))
+    ap = L.apply(spec(k), views)
+    verify_all(ap.records)
+    want = truth()[k]
+    assert len(ap.records) == n and {r.employee.emp_no for r in ap.records} == set(want)
+    bad = set()
+    for r in ap.records:
+        name, amounts = want[r.employee.emp_no]
+        assert r.employee.name == name
+        if tuple(int(a.value) for a in (r.gross, r.deduction_total, r.net)) != amounts:
+            bad.add(r.employee.emp_no)
+            assert r.status == Status.REVIEW
+    assert bad == ({"NC-229"} if k == "08" else set())       # 08 오나라: 원본 지급총액을 일부러 10만원 틀리게 적은 함정
+    assert not any(r.status == Status.CONFIRMED and r.employee.emp_no in bad for r in ap.records)
+    for r in ap.records:                                     # 조각으로 읽어도 출처에는 원본 칸 전체가 남는다
+        for i in r.items:
+            assert i.amount.source.raw_text is None or str(abs(int(i.amount.value))) in i.amount.source.raw_text.replace(",", "") \
+                or i.amount.value == 0
+
+
+def test_08_income_types_and_hidden_row():
+    ap = L.apply(spec("08"), V.views(path("08")))
+    kinds = {r.employee.emp_no: r.income_type for r in ap.records}
+    assert kinds["EX-301"] == IncomeType.BUSINESS and kinds["EX-302"] == kinds["EX-303"] == IncomeType.DAILY
+    assert all(v == IncomeType.WAGE for e, v in kinds.items() if e.startswith("NC-"))
+    assert any("24행은 숨긴 행" in s for s in ap.skipped)
+    assert {r.period for r in ap.records} == {"2026-12"}
+
+
+def test_missed_employee_row_holds_everyone():
+    s = spec("02")
+    s["start_rows"] = {v: r[:-1] for v, r in s["start_rows"].items()}      # 마지막 직원을 빠뜨린 배치표
+    ap = L.apply(s, V.views(path("02")))
+    assert len(ap.records) == 3 and all(any("빠진 직원인지" in q for q in r.questions) for r in ap.records)
+
+
+def test_id_starts_handles_subtotals_between_blocks():
+    g = V.views(path("08"))["grid:01_급상여대장_본사_전사원"]
+    assert DC.id_starts(g) == [12, 16, 20, 25, 30, 34, 38, 42, 46, 51, 55, 59]
+
+
+def test_watermark_is_not_mixed_into_cells():
+    text = " ".join(str(c.value) for v, g in V.views(path("07")).items() if v.startswith("pdftable") for c in g.cells.values())
+    assert "국민연금 146,020" in text and "람\n" not in text and "연·장" not in text
+
+
+def test_spec_rejects_unknown_keys_and_names_the_right_one():
+    s = {**spec("02"), "row_starts": [7]}
+    errs = L.validate(s, V.views(path("02")))
+    assert len(errs) == 1 and "start_rows" in errs[0]
+
+
+def test_sums_ok_needs_an_actual_check():
+    s = spec("07")
+    s["fields"] = [f for f in s["fields"] if f["role"] not in ("gross", "dedtot", "net")]
+    ev = L.evaluate(s, V.views(path("07")))
+    assert ev["n"] == 8 and ev["sums_ok"] == 0               # 총액을 못 읽으면 '통과'가 아니라 '비교 못 함'
+
+
+def test_good_enough_layout_and_ranking():
+    from jober_payroll.llm.agent import rank
+    base = {"ok": True, "n": 12, "coverage": 1.0}
+    assert A._good({**base, "sums_ok": 8}) and not A._ok({**base, "sums_ok": 8})
+    assert not A._good({**base, "sums_ok": 7}) and not A._good({**base, "sums_ok": 12, "coverage": 0.5})
+    assert rank({**base, "sums_ok": 8}) > rank({"ok": True, "n": 1, "sums_ok": 1, "coverage": 1.0}) > rank({"ok": False})
+
+
+@pytest.mark.parametrize("raw,value,kind", [("200,000(비과세)", 200000, "number"), ("108,120(정산 -12,000 포함)", 108120, "number"),
+                                            ("면제", None, "exempt"), ("해당없음", None, "exempt"),
+                                            ("(12,000)", -12000, "number"), ("190,000×14일", None, "text")])
+def test_amounts_with_words(raw, value, kind):
+    p = parse_amount(raw)
+    assert p.kind == kind and (p.value is None if value is None else int(p.value) == value)
+
+
+def test_legend_meaning_is_put_into_the_question(tmp_path):
+    from jober_payroll.llm.challenge import make
+    from jober_payroll.llm.config import Config
+    p = next(p for p, d in make(str(tmp_path)) if d.startswith("C2"))
+    vid, g = next(iter(V.views(p).items()))
+    assert DC.legend(g)["D01"] == "국민연금"
+    body = DC.cells_body(Config(), g, vid, 3, 1, DC.field_cells([g], 3, 1))
+    assert any("'D01' (범례에 적힌 뜻: '국민연금')" in q["instructions"] for q in body["questions"])

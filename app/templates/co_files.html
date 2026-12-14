@@ -9,7 +9,7 @@
     <div><h2>사무소 결과 (급여대장)</h2>
       <p class="muted small">세무사·노무사 사무소가 계산한 급여대장이에요. 명세서는 이 자료로 만들어요.</p></div>
     <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" class="inline">
-      <label class="btn small">급여대장 올리기 <input type="file" name="file" accept=".xlsx,.csv,.pdf" multiple onchange="this.form.submit()" hidden></label>
+      <label class="btn small">급여대장 올리기 <input type="file" name="file" accept=".xlsx,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" multiple onchange="this.form.submit()" hidden></label>
     </form>
   </div>
   {% for x in rows %}{% set res = x.res %}
@@ -49,7 +49,7 @@
     <details class="filever"><summary class="small">고친 급여대장을 받았나요? — 새 버전으로 교체 · 이 파일 빼기 · 원본 보기</summary>
       <form action="{{ url_for('file_replace', key=x.key) }}" method="post" enctype="multipart/form-data" class="mini">
         <input type="hidden" name="next" value="{{ url_for('co_files', wp=wp, period=period) }}">
-        <label class="btn small">새 버전 파일 고르기 <input type="file" name="file" accept=".xlsx,.csv,.pdf" hidden onchange="this.closest('form').querySelector('.fname').textContent=this.files[0]?.name||''"></label>
+        <label class="btn small">새 버전 파일 고르기 <input type="file" name="file" accept=".xlsx,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" hidden onchange="this.closest('form').querySelector('.fname').textContent=this.files[0]?.name||''"></label>
         <span class="fname small muted"></span>
         <input name="reason" placeholder="사유 (예: 세무사 확정본 회신)" size="24">
         <button class="btn small" onclick="return this.form.file.files.length ? confirm('새 버전으로 바꿀까요? 이전 버전에 했던 조치는 새 파일에 적용하지 않아요.') : (alert('새 버전 파일을 골라 주세요.'), false)">교체</button>

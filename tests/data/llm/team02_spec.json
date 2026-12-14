@@ -1,0 +1,226 @@
+{
+ "views": [
+  "grid:급여대장_세무대리인용"
+ ],
+ "first_data_row": 7,
+ "block_height": 3,
+ "fields": [
+  {
+   "dr": 0,
+   "c": 1,
+   "label": "사번",
+   "role": "id",
+   "std": "사번"
+  },
+  {
+   "dr": 0,
+   "c": 2,
+   "label": "성명",
+   "role": "id",
+   "std": "성명"
+  },
+  {
+   "dr": 0,
+   "c": 3,
+   "label": "직급",
+   "role": "id",
+   "std": "직위"
+  },
+  {
+   "dr": 0,
+   "c": 4,
+   "label": "기본급",
+   "role": "pay",
+   "std": "기본급"
+  },
+  {
+   "dr": 0,
+   "c": 5,
+   "label": "연장수당",
+   "role": "pay",
+   "std": "연장근로수당"
+  },
+  {
+   "dr": 0,
+   "c": 6,
+   "label": "야간수당",
+   "role": "pay",
+   "std": "야간근로수당"
+  },
+  {
+   "dr": 0,
+   "c": 7,
+   "label": "식대(비과세)",
+   "role": "pay",
+   "std": "식대"
+  },
+  {
+   "dr": 0,
+   "c": 8,
+   "label": "지급총액",
+   "role": "gross",
+   "std": null
+  },
+  {
+   "dr": 0,
+   "c": 9,
+   "label": "비고",
+   "role": "ignore",
+   "std": null
+  },
+  {
+   "dr": 1,
+   "c": 1,
+   "label": "입사일자",
+   "role": "id",
+   "std": "입사일"
+  },
+  {
+   "dr": 1,
+   "c": 2,
+   "label": "부서",
+   "role": "id",
+   "std": "부서"
+  },
+  {
+   "dr": 1,
+   "c": 3,
+   "label": "주민앞자리",
+   "role": "id",
+   "std": "생년월일"
+  },
+  {
+   "dr": 1,
+   "c": 4,
+   "label": "직무수당",
+   "role": "pay",
+   "std": "직책수당"
+  },
+  {
+   "dr": 1,
+   "c": 5,
+   "label": "휴일수당",
+   "role": "pay",
+   "std": "휴일근로수당"
+  },
+  {
+   "dr": 1,
+   "c": 6,
+   "label": "상여금",
+   "role": "pay",
+   "std": "상여금"
+  },
+  {
+   "dr": 1,
+   "c": 7,
+   "label": "차량보조",
+   "role": "pay",
+   "std": "자가운전보조금"
+  },
+  {
+   "dr": 1,
+   "c": 8,
+   "label": "공제총액",
+   "role": "dedtot",
+   "std": null
+  },
+  {
+   "dr": 1,
+   "c": 9,
+   "label": "정산내역",
+   "role": "info",
+   "std": null
+  },
+  {
+   "dr": 2,
+   "c": 1,
+   "label": "지급은행",
+   "role": "ignore",
+   "std": null
+  },
+  {
+   "dr": 2,
+   "c": 2,
+   "label": "계좌번호",
+   "role": "ignore",
+   "std": null
+  },
+  {
+   "dr": 2,
+   "c": 3,
+   "label": "부양가족",
+   "role": "ignore",
+   "std": null
+  },
+  {
+   "dr": 2,
+   "c": 4,
+   "label": "국민연금",
+   "part": 0,
+   "role": "ded",
+   "std": "국민연금"
+  },
+  {
+   "dr": 2,
+   "c": 4,
+   "label": "건강보험",
+   "part": 1,
+   "role": "ded",
+   "std": "건강보험"
+  },
+  {
+   "dr": 2,
+   "c": 5,
+   "label": "장기요양",
+   "part": 0,
+   "role": "ded",
+   "std": "장기요양보험"
+  },
+  {
+   "dr": 2,
+   "c": 5,
+   "label": "고용보험",
+   "part": 1,
+   "role": "ded",
+   "std": "고용보험"
+  },
+  {
+   "dr": 2,
+   "c": 6,
+   "label": "소득세",
+   "part": 0,
+   "role": "ded",
+   "std": "소득세"
+  },
+  {
+   "dr": 2,
+   "c": 6,
+   "label": "지방소득세",
+   "part": 1,
+   "role": "ded",
+   "std": "지방소득세"
+  },
+  {
+   "dr": 2,
+   "c": 7,
+   "label": "기타공제",
+   "role": "ded",
+   "std": "기타공제"
+  },
+  {
+   "dr": 2,
+   "c": 8,
+   "label": "차인지급액",
+   "role": "net",
+   "std": null
+  }
+ ],
+ "start_rows": {
+  "grid:급여대장_세무대리인용": [
+   7,
+   10,
+   13,
+   16
+  ]
+ }
+}

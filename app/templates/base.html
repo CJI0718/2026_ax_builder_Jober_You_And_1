@@ -11,6 +11,7 @@
   {% if co %}
   <a class="brand" href="{{ url_for('co_home', wp=co.wp, period=co.period) }}">자버 급여<span class="hrtag">인사관리 · 급여명세서</span></a>
   <div class="co">
+    <span class="tag how" title="회사(경영주·급여 담당자)가 보는 화면">경영주용</span>
     <b>{{ co.wp }}</b>
     <form action="{{ url_for('home_root') }}" method="get" class="inline" onsubmit="return false">
       <label class="sr-only" for="period">귀속월</label>
@@ -25,6 +26,7 @@
     <a href="{{ url_for('co_home', wp=co.wp, period=co.period) }}" {% if here == 'co_home' %}aria-current="page"{% endif %}>홈</a>
     <a href="{{ url_for('co_files', wp=co.wp, period=co.period) }}" {% if here == 'co_files' %}aria-current="page"{% endif %}>자료함</a>
     <a href="{{ url_for('co_check', wp=co.wp, period=co.period) }}" {% if here in ('co_check', 'review_view') %}aria-current="page"{% endif %}>확인{% if co.hold %} <span class="tag hold">{{ co.hold }}</span>{% endif %}</a>
+    <a href="{{ url_for('co_insurance', wp=co.wp, period=co.period) }}" {% if here == 'co_insurance' %}aria-current="page"{% endif %}>4대보험 맞춰보기</a>
     <a href="{{ url_for('co_send', wp=co.wp, period=co.period) }}" {% if here in ('co_send', 'statement') %}aria-current="page"{% endif %}>명세서·발송</a>
     <a href="{{ url_for('co_settings', wp=co.wp, period=co.period) }}" {% if here in ('co_settings', 'settings', 'rules', 'inquiry') %}aria-current="page"{% endif %}>회사 설정</a>
   </nav>
@@ -32,7 +34,7 @@
   <a class="brand" href="{{ url_for('home_root', pick=1) }}">자버 급여<span class="hrtag">인사관리 · 급여명세서</span></a>
   <nav class="tabs" aria-label="주 메뉴">
     <a href="{{ url_for('home_root', pick=1) }}">회사 고르기</a>
-    <a href="{{ url_for('dashboard') }}" {% if request.endpoint == 'dashboard' %}aria-current="page"{% endif %}>운영자 보기</a>
+    <a href="{{ url_for('dashboard') }}" {% if request.endpoint == 'dashboard' %}aria-current="page"{% endif %}>대리인용 보기</a>
   </nav>
   {% endif %}
   <span class="spacer"></span>
@@ -45,6 +47,6 @@
 {% block body %}{% endblock %}
 </main>
 <footer class="foot no-print">자버 톤앤매너에 맞춘 팀 시제품 (자버 공식 서비스 아님) · 가상 데이터 · 금액은 코드가 원본 셀에서 읽고, 담당자 수정은 원본값·사유와 함께 기록 · 발송은 모의
-  · <a href="{{ url_for('dashboard') }}">운영자·시험 보기</a> · <a href="{{ url_for('approval_log') }}">승인 이력</a> · <a href="{{ url_for('sent') }}">발송 이력</a></footer>
+  · <a href="{{ url_for('dashboard') }}">대리인용 보기(거래처·시험)</a> · <a href="{{ url_for('approval_log') }}">승인 이력</a> · <a href="{{ url_for('sent') }}">발송 이력</a></footer>
 </body>
 </html>

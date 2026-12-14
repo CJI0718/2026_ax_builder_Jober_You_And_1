@@ -1,0 +1,514 @@
+{
+ "summary": {
+  "file": "카페소라결_2026-11_C3_세로목록.xlsx",
+  "fingerprint": "2448eb30c65205bc",
+  "model": "gpt-6.2-sol",
+  "trigger": "0명",
+  "rule_n": 0,
+  "at": "2026-12-14 22:25:27",
+  "mode": "cascade",
+  "source": "모델",
+  "turns": 2,
+  "tool_calls": 17,
+  "tokens_in": 20052,
+  "tokens_out": 0,
+  "tokens_reasoning": 0,
+  "images": 0,
+  "tries": 1,
+  "stop": "decisions: 검산 전원 통과",
+  "reason": "",
+  "seconds": 0.7,
+  "solved_by": "decisions",
+  "steps": [
+   {
+    "by": "decisions",
+    "model": "gpt-6-luna",
+    "turns": 2,
+    "tool_calls": 17,
+    "tokens_in": 20052,
+    "tokens_out": 0,
+    "tokens_reasoning": 0,
+    "images": 0,
+    "tries": 1,
+    "stop": "검산 전원 통과",
+    "reason": "",
+    "seconds": 0.7,
+    "n": 5,
+    "sums_ok": 5,
+    "confirmed": 1,
+    "score": 0.6,
+    "cached_in": 0
+   }
+  ],
+  "seconds_total": 0.7,
+  "adopted": true,
+  "added": 5,
+  "n": 5,
+  "sums_ok": 5,
+  "confirmed_in_eval": 1,
+  "score": 0.6,
+  "log": "20261214-222528_카페소라결_2026-11_C3_세로목록.xlsx.json"
+ },
+ "spec": {
+  "views": [
+   "grid:명세"
+  ],
+  "first_data_row": 3,
+  "block_height": 16,
+  "fields": [
+   {
+    "dr": 0,
+    "c": 2,
+    "label": "■ 직원",
+    "role": "id",
+    "std": "성명"
+   },
+   {
+    "dr": 1,
+    "c": 2,
+    "label": "생년월일",
+    "role": "id",
+    "std": "생년월일"
+   },
+   {
+    "dr": 2,
+    "c": 2,
+    "label": "기본급",
+    "role": "pay",
+    "std": "기본급"
+   },
+   {
+    "dr": 3,
+    "c": 2,
+    "label": "주휴수당",
+    "role": "pay",
+    "std": "주휴수당"
+   },
+   {
+    "dr": 4,
+    "c": 2,
+    "label": "연장근로수당",
+    "role": "pay",
+    "std": "연장근로수당"
+   },
+   {
+    "dr": 5,
+    "c": 2,
+    "label": "식대",
+    "role": "pay",
+    "std": "식대"
+   },
+   {
+    "dr": 6,
+    "c": 2,
+    "label": "지급 합계",
+    "role": "gross",
+    "std": null
+   },
+   {
+    "dr": 7,
+    "c": 2,
+    "label": "국민연금",
+    "role": "ded",
+    "std": "국민연금"
+   },
+   {
+    "dr": 8,
+    "c": 2,
+    "label": "건강보험",
+    "role": "ded",
+    "std": "건강보험"
+   },
+   {
+    "dr": 9,
+    "c": 2,
+    "label": "장기요양보험",
+    "role": "ded",
+    "std": "장기요양보험"
+   },
+   {
+    "dr": 10,
+    "c": 2,
+    "label": "고용보험",
+    "role": "ded",
+    "std": "고용보험"
+   },
+   {
+    "dr": 11,
+    "c": 2,
+    "label": "소득세",
+    "role": "ded",
+    "std": "소득세"
+   },
+   {
+    "dr": 12,
+    "c": 2,
+    "label": "지방소득세",
+    "role": "ded",
+    "std": "지방소득세"
+   },
+   {
+    "dr": 13,
+    "c": 2,
+    "label": "공제 합계",
+    "role": "dedtot",
+    "std": null
+   },
+   {
+    "dr": 14,
+    "c": 2,
+    "label": "실 지급액",
+    "role": "net",
+    "std": null
+   }
+  ]
+ },
+ "eval": {
+  "ok": true,
+  "n": 5,
+  "confirmed": 1,
+  "sums_ok": 5,
+  "coverage": 1.0,
+  "unread_money_rows": [],
+  "money_blocks": 5,
+  "total_blocks": 0,
+  "records": [
+   {
+    "name": "하현빈",
+    "row": "'명세'!B3",
+    "status": "보류",
+    "period": "2026-11",
+    "workplace": "카페소라결",
+    "items": 10,
+    "failed_checks": [],
+    "questions": [
+     "연장근로수당 167,652원의 계산방법 근거(시간)가 원본에 없음"
+    ]
+   },
+   {
+    "name": "박나우",
+    "row": "'명세'!B19",
+    "status": "보류",
+    "period": "2026-11",
+    "workplace": "카페소라결",
+    "items": 10,
+    "failed_checks": [],
+    "questions": [
+     "주휴수당 247,680원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)"
+    ]
+   },
+   {
+    "name": "김영우",
+    "row": "'명세'!B35",
+    "status": "보류",
+    "period": "2026-11",
+    "workplace": "카페소라결",
+    "items": 10,
+    "failed_checks": [],
+    "questions": [
+     "주휴수당 165,120원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)"
+    ]
+   },
+   {
+    "name": "민하석",
+    "row": "'명세'!B51",
+    "status": "확정",
+    "period": "2026-11",
+    "workplace": "카페소라결",
+    "items": 10,
+    "failed_checks": [],
+    "questions": []
+   },
+   {
+    "name": "윤동우",
+    "row": "'명세'!B67",
+    "status": "보류",
+    "period": "2026-11",
+    "workplace": "카페소라결",
+    "items": 10,
+    "failed_checks": [],
+    "questions": [
+     "주휴수당 316,800원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)"
+    ]
+   }
+  ],
+  "skipped": [],
+  "errors": [],
+  "score": 0.6
+ },
+ "tries": [
+  {
+   "spec": {
+    "views": [
+     "grid:명세"
+    ],
+    "first_data_row": 3,
+    "block_height": 16,
+    "fields": [
+     {
+      "dr": 0,
+      "c": 2,
+      "label": "■ 직원",
+      "role": "id",
+      "std": "성명"
+     },
+     {
+      "dr": 1,
+      "c": 2,
+      "label": "생년월일",
+      "role": "id",
+      "std": "생년월일"
+     },
+     {
+      "dr": 2,
+      "c": 2,
+      "label": "기본급",
+      "role": "pay",
+      "std": "기본급"
+     },
+     {
+      "dr": 3,
+      "c": 2,
+      "label": "주휴수당",
+      "role": "pay",
+      "std": "주휴수당"
+     },
+     {
+      "dr": 4,
+      "c": 2,
+      "label": "연장근로수당",
+      "role": "pay",
+      "std": "연장근로수당"
+     },
+     {
+      "dr": 5,
+      "c": 2,
+      "label": "식대",
+      "role": "pay",
+      "std": "식대"
+     },
+     {
+      "dr": 6,
+      "c": 2,
+      "label": "지급 합계",
+      "role": "gross",
+      "std": null
+     },
+     {
+      "dr": 7,
+      "c": 2,
+      "label": "국민연금",
+      "role": "ded",
+      "std": "국민연금"
+     },
+     {
+      "dr": 8,
+      "c": 2,
+      "label": "건강보험",
+      "role": "ded",
+      "std": "건강보험"
+     },
+     {
+      "dr": 9,
+      "c": 2,
+      "label": "장기요양보험",
+      "role": "ded",
+      "std": "장기요양보험"
+     },
+     {
+      "dr": 10,
+      "c": 2,
+      "label": "고용보험",
+      "role": "ded",
+      "std": "고용보험"
+     },
+     {
+      "dr": 11,
+      "c": 2,
+      "label": "소득세",
+      "role": "ded",
+      "std": "소득세"
+     },
+     {
+      "dr": 12,
+      "c": 2,
+      "label": "지방소득세",
+      "role": "ded",
+      "std": "지방소득세"
+     },
+     {
+      "dr": 13,
+      "c": 2,
+      "label": "공제 합계",
+      "role": "dedtot",
+      "std": null
+     },
+     {
+      "dr": 14,
+      "c": 2,
+      "label": "실 지급액",
+      "role": "net",
+      "std": null
+     }
+    ]
+   },
+   "eval": {
+    "ok": true,
+    "n": 5,
+    "confirmed": 1,
+    "sums_ok": 5,
+    "coverage": 1.0,
+    "unread_money_rows": [],
+    "money_blocks": 5,
+    "total_blocks": 0,
+    "records": [
+     {
+      "name": "하현빈",
+      "row": "'명세'!B3",
+      "status": "보류",
+      "period": "2026-11",
+      "workplace": "카페소라결",
+      "items": 10,
+      "failed_checks": [],
+      "questions": [
+       "연장근로수당 167,652원의 계산방법 근거(시간)가 원본에 없음"
+      ]
+     },
+     {
+      "name": "박나우",
+      "row": "'명세'!B19",
+      "status": "보류",
+      "period": "2026-11",
+      "workplace": "카페소라결",
+      "items": 10,
+      "failed_checks": [],
+      "questions": [
+       "주휴수당 247,680원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)"
+      ]
+     },
+     {
+      "name": "김영우",
+      "row": "'명세'!B35",
+      "status": "보류",
+      "period": "2026-11",
+      "workplace": "카페소라결",
+      "items": 10,
+      "failed_checks": [],
+      "questions": [
+       "주휴수당 165,120원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)"
+      ]
+     },
+     {
+      "name": "민하석",
+      "row": "'명세'!B51",
+      "status": "확정",
+      "period": "2026-11",
+      "workplace": "카페소라결",
+      "items": 10,
+      "failed_checks": [],
+      "questions": []
+     },
+     {
+      "name": "윤동우",
+      "row": "'명세'!B67",
+      "status": "보류",
+      "period": "2026-11",
+      "workplace": "카페소라결",
+      "items": 10,
+      "failed_checks": [],
+      "questions": [
+       "주휴수당 316,800원의 산정 시간(주휴시간 또는 주 소정근로시간)이 원본에 없음 — 시급제는 근로시간을 포함한 계산방법 기재 필요 (시행령 제27조의2 제5호)"
+      ]
+     }
+    ],
+    "skipped": [],
+    "errors": [],
+    "score": 0.6
+   }
+  }
+ ],
+ "trace": [
+  {
+   "turn": 1,
+   "tool": "구조",
+   "questions": 2,
+   "answers": {
+    "h__grid___": [
+     "10",
+     0.04
+    ],
+    "r__grid___": [
+     "3",
+     0.99
+    ]
+   }
+  },
+  {
+   "turn": 2,
+   "tool": "칸 grid:명세 h=16 r=3",
+   "questions": 15,
+   "answers": {
+    "c_0_2": [
+     "id:성명",
+     0.96
+    ],
+    "c_1_2": [
+     "id:생년월일",
+     0.92
+    ],
+    "c_2_2": [
+     "pay:기본급",
+     0.9
+    ],
+    "c_3_2": [
+     "pay:주휴수당",
+     0.63
+    ],
+    "c_4_2": [
+     "pay:연장근로수당",
+     0.65
+    ],
+    "c_5_2": [
+     "pay:식대",
+     0.86
+    ],
+    "c_6_2": [
+     "gross",
+     0.91
+    ],
+    "c_7_2": [
+     "ded:국민연금",
+     0.95
+    ],
+    "c_8_2": [
+     "ded:건강보험",
+     0.85
+    ],
+    "c_9_2": [
+     "ded:장기요양보험",
+     0.85
+    ],
+    "c_10_2": [
+     "ded:고용보험",
+     0.88
+    ],
+    "c_11_2": [
+     "ded:소득세",
+     0.96
+    ],
+    "c_12_2": [
+     "ded:지방소득세",
+     0.89
+    ],
+    "c_13_2": [
+     "dedtot",
+     0.72
+    ],
+    "c_14_2": [
+     "net",
+     0.76
+    ]
+   }
+  }
+ ]
+}

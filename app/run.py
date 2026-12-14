@@ -1,9 +1,9 @@
 """ver1 시연 웹 (Flask, 로컬 전용).
 
-화면은 급여 담당자 기준: 회사(사업장) 하나 · 귀속월 하나의 업무 흐름
+화면은 두 가지: 경영주용(회사·급여 담당자 — 회사 하나 · 귀속월 하나의 업무 흐름) / 대리인용(세무·노무 사무소 — 거래처 여러 곳)
   /                       회사 고르기 (시제품: 로그인 대신)
   /c/<사업장>/<귀속월>/     홈 → 자료함 → 확인 → 명세서·발송 → 회사 설정
-  /admin                  운영자·시험 보기 (올린 파일 전체, 시험 데이터 검증용)
+  /admin                  대리인용 보기 (올린 파일·거래처 전체, 시험 데이터 검증용)
 
 ver1 추가: 검토·수정 화면(원본 나란히 보기) → 다시 검산 → 확정, 위임 규칙, 승인 이력,
           사무소 확인 요청문 초안, 회사별 명세서 설정. 조치·이력은 outputs/review/ (git 제외).
@@ -57,6 +57,8 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.jinja_env.filters["won"] = won
 app.jinja_env.filters["oplabel"] = lambda op: RV.OP_LABELS.get(op, op)
 app.jinja_env.globals["describe"] = RV.describe
+from jober_payroll.audit import worst as _audit_worst  # noqa: E402 — docs/20 공제 검산 배지
+app.jinja_env.globals["audit_worst"] = _audit_worst
 
 STATE = {"results": {}, "index": {}, "processed_at": None, "paths": {}}
 STORE = RV.Store(REVIEW_DIR)
@@ -127,6 +129,46 @@ def _inject():
             co = {"wp": wp, "period": period, "periods": _companies().get(wp, {}).get("periods", []),
                   "hold": sum(1 for _, r in recs if r.status == Status.REVIEW)}
     return {"reviewer": reviewer(), "nrules": len(STORE.rules), "co": co}
+
+
+def _where():
+    """올린 파일이 어디서 처리되는지 화면에 사실대로 적는다 (docs/24: 인터넷 서버에서도 '내 PC에서만'이라고 나오던 것)."""
+    from jober_payroll.llm.config import enabled
+    place = "인터넷 시험 서버에서 처리 — 가상 데이터만 올려 주세요" if os.environ.get("JOBER_PASSWORD") else "내 PC에서 처리"
+    ai = "규칙이 못 읽는 표는 OpenAI로 보내요" if enabled() else "외부 전송 없음"
+    return f"{place}, {ai}"
+
+
+app.jinja_env.globals["where_processed"] = _where
+
+
+def _unread():
+    """직원을 한 명도 못 읽은 파일과 이유 — 회사 고르기에 안 나타나므로 따로 알린다."""
+    out = []
+    for k, res in STATE["results"].items():
+        if res.records or k.startswith("sample:"):
+            continue
+        log = " ".join(res.skipped + res.errors)
+        if "호출 실패" in log:
+            code = re.search(r"HTTP (\d{3})", log)
+            why = {"401": "AI 키가 맞지 않아요 (OPENAI_API_KEY 확인)", "403": "AI 키에 이 모델을 쓸 권한이 없어요",
+                   "404": "AI 키의 프로젝트에서 이 모델을 쓸 수 없어요",
+                   "429": "AI 사용 한도나 잔액이 부족해요 (OpenAI 결제·한도 확인)"}.get(code.group(1) if code else "")
+            if "OPENAI_API_KEY 없음" in log:
+                why = "AI 키가 설정되지 않았어요 (OPENAI_API_KEY 확인)"
+            elif "OPENAI_API_KEY 형식 오류" in log:
+                why = "AI 키 모양이 이상해요. 키만 다시 복사해 넣어 주세요 (OPENAI_API_KEY)"
+            elif not why:       # 모르는 오류도 무엇인지는 보여 준다 (config._safe_error가 키를 뺀 설명만 남긴다)
+                m = re.search(r"호출 실패: RuntimeError: ([^→()]{1,80})", log)
+                why = "AI 호출에 실패했어요" + (f" — {m.group(1).strip()}" if m else "")
+        elif "AI 사용 상한" in log:
+            why = "오늘 AI로 읽을 수 있는 파일 수를 다 썼어요"
+        elif any(str(c.value).startswith("OCR 불가") for g in RV._grids(STATE["paths"][k]) for c in g.cells.values()):
+            why = "스캔본·사진은 이 서버에서 읽을 수 없어요 (글자 인식은 Windows에서만 돼요)"
+        else:
+            why = "직원 표를 찾지 못했어요" + ("" if "LLM 보조" in log else " (AI 보조가 꺼져 있어요)")
+        out.append((res.file, why))
+    return out
 
 
 # ───────────────────────── 회사(사업장) · 귀속월 단위
@@ -210,7 +252,9 @@ def home_root():
         p = _cookie("co_period")
         return redirect(url_for("co_home", wp=last, period=p if p in cos[last]["periods"] else cos[last]["periods"][-1]))
     rows = sorted(cos.items(), key=lambda kv: (kv[0].startswith("("), kv[0]))
-    return render_template("picker.html", rows=rows, msg=request.args.get("msg"))
+    # 전에 보던 회사가 있는데 파일이 하나도 없다 = 파일을 뺐거나 서버가 다시 켜지며 지워짐 (처음 상태로 버튼은 쿠키도 지운다)
+    return render_template("picker.html", rows=rows, msg=request.args.get("msg"), unread=_unread(),
+                           lost=last if last and not STATE["results"] else None)
 
 
 @app.route("/c/<wp>/<period>/")
@@ -243,7 +287,19 @@ def co_home(wp, period):
         ("발송", f"{len(sent_ok)}명 모의 발송" if sent_ok else "대기", "done" if sent_ok and len(sent_ok) >= len(s["ok"]) else ("now" if check_done else "todo")),
         ("보관", "결과 저장 가능" if s["ok"] else "대기", "todo"),
     ]
+    # docs/20: 4대보험 맞춰보기 요약 — 확인 필요만 할 일로 올리고, 나머지는 숫자로
+    from collections import Counter as _C
+    _ln, _nn, _nr, _saved, _rows = _notice_lines(wp, period, recs)
+    ins_layers = ("공제검산", "유형신호", "법정하한", "고지대조")
+    ins = _C(a.state for _, r in recs for a in r.audits if a.layer in ins_layers)
+    ins_checks = []          # 직원별로 묶어 한 줄씩: (레코드, [확인 필요 결과])
+    for _, r in recs:
+        bad = [a for a in r.audits if a.layer in ins_layers and a.state == "확인 필요"]
+        if bad:
+            ins_checks.append((r, bad))
+    has_notice = bool(_saved)
     return _co_render("co_home.html", wp, period, s=s, keys=keys, locked=locked, asked=asked, todos=todos, memos=memos,
+                      ins=ins, ins_checks=ins_checks, has_notice=has_notice,
                       steps=steps, ledgers=ledgers, office=office, classify=RV.classify, staff=RV.OWNER_STAFF, locked_n=locked_n,
                       msg=request.args.get("msg"))
 
@@ -297,6 +353,85 @@ def co_check(wp, period):
     order = {Status.REVIEW: 0, Status.CONFIRMED: 1, Status.EXCLUDED: 2}
     rows = sorted((r for _, r in recs), key=lambda r: (order.get(r.status, 3), r.section or "", r.employee.name))
     return _co_render("co_check.html", wp, period, rows=rows, s=_summary(recs), classify=RV.classify)
+
+
+def _notice_lines(wp, period, recs):
+    """docs/20: 저장된 공단 고지내역이 있으면 대조해 레코드에 '고지대조' 확인 결과를 다시 붙인다."""
+    from jober_payroll import notice as NT
+    rows = [r for _, r in recs if r.income_type.value != "사업소득"]
+    for r in rows:
+        r.audits = [a for a in r.audits if a.layer != "고지대조"]
+    saved = NT.load_saved(OUT, wp, period)
+    if not saved:
+        return [], [], 0, None, rows
+    nr, notes = NT.read_notice(saved)
+    order = {"확인 필요": 0, "참고": 1}
+    lines = sorted(NT.reconcile(rows, nr, period), key=lambda l: (order.get(l.state, 2), l.name))
+    return lines, notes, len(nr), saved, rows
+
+
+@app.route("/c/<wp>/<period>/insurance", methods=["GET", "POST"])
+def co_insurance(wp, period):
+    """docs/20: 4대보험 맞춰보기 — 공제 검산(요율표 재계산) + 공단 고지내역 대조 + 이번 달 일정."""
+    from jober_payroll import notice as NT
+    from jober_payroll.audit import CHECK as A_CHECK, INFO as A_INFO
+    recs = _co_or_404(wp, period)
+    if not isinstance(recs, list):
+        return recs
+    msg = request.args.get("msg")
+    saved = NT.load_saved(OUT, wp, period)
+    if request.method == "POST":
+        if request.form.get("do") == "profile":
+            from jober_payroll.audit import audit_all
+            hc = (request.form.get("headcount") or "").strip()
+            vals = {"headcount": int(hc) if hc.isdigit() and 0 < int(hc) < 100000 else None,
+                    "form": request.form.get("form") if request.form.get("form") in ("개인", "법인") else "",
+                    "durunuri": request.form.get("durunuri") == "on"}
+            STORE.save_profile(wp, vals, reviewer())
+            audit_all([r for res in STATE["results"].values() for r in res.records], profiles=STORE.profiles)
+            return redirect(url_for("co_insurance", wp=wp, period=period, msg="사업장 정보를 저장하고 다시 계산했어요."))
+        if request.form.get("do") == "clear":
+            if saved:
+                os.remove(saved)
+            return redirect(url_for("co_insurance", wp=wp, period=period, msg="고지내역을 지웠어요."))
+        f = request.files.get("notice")
+        if not f or not f.filename:
+            return redirect(url_for("co_insurance", wp=wp, period=period, msg="고지내역 파일을 골라 주세요."))
+        ext = os.path.splitext(f.filename)[1].lower()
+        if ext not in (".csv", ".xlsx", ".xlsm"):
+            return redirect(url_for("co_insurance", wp=wp, period=period, msg="CSV 또는 엑셀(xlsx) 파일만 받아요."))
+        base = NT.store_path(OUT, wp, period)
+        os.makedirs(os.path.dirname(base), exist_ok=True)
+        for old in (base + ".csv", base + ".xlsx"):
+            if os.path.exists(old):
+                os.remove(old)
+        f.save(base + (".csv" if ext == ".csv" else ".xlsx"))
+        return redirect(url_for("co_insurance", wp=wp, period=period, msg=f"'{f.filename}'을(를) 대조했어요."))
+    lines, nnotes, nrows, saved, rows = _notice_lines(wp, period, recs)
+    cols = ("국민연금", "건강보험", "장기요양보험", "고용보험", "지방소득세")
+    table = []
+    for r in sorted(rows, key=lambda x: x.employee.name):
+        cell = {}
+        for c in cols:
+            a = next((x for x in r.audits if x.layer == "공제검산" and x.name == c), None)
+            v = next((i.amount.value for i in r.items if i.name_std == c and i.amount.value is not None), None)
+            cell[c] = (v, a)
+        flags = [a for a in r.audits if (a.layer in ("유형신호", "법정하한") or a.name == "두루누리") and a.state in (A_CHECK, A_INFO)]
+        pair = next((a for a in r.audits if a.name == "연금·건보 보수월액"), None)
+        table.append({"r": r, "cell": cell, "flags": flags, "pair": pair})
+    seen, cal = set(), []
+    for r in rows:
+        for a in r.audits:
+            if a.layer in ("달력", "사업장") and (a.name, a.detail) not in seen:
+                seen.add((a.name, a.detail))
+                cal.append(a)
+    y, m = (int(period[:4]), int(period[5:7])) if period[:4].isdigit() else (None, None)
+    nxt = (f"{y + (m == 12)}-{(m % 12) + 1:02d}" if y else None)
+    from collections import Counter
+    stat = Counter(l.state for l in lines)
+    return _co_render("co_insurance.html", wp, period, table=table, cols=cols, lines=lines, stat=stat, nnotes=nnotes,
+                      prof=STORE.profiles.get(wp, {}),
+                      nrows=nrows, saved=os.path.basename(saved) if saved else None, cal=cal, nxt=nxt, msg=msg)
 
 
 @app.route("/c/<wp>/<period>/send")
@@ -392,6 +527,9 @@ def dashboard():
         s["office"] = RV.office_inquiry(res)["n"]
         s["asked"] = bool(STORE.inquiries_for(res.file))
         s["ledger"] = ledgers.get(k)
+        # docs/20: 세무사무소가 거래처를 한눈에 — 4대보험 공제 검산 결과
+        from collections import Counter as _C
+        s["ins"] = _C(a.state for r in res.records for a in r.audits if a.layer in ("공제검산", "유형신호", "법정하한"))
         rows.append(s)
     tot = {x: sum(r[x] for r in rows) for x in ("n", "확정", "보류", "제외")}
     allrecs = [r for res in STATE["results"].values() for r in res.records]
@@ -454,8 +592,11 @@ def upload():
         period = max(p for w, p in wps)
         return redirect(url_for("co_files", wp=wp, period=period,
                                 msg=f"{len(names)}개 파일을 읽었어요" + (f" · 형식이 달라 {len(bad)}개 건너뜀" if bad else "")))
-    return redirect(url_for("home_root", pick=1, msg=f"{len(names)}개 파일을 읽었어요. 회사를 골라 주세요."
-                            + (f" · 형식이 달라 {len(bad)}개 건너뜀" if bad else "")))
+    # 직원을 못 읽은 파일은 _unread()가 이유와 함께 따로 보여 주므로, 성공 문구는 읽은 게 있을 때만
+    msg = f"{len(names)}개 파일을 읽었어요. 회사를 골라 주세요." if wps else ""
+    if bad:
+        msg += f" · 형식이 달라 {len(bad)}개 건너뜀"
+    return redirect(url_for("home_root", pick=1, msg=msg.strip(" ·") or None))
 
 
 @app.route("/file/<path:key>")
@@ -695,6 +836,7 @@ def review_view(rid):
     _ensure()
     key, rec = STATE["index"].get(rid) or abort(404)
     res = STATE["results"][key]
+    _notice_lines(rec.workplace, _pkey(rec), _co_records(rec.workplace, _pkey(rec)))   # docs/20: 저장된 고지내역 대조를 붙여 둠
     win = RV.original_window(STATE["paths"][key], rec, res.tables)
     qs = [(q, RV.classify(q)) for q in rec.questions]
     amounts = [(f"{i.kind.value}:{i.name_raw}", i.kind.value, i.name_raw, i.name_std, i.amount) for i in rec.items] + \

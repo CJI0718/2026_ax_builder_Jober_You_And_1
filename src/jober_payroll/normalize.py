@@ -5,10 +5,14 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 DASHES = {"-", "–", "—", "−"}
+EXEMPT = {"면제", "제외", "해당없음", "비대상", "미가입"}   # 금액 칸에 글로 적은 "금액 없음"
+NEG_MARKS = ("△", "▲")   # 회계 서식의 음수 표시 (예: △12,000 = -12,000)
+FLOAT_NOISE = Decimal("0.000001")  # 엑셀 수식 결과의 부동소수 잡음 (199999.99999999997 등)
 _NUM_RE = re.compile(r"^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$|^[+-]?\d+(\.\d+)?$")
 
 
@@ -31,6 +35,10 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
         return Parsed(None, "invalid", "불리언")
     if isinstance(raw, (int, float, Decimal)):
         d = Decimal(str(raw))
+        if isinstance(raw, float):
+            q = d.quantize(Decimal(1))
+            if q != d and abs(q - d) < FLOAT_NOISE:
+                return Parsed(_scale(q, unit_multiplier), "number", f"부동소수 오차 보정 {d}→{q}")
         return Parsed(_scale(d, unit_multiplier), "number")
 
     s = str(raw).strip()
@@ -41,11 +49,26 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
             return Parsed(Decimal(0), "dash", "'-' → 0 (정책 근거 필요)")
         return Parsed(None, "dash", "'-' 의미 미확정")
 
+    if re.sub(r"\s", "", s) in EXEMPT:        # 금액 칸에 글로 적은 '없음' — 0으로 만들지 않고 항목 없음으로 (합계 검산은 그대로)
+        return Parsed(None, "exempt", f"'{s}' → 금액 없음")
+
     note = []
     neg = False
+    t = unicodedata.normalize("NFKC", s)
+    if t != s:                      # 전각 숫자·쉼표·원화 기호 (１２，０００ → 12,000)
+        note.append("전각 문자 정리")
+        s = t
+    s = s.replace("−", "-")
+    if s[:1] in NEG_MARKS:
+        note.append(f"'{s[0]}' 음수 표시")
+        neg, s = True, s[1:].strip()
     if s.startswith("(") and s.endswith(")"):
         neg, s = True, s[1:-1].strip()
         note.append("괄호 음수")
+    m = re.fullmatch(r"([△▲\-]?\s*[\d,]+\s*원?)\s*\(([^()]*[가-힣][^()]*)\)", s)
+    if m:                           # '200,000(비과세)' — 괄호 안이 글이면 설명으로 보고 앞 숫자만
+        s = m.group(1).strip()
+        note.append(f"괄호 설명 '({m.group(2)})' 떼고 읽음")
     if s.endswith("원"):
         s = s[:-1].strip()
         note.append("'원' 제거")
@@ -61,6 +84,8 @@ def parse_amount(raw, *, dash_is_zero: bool = False, unit_multiplier: int = 1) -
     except InvalidOperation:
         return Parsed(None, "invalid", f"변환 실패: {raw!r}")
     if neg:
+        if d < 0:
+            return Parsed(None, "invalid", f"음수 표시가 겹침: {raw!r}")
         d = -d
     return Parsed(_scale(d, unit_multiplier), "number", ", ".join(note))
 

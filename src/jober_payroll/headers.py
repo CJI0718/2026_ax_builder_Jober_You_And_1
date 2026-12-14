@@ -103,14 +103,128 @@ GROUP_LABELS = {
     "공제": DED, "공제내역": DED, "공제항목": DED, "인적사항": ID, "기본사항": ID,
 }
 
-TOTAL_ROW_RE = re.compile(r"^(합\s*계|총\s*계|계|소\s*계)$|소계$|합계$|총계$")
+TOTAL_ROW_RE = re.compile(r"^(합\s*계|총\s*계|계|소\s*계)$|소계$|합계$|총계$"
+                          r"|(?i:^(grand|sub)?total$|^sum$)")   # 영문 내보내기 'Total'·'Subtotal' (17회차, 공백은 지우고 봄)
 
 # 통상시급 후보에 넣어 볼 고정수당 (std_items의 ordinary 표시에서 만든다)
 from .std_items import ORDINARY_ALLOWANCES as FIXED_ALLOWANCES  # noqa: E402
 
 
+# 탈부착 LLM 보조(docs/22)가 배치표를 적용하는 동안만 쓰는 '원문 그대로 → (역할, 표준명)' 덮어쓰기.
+# 평소엔 비어 있어 기존 동작과 똑같다. llm.layout.header_overrides() 컨텍스트 안에서만 채워진다.
+_OVERRIDE: dict[str, tuple[str, str]] = {}
+
+
 def lookup(text) -> tuple[str, str] | None:
-    return _SYN.get(norm(text))
+    if _OVERRIDE:
+        hit = _OVERRIDE.get(str(text or "").strip())
+        if hit:
+            return hit
+    hit = _SYN.get(norm(text))
+    return hit if hit else rule_lookup(text)
+
+
+def how(text) -> str | None:
+    """'사전' (동의어 사전에 그대로 있음) · '낱말' (낱말 규칙으로 맞춤) · '배치표' (LLM 배치표 덮어쓰기) · None."""
+    if _OVERRIDE and _OVERRIDE.get(str(text or "").strip()):
+        return "배치표"
+    if _SYN.get(norm(text)):
+        return "사전"
+    return "낱말" if rule_lookup(text) else None
+
+
+# ───────────────────────── 낱말 규칙 (2026-11-30)
+#
+# 헤더를 통째로 외우는 사전 대신, 뜻이 분명한 낱말 조합만 받아들인다.
+# - 한글: 앞뒤에 붙는 군말('근로', '월', '보험료'의 '료', '금액'의 '금')을 떼고 사전을 다시 본다,
+#         합계류는 {지급·급여·임금·공제}+{계·합계·총액}, {세후·실·차인·차감}+{지급·수령}처럼 두 낱말로 본다.
+# - 영문: 낱말 집합으로 본다 (Gross pay, Net pay, Income tax, Local income tax ...).
+# - 뜻이 둘로 갈리는 낱말은 넣지 않는다: '시간외'(연장·야간·휴일), '중식대'(식대 vs 별도 수당),
+#   'Holiday hours'(주휴 vs 휴일). 이런 열은 산술 추론 → 담당자 선택(표준 항목 후보)으로 간다.
+# - 합계 열을 낱말로 맞춰도 검산(지급 항목 합 = 지급총액 등)은 그대로 하므로, 잘못 맞추면 확정되지 않고 보류된다.
+# - 같은 표에서 두 열이 같은 이름으로 맞춰지면 낱말로 맞춘 쪽은 버린다 (extract._columns).
+
+_KO_PREFIX = ("근로", "당월", "월", "개인")
+_KO_SUFFIX = ("료", "금")
+_NAME_WORDS = ("성명", "이름", "성함")
+_NAME_PERSON = ("근로자", "직원", "사원", "종업원", "피고용인", "수급자")
+
+
+def _ko_rule(s: str):
+    # 성명: '근로자명', '직원', '사원 성명', '직원 이름'
+    if len(s) <= 8 and any(w in s for w in _NAME_WORDS) and not any(x in s for x in ("부서", "회사", "사업장", "상호")):
+        return (ID, "성명")
+    if s in _NAME_PERSON or (s.endswith("명") and s[:-1] in _NAME_PERSON):
+        return (ID, "성명")
+    # 합계류 (두 낱말)
+    if re.fullmatch(r"(세전|총)(급여|지급액|임금|지급금액)|(지급|급여|임금)(액)?(계|합계|합계액|총액|총계)", s):
+        return (GROSS, "지급총액")
+    if re.fullmatch(r"(공제)(액)?(계|합계|합계액|총액|총계)|총공제(액|금액)?", s):
+        return (DEDTOT, "공제총액")
+    if re.fullmatch(r"(세후|실|차인|차감)(급여|지급|지급액|지급금액|수령|수령액|수령금액)", s):
+        return (NET, "실지급액")
+    # 군말 떼고 사전 다시 보기 (한 번만)
+    for p in _KO_PREFIX:
+        if s.startswith(p) and len(s) > len(p) + 1 and _SYN.get(s[len(p):]):
+            return _SYN[s[len(p):]]
+    for q in _KO_SUFFIX:
+        if s.endswith(q) and len(s) > len(q) + 1 and _SYN.get(s[:-len(q)]):
+            return _SYN[s[:-len(q)]]
+    if s.startswith("국민연금") and s[4:] in ("보험", "보험료", "기여금"):
+        return (DED, "국민연금")
+    return None
+
+
+_EN = [  # (필요한 낱말들, 있으면 안 되는 낱말들, 결과) — 위에서부터 처음 맞는 것
+    ({"name"}, set(), (ID, "성명")),
+    ({"birth"}, set(), (ID, "생년월일")),
+    ({"local", "tax"}, set(), (DED, "지방소득세")),
+    ({"income", "tax"}, {"local"}, (DED, "소득세")),
+    ({"pension"}, set(), (DED, "국민연금")),
+    ({"health"}, {"long"}, (DED, "건강보험")),
+    ({"long", "term", "care"}, set(), (DED, "장기요양보험")),
+    ({"ltc"}, set(), (DED, "장기요양보험")),
+    ({"employment"}, set(), (DED, "고용보험")),
+    ({"total", "deductions"}, set(), (DEDTOT, "공제총액")),
+    ({"total", "deduction"}, set(), (DEDTOT, "공제총액")),
+    ({"gross"}, set(), (GROSS, "지급총액")),
+    ({"net"}, set(), (NET, "실지급액")),
+    ({"base"}, {"hours", "hrs"}, (PAY, "기본급")),
+    ({"basic"}, {"hours", "hrs"}, (PAY, "기본급")),
+    ({"overtime", "pay"}, set(), (PAY, "연장근로수당")),
+    ({"weekly", "holiday", "pay"}, set(), (PAY, "주휴수당")),
+    ({"night", "pay"}, set(), (PAY, "야간근로수당")),
+    ({"meal"}, set(), (PAY, "식대")),
+    ({"position", "allowance"}, set(), (PAY, "직책수당")),
+    ({"bonus"}, set(), (PAY, "상여금")),
+    ({"hourly"}, set(), (ATT, "시급")),
+    ({"overtime", "hours"}, set(), (ATT, "연장시간")),
+    ({"weekly", "holiday", "hours"}, set(), (ATT, "주휴시간")),
+    ({"weekly", "hours"}, {"holiday"}, (ATT, "주근무시간")),
+    ({"monthly", "hours"}, set(), (ATT, "근로시간")),
+    ({"days", "worked"}, set(), (ATT, "근무일수")),
+]
+
+
+def _en_words(text: str) -> set[str]:
+    t = re.sub(r"\(.*?\)", " ", str(text or "")).lower()
+    words = set(re.findall(r"[a-z]+", t))
+    return {{"hrs": "hours", "ins": "insurance", "amt": "amount", "ded": "deduction"}.get(w, w) for w in words}
+
+
+def rule_lookup(text) -> tuple[str, str] | None:
+    raw = str(text or "")
+    if not raw.strip() or len(raw) > 40:
+        return None
+    if re.search(r"[가-힣]", raw):
+        return _ko_rule(norm(raw))
+    words = _en_words(raw)
+    if not words:
+        return None
+    for need, forbid, out in _EN:
+        if need <= words and not (forbid & words):
+            return out
+    return None
 
 
 def group_role(text) -> str | None:

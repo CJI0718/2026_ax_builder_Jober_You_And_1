@@ -71,7 +71,7 @@ def main():
     h4 = HEADER[:gi] + ["연차수당"] + HEADER[gi:]
     b4 = []
     for r in BODY:
-        if r[0] == "하현빈":
+        if r[0] in ("하현빈", "합계"):          # 합계 행도 같이 올린다 (합계 행 대조가 맞게)
             r = add_to(r, HEADER, None, 100000)
             b4.append(r[:gi] + ["100,000"] + r[gi:])
         else:

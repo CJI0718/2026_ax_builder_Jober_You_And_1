@@ -1,0 +1,308 @@
+{
+ "views": [
+  "grid:01_급상여대장_본사_전사원"
+ ],
+ "first_data_row": 12,
+ "block_height": 4,
+ "fields": [
+  {
+   "dr": 0,
+   "c": 1,
+   "label": "사원번호",
+   "role": "id",
+   "std": "사번"
+  },
+  {
+   "dr": 0,
+   "c": 2,
+   "label": "성명",
+   "role": "id",
+   "std": "성명"
+  },
+  {
+   "dr": 0,
+   "c": 3,
+   "label": "부서·직급",
+   "part": 0,
+   "role": "id",
+   "std": "부서"
+  },
+  {
+   "dr": 0,
+   "c": 3,
+   "label": "부서·직급",
+   "part": 1,
+   "role": "id",
+   "std": "직위"
+  },
+  {
+   "dr": 0,
+   "c": 4,
+   "label": "기본급(일당×일)",
+   "role": "pay",
+   "std": "기본급"
+  },
+  {
+   "dr": 0,
+   "c": 5,
+   "label": "직책수당",
+   "role": "pay",
+   "std": "직책수당"
+  },
+  {
+   "dr": 0,
+   "c": 6,
+   "label": "연장",
+   "part": 0,
+   "role": "pay",
+   "std": "연장근로수당"
+  },
+  {
+   "dr": 0,
+   "c": 6,
+   "label": "야간수당",
+   "part": 1,
+   "role": "pay",
+   "std": "야간근로수당"
+  },
+  {
+   "dr": 0,
+   "c": 7,
+   "label": "식대(비과세)",
+   "role": "pay",
+   "std": "식대"
+  },
+  {
+   "dr": 0,
+   "c": 8,
+   "label": "국민연금",
+   "role": "ded",
+   "std": "국민연금"
+  },
+  {
+   "dr": 0,
+   "c": 9,
+   "label": "건강보험",
+   "role": "ded",
+   "std": "건강보험"
+  },
+  {
+   "dr": 0,
+   "c": 10,
+   "label": "장기요양보험",
+   "role": "ded",
+   "std": "장기요양보험"
+  },
+  {
+   "dr": 0,
+   "c": 11,
+   "label": "고용보험",
+   "role": "ded",
+   "std": "고용보험"
+  },
+  {
+   "dr": 0,
+   "c": 12,
+   "label": "지급총액",
+   "role": "gross",
+   "std": null
+  },
+  {
+   "dr": 0,
+   "c": 13,
+   "label": "- / -",
+   "role": "dedtot",
+   "std": null
+  },
+  {
+   "dr": 0,
+   "c": 14,
+   "label": "- / -",
+   "role": "net",
+   "std": null
+  },
+  {
+   "dr": 0,
+   "c": 15,
+   "label": "- / -",
+   "role": "info",
+   "std": null
+  },
+  {
+   "dr": 0,
+   "c": 16,
+   "label": "- / -",
+   "role": "ignore",
+   "std": null
+  },
+  {
+   "dr": 0,
+   "c": 17,
+   "label": "- / -",
+   "role": "ignore",
+   "std": null
+  },
+  {
+   "dr": 1,
+   "c": 1,
+   "label": "입·퇴사일",
+   "role": "id",
+   "std": "입사일"
+  },
+  {
+   "dr": 1,
+   "c": 2,
+   "label": "주민앞자리",
+   "role": "id",
+   "std": "생년월일"
+  },
+  {
+   "dr": 1,
+   "c": 3,
+   "label": "고용구분",
+   "role": "ignore",
+   "std": null
+  },
+  {
+   "dr": 1,
+   "c": 4,
+   "label": "직무",
+   "part": 0,
+   "role": "pay",
+   "std": null
+  },
+  {
+   "dr": 1,
+   "c": 4,
+   "label": "자격수당",
+   "part": 1,
+   "role": "pay",
+   "std": null
+  },
+  {
+   "dr": 1,
+   "c": 5,
+   "label": "휴일근로수당",
+   "role": "pay",
+   "std": "휴일근로수당"
+  },
+  {
+   "dr": 1,
+   "c": 6,
+   "label": "정기상여",
+   "part": 0,
+   "role": "pay",
+   "std": null
+  },
+  {
+   "dr": 1,
+   "c": 6,
+   "label": "성과급",
+   "part": 1,
+   "role": "pay",
+   "std": "상여금"
+  },
+  {
+   "dr": 1,
+   "c": 7,
+   "label": "차량",
+   "part": 0,
+   "role": "pay",
+   "std": "자가운전보조금"
+  },
+  {
+   "dr": 1,
+   "c": 7,
+   "label": "육아수당",
+   "part": 1,
+   "role": "pay",
+   "std": null
+  },
+  {
+   "dr": 1,
+   "c": 8,
+   "label": "소득세",
+   "role": "ded",
+   "std": "소득세"
+  },
+  {
+   "dr": 1,
+   "c": 9,
+   "label": "지방소득세",
+   "role": "ded",
+   "std": "지방소득세"
+  },
+  {
+   "dr": 1,
+   "c": 10,
+   "label": "건보·연금 정산",
+   "role": "ded",
+   "std": "건강보험정산"
+  },
+  {
+   "dr": 1,
+   "c": 11,
+   "label": "기타공제(가불등)",
+   "role": "ded",
+   "std": null
+  },
+  {
+   "dr": 2,
+   "c": 1,
+   "label": "지급은행",
+   "role": "ignore",
+   "std": null
+  },
+  {
+   "dr": 2,
+   "c": 2,
+   "label": "계좌번호",
+   "role": "ignore",
+   "std": null
+  },
+  {
+   "dr": 2,
+   "c": 3,
+   "label": "부양가족",
+   "role": "ignore",
+   "std": null
+  },
+  {
+   "dr": 3,
+   "c": 1,
+   "label": "근태요약",
+   "role": "info",
+   "std": null
+  },
+  {
+   "dr": 3,
+   "c": 2,
+   "label": "세무구분",
+   "role": "ignore",
+   "std": null
+  },
+  {
+   "dr": 3,
+   "c": 3,
+   "label": "신고상태",
+   "role": "ignore",
+   "std": null
+  }
+ ],
+ "start_rows": {
+  "grid:01_급상여대장_본사_전사원": [
+   12,
+   16,
+   20,
+   25,
+   30,
+   34,
+   38,
+   42,
+   46,
+   51,
+   55,
+   59
+  ]
+ }
+}

@@ -9,7 +9,7 @@
 - 승부처: ① 양식이 다른 급여대장을 얼마나 정확하게 읽는지 ② AI가 틀린 곳을 담당자가 쉽게 찾아 고칠 수 있는지
 
 ## 끝까지 돌아가야 하는 흐름
-1. 급여대장 업로드 (xlsx · csv · pdf)
+1. 급여대장 업로드 (xlsx · xls · csv · pdf · docx · hwpx · hwp · 그림·스캔본은 OCR)
 2. 직원별 지급·공제 항목과 금액을 데이터로 정리
 3. 담당자가 화면에서 확인·수정 (원본 셀 위치와 함께)
 4. 직원별 급여명세서 생성 (근로기준법 시행령 제27조의2 기재사항)
@@ -34,10 +34,11 @@
 | `docs/11_피드백_백로그.md` | 👉 **애자일 루프** — ver0 결과, 보류 20건 이유, 백로그, GPT 실험 반영 절차 |
 | `docs/06_킥오프_질문정리.md` | 👉 **킥오프 전 필독** — 기업에 물을 질문 16개, 이유, 용어 풀이, 답 메모 칸 |
 | `docs/gpt_handoff/` | GPT로 진행한 파서 실험 인계 (실험노트·계획·집계) |
-| `src/jober_payroll/` | 파서 패키지: `grid`(파일→격자) · `headers`(헤더 사전) · `context`(귀속월·지급일·단위) · `extract`(표 찾기→레코드) · `verify`(검산·계산방법·판정) · `pipeline` · `review`(ver1 담당자 조치·위임 규칙·이력) · `std_items`(표준 항목 schema) · `suggest`(처음 보는 항목 후보) · `header_ai`(AI 후보, 기본 꺼짐) · `eval_headers`(후보 top-3 평가) |
-| `tests/` | pytest — `test_raw15.py`가 15개 시험 데이터 회귀 기준, `test_unseen_formats.py`가 처음 보는 양식 변형(틀린 확정 0), `test_offices.py`가 작성처 감지·사무소 역할, `test_std_items.py`가 schema·후보·열 위임 규칙, `test_mobile.py`가 모바일 비서 흐름(초기 설정→메일→질문·규칙→발송→이의제기) |
+| `src/jober_payroll/` | 파서 패키지: `grid`(파일→격자) · `headers`(헤더 사전) · `context`(귀속월·지급일·단위) · `extract`(표 찾기→레코드) · `verify`(검산·계산방법·판정) · `pipeline` · `review`(ver1 담당자 조치·위임 규칙·이력) · `std_items`(표준 항목 schema) · `suggest`(처음 보는 항목 후보) · `header_ai`(AI 후보, 기본 꺼짐) · `eval_headers`(후보 top-3 평가) · `stress`(처음 보는 양식·다른 형식 61개 넓히기 시험) · `formats`(xls·docx·hwpx·hwp·그림) · `ocr`(Windows 내장 OCR, 스캔본은 자동 확정 안 함) · `make_fixtures`(새 형식 시험 파일 만들기) |
+| `tests/` | pytest — `test_raw15.py`가 15개 시험 데이터 회귀 기준, `test_unseen_formats.py`가 처음 보는 양식 변형(틀린 확정 0), `test_offices.py`가 작성처 감지·사무소 역할, `test_std_items.py`가 schema·후보·열 위임 규칙, `test_robustness.py`가 변형 불변성·함정 세트, `test_marks.py`가 엑셀 수식·숨김·취소선·색, `test_formats.py`가 다른 형식·OCR, `test_mobile*.py`가 모바일 비서 흐름(초기 설정→메일→질문·규칙→발송→이의제기·사무소·설정) |
 | `app/` | 시연 웹 (Flask), **급여 담당자 기준**: 회사 고르기 → 홈(진행 단계·오늘 할 일) · 자료함 · 확인(검토·수정, 원본 나란히) · 명세서·발송 · 회사 설정. `/admin`은 운영자·시험 보기(파일 전체). **`/m` 모바일 급여 비서**(초기 설정은 대화, 평소엔 이번 달 카드·할 일 카드·지난 달 / ☰ 메뉴: 대화 기록·보관함(연도별 겹친 월 폴더·이름·달 검색·연말정산)·급여대장 직접 올리기 / 평소와 다른 점 알림(지난달 비교, 확인 전 발송 보류) / 수정본 비교(문의한 건의 결과·묻지 않은 변경·원본 한 줄, 직원별 보낸 판 기록·정정본) / [발송 대상 확인] 후 사람이 지금 보내기 또는 오전 9시 예약(사람이 고를 때만, 자동 발송 없음) / 이의제기 → 세무사 메일 초안 / 음성), `/e/<token>` 직원 명세서·이의제기 (`app/mobile.py`, `src/jober_payroll/assistant.py`) |
 | `docs/16_표준항목_schema.md` | 👉 **표준 항목 schema와 법적 근거** — 항목별 조문(4대보험·세금 원천공제 포함), 성격 표시가 바꾸는 검사, 처음 보는 지급 항목 → 후보 → 위임 규칙 |
+| `docs/19_입력정규화_개선_정리.md` | 👉 **입력 정규화 개선 정리 (중간 PT 이후)** — 전/후 측정표, 새로 읽게 된 것(낯선 헤더·다른 형식·OCR·합계 행 검산·수식 근거·숨김·취소선·색), 시험 종류, 코드 구조, 새 보류 사유 |
 | `docs/14_ver1_기획.md` | 👉 **ver1** — 위임(delegation) 설계, 보류 사유별 조치, 지키는 선, 시연 장면 |
 | `outputs/` | 로컬 산출물 (git 제외) — `결과/<사업장>/<귀속월>/`에 명세서 PDF·급여데이터 xlsx·json, `send_log.jsonl`(모의 발송 이력), `uploads/` |
 
@@ -50,6 +51,8 @@ python app/run.py --samples  # data/raw 시험 급여대장 15개를 미리 불�
 pytest                       # 회귀 테스트 (15개 시험 데이터 + ver1 검토 시나리오 + 처음 보는 양식 변형)
 python -m jober_payroll.pipeline data/raw   # 화면 없이 처리 결과 요약
 python -m jober_payroll.eval_headers       # 처음 보는 지급 헤더 후보 top-1·top-3 (낱말 방식, --ai는 Claude 연결 시)
+python -m jober_payroll.stress             # 처음 보는 양식·다른 형식 61개 읽어 세기 → outputs/stress/report.md (docs/18)
+python -m jober_payroll.make_fixtures      # (한 번만) 워드→한글·옛 엑셀·그림·스캔본 시험 파일 → tests/data/formats (한글·엑셀 자동화)
 ```
 
 결과 보관: 화면의 **전체 결과 저장**(또는 파일별 **이 파일 결과 저장**) → `outputs/결과/<사업장>/<귀속월>/`

@@ -15,13 +15,21 @@ from .extract import FileResult, extract_file
 from .schema import PayrollRecord, Status
 from .verify import legal_checklist, verify_all, won
 
-SUPPORTED = (".xlsx", ".xlsm", ".csv", ".pdf")
+SUPPORTED = (".xlsx", ".xlsm", ".csv", ".pdf", ".xls", ".docx", ".hwpx", ".hwp",
+             ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
 
 
 def process_file(path: str, store=None) -> FileResult:
     """추출 → (ver1) 담당자 조치·위임 규칙 적용 → 검산·판정. 교차 대조·확인 처리는 finish()에서."""
     from .review import apply_pre, file_sha
     res = extract_file(path)
+    from .llm.config import enabled as _llm_on      # 탈부착 LLM 보조 (docs/22). 꺼져 있으면 아무것도 하지 않음
+    if _llm_on():
+        from .llm.assist import assist
+        try:
+            assist(path, res)
+        except Exception as e:                       # LLM 쪽이 실패해도 규칙 엔진 결과는 그대로
+            res.skipped.append(f"LLM 보조 실패: {type(e).__name__}: {e}")
     sha = file_sha(path)
     res.sha = sha
     for r in res.records:
@@ -41,8 +49,11 @@ def process_file(path: str, store=None) -> FileResult:
 def finish(results: list[FileResult], store=None):
     """파일 간 교차 대조 → 확인 처리(ack) → 최종 판정 (법정 기재사항 6/6 아니면 확정하지 않음)."""
     from .review import apply_post
+    from .audit import audit_all
     cross_check(results)
     apply_post([r for res in results for r in res.records], store)
+    audit_all([r for res in results for r in res.records],   # docs/20: 공제 검산·유형 신호·달력 (판정은 바꾸지 않음)
+              profiles=getattr(store, "profiles", None) if store is not None else None)
 
 
 def process_folder(root: str, store=None) -> list[FileResult]:
@@ -112,6 +123,7 @@ def record_to_dict(rec: PayrollRecord) -> dict:
         "delegated": rec.delegated, "resolved": rec.resolved, "questions": rec.questions, "notes": rec.notes,
         "checks": [vars(c) for c in rec.checks],
         "legal": [dict(zip(("no", "item", "state", "detail"), x)) for x in legal_checklist(rec)],
+        "audits": [vars(a) for a in rec.audits],
     }
 
 

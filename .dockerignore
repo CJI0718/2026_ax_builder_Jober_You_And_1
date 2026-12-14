@@ -1,0 +1,7 @@
+# 필요한 것만 넣는다: 키(.env)·업로드(outputs)·시험 데이터는 이미지에 들어가지 않는다
+*
+!app
+!src
+!requirements.txt
+**/__pycache__
+**/.env*

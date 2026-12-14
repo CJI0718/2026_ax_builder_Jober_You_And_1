@@ -119,9 +119,9 @@ def test_unknown_pay_item_is_held_with_question(mk, truth, old, new):
 
 
 def test_new_pay_item_only_holds_that_person(mk, truth):
-    h, b = mk.add_column("지급액 계", "성과급", {"하현빈": "300,000"})
+    h, b = mk.add_column("지급액 계", "성과급", {"하현빈": "300,000", "합계": "300,000"})
     gi, ni = h.index("지급액 계"), h.index("실수령액")
-    b = [r if r[0] != "하현빈" else
+    b = [r if r[0] not in ("하현빈", "합계") else
          [f"{int(x.replace(',', '')) + 300000:,}" if k in (gi, ni) else x for k, x in enumerate(r)] for r in b]
     recs = mk.run(header=h, body=b)
     held = [r.employee.name for r in recs if r.status == Status.REVIEW]
@@ -265,19 +265,73 @@ def test_real_name_formats_still_read():
         assert not _is_name(bad), bad
 
 
-# ── 5. 알려진 한계 (고치면 xfail이 깨져서 알려 준다)
+# ── 6. 성명 헤더가 사전에 없을 때 (2026-11-30: 예전 알려진 한계 → 해결)
 
-@pytest.mark.xfail(strict=True, reason="성명 헤더가 사전에 없으면 표를 못 찾음 → 내용(한글 이름 열)으로 찾기 필요")
 @pytest.mark.parametrize("new", ["근로자명", "직원", "사원 성명"])
-def test_known_gap_unknown_name_header(mk, truth, new):
-    assert len(mk.run(header=mk.rename("성명", new))) == 5
-
-
-@pytest.mark.xfail(strict=True, reason="항목·합계가 모두 처음 보는 이름(영문)이면 산술 추론의 출발점이 없음 → 헤더 낱말 규칙 필요")
-def test_known_gap_english_headers(mk, truth):
-    eng = {"기본급": "Base pay", "주휴 수당": "Weekly holiday pay", "연장 수당": "OT pay", "식대": "Meal",
-           "지급액 계": "Gross pay", "국민 연금": "National pension", "건강 보험": "Health ins",
-           "장기 요양": "LTC ins", "고용 보험": "Employment ins", "소득세": "Income tax",
-           "지방 소득세": "Local income tax", "공제액 계": "Total deductions", "실수령액": "Net pay"}
-    recs = mk.run(header=[eng.get(x, x) for x in mk.header])
+def test_unknown_name_header_by_word_rule(mk, truth, new):
+    recs = mk.run(header=mk.rename("성명", new))
+    _no_wrong_confirm(recs, truth)
     assert _confirmed(recs) == 5
+    assert all(any(f"'{new}' → 성명" in n for n in r.notes) for r in recs), "낱말 규칙 근거가 메모에 남아야 함"
+
+
+def test_unknown_name_header_by_content(mk, truth):
+    """헤더에 이름이라는 단서가 전혀 없는 '대상자' → 아래 값이 사람 이름이고 그런 열이 하나뿐이라 성명으로 본다."""
+    recs = mk.run(header=mk.rename("성명", "대상자"))
+    _no_wrong_confirm(recs, truth)
+    assert _confirmed(recs) == 5
+    assert all(any("성명 열 추론: '대상자'" in n for n in r.notes) for r in recs)
+
+
+def test_two_name_like_columns_are_not_guessed(mk, truth):
+    """이름처럼 보이는 열이 둘(대상자·담당 매니저) → 어느 쪽도 성명으로 고르지 않는다 (0건)."""
+    h = mk.rename("성명", "대상자")
+    h2 = h[:1] + ["담당 매니저"] + h[1:]
+    mgr = ["김도윤", "이서연", "박지호", "최하린", "정우진"]
+    b2, k = [], 0
+    for r in mk.body:
+        if r[0] == "합계":
+            b2.append(r[:1] + [""] + r[1:])
+        else:
+            b2.append(r[:1] + [mgr[k % len(mgr)]] + r[1:]); k += 1
+    assert mk.run(header=h2, body=b2) == []
+
+
+# ── 7. 영문 헤더·여러 이름이 한꺼번에 바뀐 양식 (낱말 규칙, 2026-11-30)
+
+ENG = {"성명": "Employee name", "생년월일": "Date of birth", "기본급": "Base pay", "주휴 수당": "Weekly holiday pay",
+       "연장 수당": "Overtime pay", "식대": "Meal allowance", "지급액 계": "Gross pay", "국민 연금": "National pension",
+       "건강 보험": "Health insurance", "장기 요양": "Long-term care insurance", "고용 보험": "Employment insurance",
+       "소득세": "Income tax", "지방 소득세": "Local income tax", "공제액 계": "Total deductions", "실수령액": "Net pay",
+       "시급": "Hourly wage", "주 근무시간": "Weekly hours", "월 근로시간": "Monthly hours",
+       "주휴 시간": "Weekly holiday hours", "연장 시간": "Overtime hours"}
+
+
+def test_english_headers(mk, truth):
+    recs = mk.run(header=[ENG.get(x, x) for x in mk.header])
+    _no_wrong_confirm(recs, truth)
+    assert _confirmed(recs) == 5
+
+
+def test_all_insurance_names_changed_at_once(mk, truth):
+    """보험료 표기 4개가 한꺼번에 바뀌면 산술 추론만으로는 못 풀던 것 → 낱말 규칙으로 확정."""
+    h = [{"국민 연금": "국민연금보험료", "건강 보험": "건강보험료", "고용 보험": "고용보험료", "소득세": "근로소득세"}.get(x, x)
+         for x in mk.header]
+    recs = mk.run(header=h)
+    _no_wrong_confirm(recs, truth)
+    assert _confirmed(recs) == 5
+
+
+def test_word_rules_skip_ambiguous_words():
+    from jober_payroll import headers as H
+    for amb in ("시간외수당", "중식대", "주휴일수당", "과세 급여", "월정급", "Holiday work pay", "Holiday hours", "부서명"):
+        assert H.lookup(amb) is None, amb
+
+
+def test_rule_duplicate_is_dropped(mk, truth):
+    """'지급액 계'(사전)와 '세전 급여'(낱말 규칙)가 같은 값으로 함께 있으면 낱말 쪽은 버린다 → 이중 집계 없이 확정."""
+    gi = mk.header.index("지급액 계")
+    h = mk.header[:gi + 1] + ["세전 급여"] + mk.header[gi + 1:]
+    b = [r[:gi + 1] + [r[gi]] + r[gi + 1:] for r in mk.body]
+    recs = mk.run(header=h, body=b)
+    _no_wrong_confirm(recs, truth)
