@@ -285,7 +285,7 @@ def find_workplace(texts, fname):
     stem = re.sub(r"\(.*?\)|20\d{2}[년.\-_]?\d*월?|\d{1,2}월|급여지급명세서|급여대장|급여및강사료|지급내역|임금대장|"
                   r"급여|최종|수정\d*|_|-|\d+", " ", stem)
     stem = re.sub(r"\s+", " ", stem).strip()
-    if stem and re.search(r"[가-힣]", stem):
+    if stem and re.search(r"[가-힣]", stem) and stem.split(" ")[0] not in {"중소기업", "소상공인", "경리자체엑셀"}:
         return stem.split(" ")[0], f"파일명 '{fname}'"
     return "(사업장명 없음)", None
 

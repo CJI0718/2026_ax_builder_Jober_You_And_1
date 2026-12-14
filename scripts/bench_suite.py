@@ -13,12 +13,13 @@ import tempfile
 from time import perf_counter
 
 ROOT = Path(__file__).resolve().parents[1]
-FAMILIES = ("csv", "book", "header", "sheet", "agent", "column", "context", "row", "paired", "numbered", "bilingual")
+FAMILIES = ("csv", "book", "header", "sheet", "agent", "column", "context", "row", "paired", "numbered", "bilingual", "leave")
 
 
 def trials(family, folder, seed, count):
     from jober_payroll import (random_ledgers, workbook_trials, header_trials, sheet_trials, agent_trials,
-                               column_trials, context_trials, row_trials, paired_trials, numbered_trials, bilingual_trials)
+                               column_trials, context_trials, row_trials, paired_trials, numbered_trials, bilingual_trials,
+                               leave_trials)
     if family == "agent":
         # 한 반복에서 14개 장애와 2개 중단 조건을 두 경로로 모두 실행한다.
         size = len(agent_trials.FAULTS) + len(agent_trials.CONTROLS)
@@ -27,7 +28,8 @@ def trials(family, folder, seed, count):
         return column_trials.iter_trials(folder, seed, count, column_trials.TRAPS)
     module = {"csv": random_ledgers, "book": workbook_trials, "header": header_trials,
               "sheet": sheet_trials, "context": context_trials, "row": row_trials,
-              "paired": paired_trials, "numbered": numbered_trials, "bilingual": bilingual_trials}[family]
+              "paired": paired_trials, "numbered": numbered_trials, "bilingual": bilingual_trials,
+              "leave": leave_trials}[family]
     return module.run(folder, seed, count)
 
 

@@ -44,6 +44,7 @@ class Grid:
     row_texts: dict = field(default_factory=dict)   # r → 그 직원 블록의 다른 글자 칸 (llm/layout이 펼친 격자에서만)
     hidden_sheet: bool = False                     # 숨김·매우 숨김 시트는 제목만 남기고 내용은 읽지 않는다
     uncached_refs: dict = field(default_factory=dict)  # 펼친 표에서도 미계산 칸은 금액 셀과 별도로 원본 위치만 보존
+    separate_table: str = ""                       # 같은 시트에서 급여와 분리한 표의 원본 위치
 
     def get(self, r, c):
         cell = self.cells.get((r, c))

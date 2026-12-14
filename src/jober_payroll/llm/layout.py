@@ -467,6 +467,8 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
     out = Applied()
     codes = {v: _unverified_codes(views[v], spec) if not rule else [] for v in spec["views"]}
     for vid in spec["views"]:
+        if views[vid].separate_table:
+            out.skipped.append(views[vid].separate_table)
         fields = _fields_with_context(views[vid], spec)
         paired_note, paired_warning = bilingual.apply_fields(views[vid], spec, fields)
         shared_amounts = not rule and any(f["role"] in MONEY and f.get("part") is not None for f in fields)

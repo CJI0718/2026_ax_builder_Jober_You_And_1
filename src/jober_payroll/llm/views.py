@@ -13,6 +13,7 @@ import io
 import os
 
 from ..grid import Cell, Grid, content_key, drop_watermark, source_grids
+from ..leave_table import payroll_grid
 from ..schema import SourceRef
 
 _CACHE: dict = {}
@@ -26,7 +27,7 @@ def views(path: str) -> dict[str, Grid]:
     for g in source_grids(path):
         if g.hidden_sheet:
             continue
-        view = copy(g)
+        view = copy(payroll_grid(g))
         view.context = []
         out[f"grid:{g.sheet}"] = view
     if path.lower().endswith(".pdf"):

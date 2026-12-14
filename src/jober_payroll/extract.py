@@ -19,7 +19,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, ROUND_HALF_UP
 
-from . import attendance, bilingual, headers as H
+from . import attendance, bilingual, headers as H, leave_table
 from .context import (DEFAULT_YEAR, UNIT_LABELS, find_pay_date, find_period, find_unit,
                       find_workplace, parse_date, row_field, title_fields)
 from .grid import Grid, source_grids
@@ -269,7 +269,10 @@ def extract_file(path: str, default_year=DEFAULT_YEAR, *, join_attendance=True) 
             res.skipped.append(f"'{g.sheet}'은 숨긴 시트라 제외했어요. 급여 대상이 있다면 시트를 표시하고 다시 올려 주세요.")
             continue
         try:
-            _extract_grid(g, res, default_year, file_texts)
+            payroll = leave_table.payroll_grid(g)
+            if payroll.separate_table:
+                res.skipped.append(payroll.separate_table)
+            _extract_grid(payroll, res, default_year, file_texts)
         except Exception as e:
             res.errors.append(f"시트 '{g.sheet}' 처리 실패: {type(e).__name__}: {e}")
     bilingual.match_summary(grids, res.records)
