@@ -19,7 +19,7 @@ from werkzeug.serving import make_server
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(browser, base, shots, pt=False, story=False, history=None):
+def check(browser, base, shots, pt=False, story=False, history=None, backup=None):
     errors = []
     context = browser.new_context(viewport={"width": 1366, "height": 768}, locale="ko-KR")
     context.set_default_timeout(8000)
@@ -38,7 +38,11 @@ def check(browser, base, shots, pt=False, story=False, history=None):
         context.route("**/*", keep_local)
     page = context.new_page()
 
-    def snap(label):
+    steps = []
+
+    def snap(label, caption="", target=None, action=""):
+        if target:
+            target.scroll_into_view_if_needed()
         page.evaluate("document.fonts.ready")
         overflow = page.evaluate("document.documentElement.scrollWidth - innerWidth")
         if overflow > 1:
@@ -51,60 +55,98 @@ def check(browser, base, shots, pt=False, story=False, history=None):
         if menu.count() and menu.evaluate("el => el.scrollWidth > el.clientWidth + 1"):
             errors.append((label, "주 메뉴 일부가 화면 밖에 있음"))
         print(label, page.title(), flush=True)
-        if shots:
-            page.screenshot(path=shots / f"{label}.png", animations="disabled")
+        if shots or backup:
+            png = page.screenshot(path=shots / f"{label}.png" if shots else None, animations="disabled")
+            if backup:
+                from pt_backup import step
+                steps.append(step(page, png, label, caption, target, action))
 
     def click(label):
         page.get_by_role("button", name=label).last.click()
 
     page.goto(base + "/")
-    snap("start")
     demo = sorted((ROOT / "data" / "demo").glob("*.csv"))
     if story:
         # docs/28의 발표 순서. 메뉴·링크로 이동하고 업무 시작 탭을 유지한다.
+        snap("start", "사업주는 휴대폰에서 이번 달 급여를 확인합니다.", page.locator(".owner-link"), "모바일 급여 비서")
         start = page
         page = start.context.new_page()
+        page.set_viewport_size({"width": 430, "height": 910})
         page.goto(base + start.locator(".owner-link").get_attribute("href"))
+        snap("story-try", "가상 명부와 7월 대장이 있는 데모카페로 시작합니다.",
+             page.get_by_role("button", name="데모카페로 바로 체험하기").last, "데모카페로 바로 체험하기")
         click("데모카페로 바로 체험하기")
         assert "7,868,032원" in page.locator("#hero").inner_text()
-        snap("story-7")
+        snap("story-7", "7월 직원 5명의 실지급액은 7,868,032원입니다.",
+             page.locator("#hero").get_by_text("발송 대상 확인"), "발송 대상 확인")
         page.locator("#hero").get_by_text("발송 대상 확인").click()
         assert page.locator(".mconf-r").count() == 5
-        snap("story-confirm")
+        snap("story-confirm", "직원별 금액과 연락처를 확인한 뒤 사업주가 직접 승인합니다.",
+             page.get_by_role("button", name="지금 보내기"), "지금 보내기 (모의)")
         click("지금 보내기")
+        snap("story-sent", "발송이 끝나면 직원이 받은 알림을 확인할 수 있습니다.",
+             page.locator("#hero").get_by_text("받은 알림톡 보기"), "받은 알림톡 보기")
         page.locator("#hero").get_by_text("받은 알림톡 보기").click()
+        snap("story-inbox", "한 사람의 알림에서 명세서를 열어 봅니다.",
+             page.get_by_text("명세서 보기", exact=True).first, "명세서 보기")
         page.get_by_text("명세서 보기", exact=True).first.click()
-        snap("story-employee")
+        snap("story-employee", "직원이 자신의 급여 내역을 확인하는 화면입니다.", action="PC로 전환")
         page = start
         page.bring_to_front()
+        snap("story-pc", "8월에는 처음 보는 수당 항목이 생겼습니다.",
+             page.get_by_role("button", name="8월 · 수당 확인"), "8월 수당 확인")
         click("8월 · 수당 확인")
+        snap("story-8", "경영주가 직접 결정할 내용만 먼저 봅니다.",
+             page.locator(".status-links").get_by_text("확인 필요"), "확인 필요")
         page.locator(".status-links").get_by_text("확인 필요").click()
+        snap("story-check", "하현빈 님의 시간외수당을 어떤 항목에 넣을지 확인합니다.",
+             page.get_by_role("row").filter(has_text="하현빈").get_by_text("확인하기"), "하현빈 님 확인하기")
         page.get_by_role("row").filter(has_text="하현빈").get_by_text("확인하기").click()
+        snap("story-row", "읽은 금액 옆의 위치를 눌러 급여대장 원본과 대조합니다.",
+             page.get_by_text("3행 11열", exact=True), "3행 11열")
         page.get_by_text("3행 11열", exact=True).click()
         assert "167,652" in page.locator("#cell-note").inner_text()
-        snap("story-source")
+        snap("story-source", "원본의 시간외수당은 167,652원입니다.",
+             page.locator('.review-next a[href="#act"]'), "확인할 내용")
         page.locator('.review-next a[href="#act"]').click()
         assert page.locator(".stdpick input[name=rule]").is_checked()
         assert page.locator(".stdpick input[name=std]:checked").input_value() == "연장근로수당"
-        snap("story-decision")
+        snap("story-decision", "13,971원 × 8시간 × 1.5가 일치합니다. 이 열의 의미를 다음 달에도 적용합니다.",
+             page.get_by_role("button", name="이 항목으로 정하기"), "이 항목으로 정하기")
         click("이 항목으로 정하기")
         assert "확정" in page.locator(".toolbar").inner_text()
+        snap("story-ok", "담당자가 원본과 계산 근거를 보고 8월 내역을 확정했습니다.",
+             page.get_by_text("회사 바꾸기", exact=True), "회사 바꾸기")
         page.get_by_text("회사 바꾸기", exact=True).click()
+        snap("story-goto-agency", "거래처를 관리하는 대리인 화면으로 이동합니다.",
+             page.locator(".agent-link"), "거래처 한눈에 보기")
         page.locator(".agent-link").click()
+        snap("story-upload", "같은 회사의 9월 급여대장을 추가합니다.",
+             page.get_by_role("button", name="급여대장 올리기"), "9월 대장 올리기")
         with page.expect_navigation():
             page.locator('input[type="file"]').first.set_input_files(str(demo[2]))
         assert page.locator(".client-row").filter(has_text="2026-09").get_attribute("data-status") == "ready"
-        snap("story-delegation")
+        snap("story-delegation", "9월에는 같은 질문을 반복하지 않고 새 금액을 다시 검산했습니다.",
+             page.get_by_role("button", name="가상 거래처 불러오기"), "가상 거래처 불러오기")
         with page.expect_navigation(timeout=30000):
             click("가상 거래처 불러오기")
+        snap("story-companies", "가상 자료 15개를 더 읽고 확인할 거래처를 한곳에 모았습니다.",
+             page.locator('[data-state="office"]'), "사무소 확인")
         page.locator('[data-state="office"]').click()
-        snap("story-agency")
+        snap("story-agency", "사무소 판단이 필요한 거래처만 골라 원본을 엽니다.",
+             page.locator(".client-row:visible").first.get_by_role("link", name=re.compile(r"^파일 [0-9]+개$")), "자료함 열기")
         page.locator(".client-row:visible").first.get_by_role("link", name=re.compile(r"^파일 [0-9]+개$")).click()
+        snap("story-files", "어떤 파일에서 읽었는지, 어떤 검산을 통과했는지 확인합니다.",
+             page.get_by_role("link", name="읽은 칸과 금액 보기").first, "읽은 칸과 금액 보기")
         page.get_by_role("link", name="읽은 칸과 금액 보기").first.click()
-        snap("story-office")
+        snap("story-office", "대리인도 직원별 금액과 원본 칸을 나란히 보며 검토합니다.", action="처음으로")
         if errors:
             raise AssertionError(errors)
+        if backup:
+            from pt_backup import save_and_test
+            save_and_test(browser, steps, backup, shots)
         return
+    snap("start")
     with page.expect_navigation():
         page.locator('input[type="file"]').first.set_input_files(str(demo[0]))
     snap("files")
@@ -360,7 +402,9 @@ def main():
     parser.add_argument("--channel", default="chrome")
     parser.add_argument("--pt", action="store_true", help="PT 전용 실행기와 가상 거래처까지 확인")
     parser.add_argument("--story", action="store_true", help="발표 문서의 순서대로 PT 모드 검사")
+    parser.add_argument("--backup", action="store_true", help="실제 화면으로 오프라인 시연 HTML 만들기")
     args = parser.parse_args()
+    args.story = args.story or args.backup
     args.pt = args.pt or args.story
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
@@ -380,7 +424,8 @@ def main():
         try:
             history = Path(tmp) / "send_log.jsonl"
             assert history.resolve() == Path(run.SEND_LOG).resolve()
-            check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story, history)
+            backup = ROOT / "outputs" / "final" / "PT_오프라인_시연.html" if args.backup else None
+            check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story, history, backup)
         finally:
             browser.close()
             server.shutdown()
