@@ -84,6 +84,9 @@ def run_checks(rec: PayrollRecord):
         rec.questions.append("지급총액 − 공제총액이 실지급액과 다름")
     if c1.ok is None and rec.income_type != IncomeType.BUSINESS:
         rec.questions.append("지급총액 열이 없어 임금총액을 확정할 수 없음")
+    # 실지급액을 못 읽었으면(공제표가 따로 있거나 열을 놓침) 공제가 빠진 명세서가 나갈 수 있다 — 확정하지 않는다
+    if c1.ok is not None and (rec.net is None or rec.net.value is None):
+        rec.questions.append("실지급액을 원본에서 읽지 못함 — 공제 내역(별도 공제표 등)이 빠졌는지 확인")
 
 
 def memo_candidates(memo, diff):
