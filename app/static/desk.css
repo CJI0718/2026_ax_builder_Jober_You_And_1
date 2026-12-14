@@ -1,6 +1,6 @@
 /* 명세서의 숫자는 한 줄로 읽고, 인쇄물에서는 검토자 메모를 뺀다. */
 .paper, .paper .two > * { min-width: 0; }
-.paper { overflow-wrap: anywhere; }
+.paper, .cogrid .cocard, .setgrid > .card { overflow-wrap: anywhere; }
 .paper .plogo img { max-width: 100%; }
 .paper .netbox { flex-wrap: wrap; gap: 4px 12px; }
 .paper .netbox .src { flex-basis: 100%; text-align: right; }
