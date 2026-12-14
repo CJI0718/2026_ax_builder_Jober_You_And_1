@@ -237,7 +237,8 @@ def _unique_labels(fields):
         f["_label"] = lab if seen[lab] == 1 else f"{lab} #{seen[lab]}"
 
 
-_CTX_WORDS = re.compile(r"귀속|지급일|급여일|사업장|회사명|상호|단위\s*[:：]")
+_CTX_WORDS = re.compile(r"귀속|지급일|급여일|사업장|회사명|상호|단위\s*[:：]"
+                        r"|Entity|Attribution|Payroll\s+Month|Pay(?:ment)?\s+Date|Currency", re.I)
 
 
 def flatten(g: Grid, spec: dict, vid: str | None = None) -> Grid:
@@ -443,7 +444,7 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
     errs = validate(spec, views)
     if errs:
         raise SpecError("; ".join(errs))
-    from .. import sheets
+    from .. import bilingual, sheets
     source = views[spec["views"][0]]
     if (len(spec["views"]) > 1 and source.kind in sheets.EXCEL and spec["block_height"] == 1
             and not spec.get("start_rows") and not rule):
@@ -466,6 +467,7 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
     codes = {v: _unverified_codes(views[v], spec) if not rule else [] for v in spec["views"]}
     for vid in spec["views"]:
         fields = _fields_with_context(views[vid], spec)
+        paired_note, paired_warning = bilingual.apply_fields(views[vid], spec, fields)
         shared_amounts = not rule and any(f["role"] in MONEY and f.get("part") is not None for f in fields)
         _unique_labels(fields)
         with header_overrides(_overrides(fields)):
@@ -489,6 +491,10 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
                     rec.questions.append(f"금액이 있는데 직원으로 읽지 않은 줄이 있음 ({', '.join(map(str, seen[:5]))}행) — 빠진 직원인지 확인")
                 if proof:
                     rec.notes.append(proof)
+                if paired_note:
+                    rec.notes.append(paired_note)
+                if paired_warning:
+                    rec.questions.append(paired_warning)
                 if shared_amounts:
                     rec.questions.append("한 칸에 여러 값이 있음 — 금액 합이 맞아도 각 금액의 항목과 순서가 원본과 같은지 확인")
                 if codes[vid]:
@@ -539,6 +545,8 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
             out.money_blocks += len(rows)
             out.unread.extend(f"grid:{g.sheet} {r}행" for r in rows)
             sheets.warn(out.records, out.skipped, g.sheet, rows)
+    if source.kind in sheets.EXCEL:
+        bilingual.match_summary(views.values(), out.records)
     return out
 
 

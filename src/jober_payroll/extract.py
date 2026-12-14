@@ -19,7 +19,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, ROUND_HALF_UP
 
-from . import attendance, headers as H
+from . import attendance, bilingual, headers as H
 from .context import (DEFAULT_YEAR, UNIT_LABELS, find_pay_date, find_period, find_unit,
                       find_workplace, parse_date, row_field, title_fields)
 from .grid import Grid, source_grids
@@ -272,6 +272,7 @@ def extract_file(path: str, default_year=DEFAULT_YEAR, *, join_attendance=True) 
             _extract_grid(g, res, default_year, file_texts)
         except Exception as e:
             res.errors.append(f"시트 '{g.sheet}' 처리 실패: {type(e).__name__}: {e}")
+    bilingual.match_summary(grids, res.records)
     _fill_workplace(res)
     if join_attendance:
         attendance.join(res)
@@ -333,7 +334,8 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
         sig = lambda r: tuple(H.norm(v) if isinstance(v, str) else v for _, v in g.row_values(r))
         kept = []
         for h in hdr_rows:
-            if kept and h == kept[-1] + 1 and _same_header_meaning(g, kept[-1], h):
+            if kept and h == kept[-1] + 1 and (_same_header_meaning(g, kept[-1], h)
+                                               or bilingual.header(g, kept[-1])[0]):
                 repeats.add(h)
             elif kept and any(sig(h) == sig(k) for k in kept) and not _block_title(g, h, kept[-1]):
                 repeats.add(h)
@@ -554,6 +556,10 @@ def _comparison_column(name):
 
 def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozenset(), *, leading=False):
     cols, start, layout, cont = _columns(g, h)
+    pairs, warning = bilingual.header(g, h) if h + 1 in skip else ({}, None)
+    if pairs and not warning:
+        for c, (role, std) in pairs.items():
+            cols[c] = (role, std, str(g.get(h, c)))
     name_col = next((c for c, d in cols.items() if d[1] == "성명"), None)
     names = [c for c, d in cols.items() if d[1] == "성명" or H.lookup(d[2]) == (H.ID, "성명")]
     if name_col is None and names:
@@ -574,6 +580,8 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
         rule_notes.insert(0, f"헤더 낱말 규칙: '{cols[name_col][2]}' → 성명")
     if name_by_content:
         rule_notes.insert(0, name_by_content)
+    if pairs and not warning:
+        rule_notes.append(f"한영 열 제목 {h}~{h + 1}행 대조 · 같은 항목 {len(pairs)}열")
     sheet_label = [(f"시트명", g.sheet)] if g.kind == "xlsx" else []
     texts = block + sheet_label + top + foot + [("파일명", g.file)]
     raw_names = [d[2] for d in cols.values()]
@@ -726,6 +734,8 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
     _check_marks(g, cols, built, name_col)
     for _, rec in built:
         rec.notes.extend(rule_notes)
+        if warning:
+            rec.questions.append(warning)
         if g.kind == "ocr":       # OCR은 숫자를 잘못 읽을 수 있다 → 검산이 맞아도 자동 확정하지 않음
             rec.questions.append("스캔본(OCR)으로 읽은 금액 — 원본 이미지와 대조 확인 필요 (OCR은 숫자를 잘못 읽을 수 있음)")
     res.skipped.extend(skipped)

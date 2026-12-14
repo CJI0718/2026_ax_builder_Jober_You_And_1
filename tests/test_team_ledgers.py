@@ -81,6 +81,26 @@ def test_layouts_with_irregular_blocks_and_shared_cells(k, n):
                 or i.amount.value == 0
 
 
+def test_05_korean_and_english_headers_with_cost_centers(monkeypatch):
+    from jober_payroll import pipeline, review
+    monkeypatch.setenv("JOBER_LLM", "0")
+    res = pipeline.process_file(path("05"))
+    pipeline.finish([res])
+    assert len(res.records) == 5 and not res.errors
+    for r in res.records:
+        assert (r.workplace, r.period, r.pay_date) == ("Apex Global Solutions Korea Ltd.", "2026-11", "2026-11-25")
+        assert "Summary_부서요약" in r.workplace_source
+        assert r.employee.name == truth()["05"][r.employee.emp_no][0]
+        assert r.gross is r.deduction_total is r.net is None and r.status == Status.REVIEW
+        assert {"no_formula_result", "summary_company"} <= {review.classify(q).code for q in r.questions}
+        assert not any("분류 못 한 열" in q for q in r.questions)
+    x = next(r for r in res.records if r.employee.emp_no == "KR-804")
+    amounts = {a.name_std: (a.amount.source.cell, a.amount.value) for a in x.items}
+    assert amounts["국민연금"] == ("K7", 216000)
+    assert amounts["건강보험"] == ("L7", 170160)
+    assert amounts["연장근로수당"] == ("F7", 500000)
+
+
 def test_02_offline_recovery_with_shared_cells(monkeypatch):
     from jober_payroll import pipeline, review
     monkeypatch.setenv("JOBER_LLM", "0")

@@ -31,7 +31,12 @@ _PAY_AFTER = re.compile(r"(?<!\d)(" + _FULL_DATE + r")\s*지급(?![일액])")
 _NON_PERIOD = re.compile(
     r"(?:지급일자?|급여일|작성일자?|출력일자?)\s*[:：]?\s*(?:" + _FULL_DATE + r"|20\d{2}\s*년\s*\d{1,2}\s*월)"
     r"|(?<!\d)(?:" + _FULL_DATE + r"|20\d{2}\s*년\s*\d{1,2}\s*월)\s*(?:지급(?![일액대])|작성|출력)")
-_FIELD = re.compile(r"(?:사업장명?|회사명|상호|(?:급여\s*)?귀속(?:연월|년월|월)?|(?:임금)?지급일자?|급여일|(?:금액\s*)?단위)\s*[:：]?")
+_FIELD = re.compile(r"(?:사업장명?|회사명|상호|(?:급여\s*)?귀속(?:연월|년월|월)?|(?:임금)?지급일자?|급여일|(?:금액\s*)?단위"
+                    r"|(?:Legal\s+)?Entity|Attribution|Payroll\s+Month|Pay(?:ment)?\s+Date|Currency)\s*[:：]?", re.I)
+_ERP_PERIOD = re.compile(r"(?:^|[|\n])\s*(?:Attribution|Payroll\s+Month)\s*[:：]\s*(20\d{2})[./-]?(\d{1,2})(?!\d)", re.I)
+_ERP_PAY = re.compile(r"(?:^|[|\n])\s*Pay(?:ment)?\s+Date\s*[:：]\s*(" + _FULL_DATE + r")", re.I)
+_ERP_ENTITY = re.compile(r"(?:^|[|\n])\s*(?:Legal\s+)?Entity\s*[:：]\s*([^|:：\n]+)(?=\||$|\n)", re.I)
+_ERP_CURRENCY = re.compile(r"(?:^|[|\n])\s*Currency\s*[:：]\s*([^|\n]+)", re.I)
 
 
 def title_fields(values):
@@ -69,7 +74,7 @@ def find_period(texts: list[tuple[str, str]], default_year=DEFAULT_YEAR):
     for label, t in texts:
         if label == "파일명":
             continue
-        for pat in (_PERIOD_BEFORE, _PERIOD_AFTER):
+        for pat in (_PERIOD_BEFORE, _PERIOD_AFTER, _ERP_PERIOD):
             for m in pat.finditer(t):
                 ym = _ym(*m.groups())
                 if not ym:
@@ -81,7 +86,7 @@ def find_period(texts: list[tuple[str, str]], default_year=DEFAULT_YEAR):
         ym, loc = next(iter(explicit.items()))
         return ym, loc, False
     # '12월분 (2027. 1. 5 지급)'에서 2027년을 귀속연도로 빌려오지 않는다.
-    stripped = [(label, t, _NON_PERIOD.sub("", t)) for label, t in texts]
+    stripped = [(label, t, _NON_PERIOD.sub("", _ERP_PAY.sub("", t))) for label, t in texts]
     year_hint = None
     for label, _, t in stripped:
         m = re.search(r"(20\d{2})\s*년", t) or re.search(r"(?<!\d)(20\d{2})(?!\d)", t)
@@ -197,7 +202,7 @@ def find_pay_date(texts, default_year=DEFAULT_YEAR):
     # 앞뒤의 명시된 지급일이 서로 다르면 먼저 나온 날짜로 발급하지 않는다.
     explicit = {}
     for label, t in texts:
-        for pat in (_PAY_BEFORE, _PAY_AFTER):
+        for pat in (_PAY_BEFORE, _PAY_AFTER, _ERP_PAY):
             for m in pat.finditer(t):
                 date, _, _ = parse_date(m.group(1), default_year)
                 if not date:
@@ -237,6 +242,10 @@ def find_unit(texts):
     """표시된 단위만 사용한다. 서로 다르면 배율을 적용하지 않고 사람이 확인한다."""
     evidence = {}
     for label, t in texts:
+        for m in _ERP_CURRENCY.finditer(t):
+            if not re.fullmatch(r"(?:KRW(?:\s*\(₩\))?|₩|원)", m.group(1).strip(), re.I):
+                return 1, f"지원하지 않는 금액 단위 — {label}: '{_clip(t)}'"
+            evidence.setdefault(1, f"{label}: '{_clip(t)}'")
         if _OTHER_UNIT.search(t):
             return 1, f"지원하지 않는 금액 단위 — {label}: '{_clip(t)}'"
         for m in _UNIT_RE.finditer(t):
@@ -259,9 +268,10 @@ def missing_workplace(name):
 def find_workplace(texts, fname):
     explicit = {}
     for label, t in texts:
-        for m in _WORKPLACE.finditer(t):
-            if m.group(1).strip():
-                explicit.setdefault(m.group(1).strip(), f"{label}: '{_clip(t)}'")
+        for pat in (_WORKPLACE, _ERP_ENTITY):
+            for m in pat.finditer(t):
+                if m.group(1).strip():
+                    explicit.setdefault(m.group(1).strip(), f"{label}: '{_clip(t)}'")
     if len(explicit) > 1:
         return "(사업장명 확인 필요)", _conflict("사업장명", explicit)
     if explicit:
