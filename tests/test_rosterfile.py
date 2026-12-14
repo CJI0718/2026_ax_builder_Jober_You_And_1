@@ -117,3 +117,13 @@ def test_setup_roster_step_reads_list_file(real_app, tmp_path):
     act("roster_fill", keep=True)
     st = mobile.M()
     assert st.stage == "rules" and "7명 중 5명 번호를 저장" in st.data["messages"][-1]["text"]
+
+
+def test_same_name_without_birth_is_split_by_emp_no():
+    """급여대장에 생년월일 없이 사번만 있는 동명이인 (온기제과점 시험): 사번으로 각자 번호, 같은 키로 겹치지 않음."""
+    rows = [{"name": "김서윤", "birth": "1995-03-18", "emp_no": "OB-03", "phone": "010-0000-5134", "raw_phone": "", "src": "3행"},
+            {"name": "김서윤", "birth": "2001-11-23", "emp_no": "OB-06", "phone": "010-0000-8943", "raw_phone": "", "src": "6행"}]
+    hit, w = RF.match([("김서윤", "", "OB-03"), ("김서윤", "", "OB-06")], rows)
+    assert hit[("김서윤", "OB-03")]["phone"] == "010-0000-5134"
+    assert hit[("김서윤", "OB-06")]["phone"] == "010-0000-8943"
+    assert not w["ambiguous"]

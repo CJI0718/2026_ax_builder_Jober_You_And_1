@@ -23,10 +23,10 @@
     <form method="post" id="rf">
       <div id="rows">
       {% for r in rows %}
-      <div class="mrow3"><input class="minp" name="name" value="{{ r.name }}" placeholder="이름" aria-label="이름"><input class="minp" name="birth" value="{{ r.birth }}" placeholder="생년월일" aria-label="생년월일"><input class="minp" name="phone" value="{{ r.phone }}" placeholder="010-" inputmode="tel" aria-label="휴대폰"><button type="button" class="mdel" aria-label="이 줄 지우기" onclick="var d=this.parentNode;d.querySelector('[name=name]').value='';d.style.display='none'">✕</button></div>
+      <div class="mrow3"><input class="minp" name="name" value="{{ r.name }}" placeholder="이름" aria-label="이름"><input class="minp" name="birth" value="{{ r.birth }}" placeholder="생년월일·사번" aria-label="생년월일 또는 사번"><input class="minp" name="phone" value="{{ r.phone }}" placeholder="010-" inputmode="tel" aria-label="휴대폰"><button type="button" class="mdel" aria-label="이 줄 지우기" onclick="var d=this.parentNode;d.querySelector('[name=name]').value='';d.style.display='none'">✕</button></div>
       {% endfor %}
       </div>
-      <template id="t"><div class="mrow3"><input class="minp" name="name" placeholder="이름" aria-label="이름"><input class="minp" name="birth" placeholder="생년월일" aria-label="생년월일"><input class="minp" name="phone" placeholder="010-" inputmode="tel" aria-label="휴대폰"><button type="button" class="mdel" aria-label="이 줄 지우기" onclick="this.parentNode.remove()">✕</button></div></template>
+      <template id="t"><div class="mrow3"><input class="minp" name="name" placeholder="이름" aria-label="이름"><input class="minp" name="birth" placeholder="생년월일·사번" aria-label="생년월일 또는 사번"><input class="minp" name="phone" placeholder="010-" inputmode="tel" aria-label="휴대폰"><button type="button" class="mdel" aria-label="이 줄 지우기" onclick="this.parentNode.remove()">✕</button></div></template>
       <div class="mchips">
         <button type="button" class="chip" onclick="document.getElementById('rows').append(document.getElementById('t').content.cloneNode(true))">+ 직원 더하기</button>
         <button class="chip dark">저장</button>

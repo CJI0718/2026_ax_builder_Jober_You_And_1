@@ -1051,6 +1051,11 @@ def notices(mst):
 ALERT_PCT_DEFAULT = 10   # 실지급 합계 변화 알림 기준(%). 임의로 정한 처음 값 — 회사마다 바꿀 수 있게 profile에 둔다
 
 
+def _who(e):
+    """직원 명단(알림톡 번호)에서 동명이인을 가르는 값: 생년월일, 없으면 사번 (_pkey_person과 같은 규칙)."""
+    return e.birth or e.emp_no or ""
+
+
 def _pkey_person(e):
     """같은 사람 판단: 이름 + 생년월일(없으면 사번). 이름만 같으면 같은 사람으로 보지 않는다."""
     return (e.name, e.birth or e.emp_no or "")
@@ -1119,7 +1124,7 @@ def detect_alerts(mst, wp, p):
             continue          # 위 '포함 여부' 카드로 이미 물음
         if k not in pk:
             miss = [] if k[1] else ["생년월일·사번 없음"]
-            if (r.employee.name, r.employee.birth or "") not in roster:
+            if (r.employee.name, _who(r.employee)) not in roster:
                 miss.append("알림톡 번호 없음")
             twin = sorted({b for n, b in pk if n == k[0] and b and b != k[1]})   # 이름만 같은 기존 직원 — 묶지 않는다
             out.append({"code": f"new:{r.employee.name}:{k[1]}",
@@ -1389,11 +1394,11 @@ def _after_contacts(mst):
 def _ask_roster(mst):
     wp = mst.profile["company"]
     mst.set_stage("roster")
-    ppl = sorted({(r.employee.name, r.employee.birth or "") for _, r in company_recs(wp, None)})
+    ppl = sorted({(r.employee.name, r.employee.birth or "", r.employee.emp_no or "") for _, r in company_recs(wp, None)})
     cnt = {}
-    for n, _ in ppl:
+    for n, _, _ in ppl:
         cnt[n] = cnt.get(n, 0) + 1
-    names = [f"{n}({b[2:4]}년생)" if cnt[n] > 1 and b else n for n, b in ppl]
+    names = [(f"{n}({b[2:4]}년생)" if b else f"{n}({e})" if e else n) if cnt[n] > 1 else n for n, b, e in ppl]
     mst.say(f"직원 {len(ppl)}명을 찾았어요: {' · '.join(names)}.\n알림톡 받을 휴대폰 번호가 필요해요.\n"
             "직원 명단 파일(엑셀·csv)을 올리면 이름·생년월일로 맞춰 번호를 한 번에 넣어요. 노트북은 창에 끌어다 놓아도 돼요."
             + (" (알림톡은 아직 실제로 보내지 않고, 보낼 화면까지만 만들어요)" if real() else ""),
@@ -1417,14 +1422,15 @@ def roster_from_file(mst, path, fname):
     hit, w = RF.match(people, rows)
     old = {(x["name"], x.get("birth") or ""): x for x in P.get("roster", [])}
     new = []
-    for n, b, _ in people:
-        x = hit.get((n, b))
+    for n, b, e in people:
+        who = b or e                            # 생년월일이 없으면 사번으로 가른다 (동명이인)
+        x = hit.get((n, who))
         if x:
-            new.append({"name": n, "birth": b, "phone": x["phone"], "src": f"명단 파일 {x['src']}"})
+            new.append({"name": n, "birth": who, "phone": x["phone"], "src": f"명단 파일 {x['src']}"})
         else:
-            o = old.pop((n, b), None)
-            new.append(o or {"name": n, "birth": b, "phone": ""})
-        old.pop((n, b), None)
+            o = old.pop((n, who), None)
+            new.append(o or {"name": n, "birth": who, "phone": ""})
+        old.pop((n, who), None)
     new += list(old.values())                 # 급여대장엔 없지만 전에 직접 넣어 둔 사람은 그대로 둔다
     P["roster"] = new
     R.STORE.log({"event": "직원 명단 파일로 번호 넣기", "by": "담당자", "workplace": wp,
@@ -2231,7 +2237,7 @@ def confirm(period):
             continue
         ch = [c for c in (rev or {}).get("changed", []) if c["key"] == "|".join(_pkey_person(r.employee))] if corr else []
         people.append({"r": r, "net": AS.won(r.net.value) if r.net and r.net.value is not None else "—",
-                       "phone": (r.employee.name, r.employee.birth or "") in roster, "ok": r.status == Status.CONFIRMED,
+                       "phone": (r.employee.name, _who(r.employee)) in roster, "ok": r.status == Status.CONFIRMED,
                        "sent": sv.get(vk), "changed": ch})
     rules = sorted({d.split(":", 1)[1].strip() for r in recs for d in r.delegated})
     files = sorted({r.file for r in recs})
@@ -2408,7 +2414,7 @@ def handle(mst, a, g):
         _after_contacts(mst)
     elif a == "roster_fill":
         wp = P["company"]
-        names = sorted({(r.employee.name, r.employee.birth or "") for _, r in company_recs(wp, None)})
+        names = sorted({(r.employee.name, _who(r.employee)) for _, r in company_recs(wp, None)})
         if g.get("keep"):                        # 직원 번호 화면에서 직접 넣음
             names = [(x["name"], x.get("birth") or "") for x in P.get("roster", [])]
         elif g.get("blank") or real():           # 실사용: 가짜 번호를 만들지 않음 — 이름만 두고 번호는 비움
@@ -2625,7 +2631,7 @@ def handle(mst, a, g):
         wp = P.get("company")
         if a == "alert_roster":
             rec = R.STATE["index"][al["rid"]][1]
-            P["roster"].append({"name": rec.employee.name, "birth": rec.employee.birth or "",
+            P["roster"].append({"name": rec.employee.name, "birth": _who(rec.employee),
                                 "phone": f"010-0000-{len(P['roster']) + 1:04d} (시연용)"})
             al["state"] = "ok"
             mst.say(f"{rec.employee.name} 님 번호를 명부에 넣었어요 (시연용).")
@@ -2651,7 +2657,7 @@ def handle(mst, a, g):
                 continue
             if al.get("roster") and al.get("rid") in R.STATE["index"]:
                 rec = R.STATE["index"][al["rid"]][1]
-                P["roster"].append({"name": rec.employee.name, "birth": rec.employee.birth or "",
+                P["roster"].append({"name": rec.employee.name, "birth": _who(rec.employee),
                                     "phone": f"010-0000-{len(P['roster']) + 1:04d} (시연용)"})
             al.update(state="ok", resolved="사장님 확인")
             done.append(al["title"])
@@ -2710,7 +2716,7 @@ def employee_list(period):
         info = {"company": rec.workplace if rec else (mst.profile.get("company") or ""),
                 "pay_date": rec.pay_date if rec else None,
                 "birth": rec.employee.birth if rec else "",
-                "phone": roster.get((a["name"], rec.employee.birth or "") if rec else (a["name"], ""), "")}
+                "phone": roster.get((a["name"], _who(rec.employee)) if rec else (a["name"], ""), "")}
         rows.append((t, a, info))
     return render_template("employee_list.html", rows=rows, period=period, month=month_label(period),
                            year=period[:4], m=int(period[5:7]) if len(period) >= 7 else period)
@@ -2838,7 +2844,7 @@ def roster_page():
     rows = P.get("roster", [])
     if not rows and P.get("company"):         # 초기 설정 중 처음 열면: 엔진이 찾은 직원 이름·생년월일을 미리 채움 (번호는 빈칸)
         rows = [{"name": n, "birth": b, "phone": ""} for n, b in
-                sorted({(r.employee.name, r.employee.birth or "") for _, r in company_recs(P["company"], None)})]
+                sorted({(r.employee.name, _who(r.employee)) for _, r in company_recs(P["company"], None)})]
     if request.method == "POST":
         f = request.form
         new = [{"name": n.strip(), "birth": b.strip(), "phone": ph.strip()}

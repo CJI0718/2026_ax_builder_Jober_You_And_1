@@ -225,6 +225,11 @@ def load_pdf(path):
             pages_lines.append(lines)
             grids.append(_pdf_grid(fname, pno, lines, rects=page.rects))
     grids = _join_pages(grids)
+    if all(pages_lines):                             # 지급표·공제표로 나뉜 PDF → 사번으로 이어 직원별 표 하나로
+        from . import pdfsplit
+        sg, _ = pdfsplit.build(fname, pages_lines)
+        if sg is not None:
+            return [sg]
     if all(pages_lines):                             # 개인별 명세서 카드가 좌우로 나란한 PDF → 직원별 표 하나로
         from . import pdfcard
         if pdfcard.looks_card_pages(pages_lines):

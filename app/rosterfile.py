@@ -196,7 +196,7 @@ def match(people, rows):
         if not pick["phone"]:
             bad_phone.append(f"{n}({pick['raw_phone'] or '빈칸'})")
             continue
-        hit[(n, b)] = pick
+        hit[(n, b or e or "")] = pick          # 생년월일이 없으면 사번으로 (동명이인이 같은 키로 겹치지 않게)
     extra = sorted({x["name"] for x in rows if id(x) not in used and x["name"] not in pay_names})
     return hit, {"no_phone": no_phone, "ambiguous": sorted(set(ambiguous)), "bad_phone": bad_phone,
                  "diff_birth": diff_birth, "extra": extra}
