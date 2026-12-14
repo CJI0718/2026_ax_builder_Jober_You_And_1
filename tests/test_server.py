@@ -114,3 +114,43 @@ def test_page_tells_where_files_are_processed(web, monkeypatch):
     monkeypatch.setenv("JOBER_PASSWORD", PW); monkeypatch.setenv("JOBER_LLM", "1")
     page = c.get("/?pick=1").get_data(as_text=True)
     assert "인터넷 시험 서버" in page and "OpenAI" in page and "외부 전송 없음" not in page
+
+
+FAKE = "sk-proj-FAKE_fake-1234567890"
+
+
+@pytest.mark.parametrize("raw", [FAKE + "\n", f" {FAKE}\r\n", f'"{FAKE}"', FAKE + "​", "OPENAI_API_KEY=" + FAKE, "﻿" + FAKE])
+def test_key_paste_noise_is_removed(monkeypatch, raw):
+    from jober_payroll.llm import config as C
+    monkeypatch.setenv("OPENAI_API_KEY", raw)
+    assert C._key() == FAKE
+
+
+def test_errors_never_contain_the_key(monkeypatch, capsys):
+    import io
+    import urllib.error
+    import urllib.request
+    from jober_payroll.llm import config as C
+    monkeypatch.setenv("OPENAI_API_KEY", "키" + FAKE)
+    with pytest.raises(RuntimeError) as e:
+        C._key()
+    assert FAKE not in str(e.value) and "형식 오류" in str(e.value)
+    monkeypatch.setenv("OPENAI_API_KEY", FAKE)
+    body = ('{"error": {"message": "bad %s", "code": "model_not_found", "type": "invalid_request_error"}}' % FAKE).encode()
+    for exc, want in ((urllib.error.HTTPError("u", 400, "x", {}, io.BytesIO(body)), "HTTP 400 model_not_found"),
+                      (ValueError(f"Invalid header value b'Bearer {FAKE}'"), "ValueError"),
+                      (TimeoutError(FAKE), "TimeoutError")):
+        monkeypatch.setattr(urllib.request, "urlopen", lambda *a, _e=exc, **k: (_ for _ in ()).throw(_e))
+        with pytest.raises(RuntimeError) as e:
+            C.transport(C.Config(), "decisions")({"model": "m"})
+        assert want in str(e.value) and FAKE not in str(e.value) + capsys.readouterr().err
+
+
+def test_unknown_ai_error_is_named_on_the_page(web, monkeypatch):
+    run, c = web
+    if not os.path.isfile(CASE_A):
+        pytest.skip("회사A 없음")
+    _post(c, CASE_A)
+    res = next(iter(run.STATE["results"].values()))
+    monkeypatch.setattr(res, "skipped", ["LLM 보조: 배치표를 찾지 못함 (decisions: 호출 실패: RuntimeError: HTTP 400 model_x → react: 호출 실패)"])
+    assert "HTTP 400 model_x" in c.get("/?pick=1").get_data(as_text=True)

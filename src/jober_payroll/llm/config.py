@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
@@ -82,7 +83,26 @@ def _key():
         k = _dotenv(_env("JOBER_LLM_ENV_FILE")).get("OPENAI_API_KEY")
     if not k:
         raise RuntimeError("OPENAI_API_KEY 없음 (환경변수 또는 JOBER_LLM_ENV_FILE)")
+    # 배포 화면에 붙여 넣을 때 섞이는 줄바꿈·공백·따옴표·보이지 않는 글자·'이름=' 을 뗀다 (docs/24)
+    k = re.sub(r"[\s\u200b-\u200f\u2060\ufeff'\"]", "", k).removeprefix("OPENAI_API_KEY=")
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{20,}", k):
+        raise RuntimeError("OPENAI_API_KEY 형식 오류 (영문·숫자·-·_ 만 있어야 함)")     # 값은 절대 적지 않는다
     return k
+
+
+def _safe_error(e: Exception, key: str) -> str:
+    """기록·화면에 남겨도 되는 오류 설명. 원문에는 키가 섞일 수 있어 종류와 코드만 남긴다."""
+    import urllib.error
+    if isinstance(e, urllib.error.HTTPError):
+        try:
+            err = json.loads(e.read()).get("error") or {}
+            detail = " ".join(str(err.get(x)) for x in ("code", "type", "param") if err.get(x))
+        except Exception:
+            detail = ""
+        return f"HTTP {e.code} {detail}".strip().replace(key, "<키>")[:150]
+    if isinstance(e, urllib.error.URLError):
+        return f"연결 오류 {type(e.reason).__name__}"
+    return f"{type(e).__name__}"
 
 
 def transport(cfg: Config, endpoint: str = "responses"):
@@ -94,12 +114,15 @@ def transport(cfg: Config, endpoint: str = "responses"):
 
     def call(body):
         import urllib.request
+        key = _key()
         req = urllib.request.Request(f"https://api.openai.com/v1/{endpoint}", data=json.dumps(body).encode(),
-                                     headers={"Authorization": "Bearer " + _key(), "Content-Type": "application/json"})
+                                     headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
         try:
             resp = json.load(urllib.request.urlopen(req, timeout=300))
-        except urllib.error.HTTPError as e:
-            raise RuntimeError(f"HTTP {e.code}: {e.read()[:300]!r}") from None
+        except Exception as e:
+            why = _safe_error(e, key)
+            print(f"[AI 호출 실패] {endpoint} {body.get('model')}: {why}", file=sys.stderr, flush=True)    # 서버 로그용
+            raise RuntimeError(why) from None
         if cfg.record:
             with open(cfg.record, "a", encoding="utf-8") as f:
                 slim = {k: v for k, v in body.items() if k != "instructions"}

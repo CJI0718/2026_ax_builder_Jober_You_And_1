@@ -154,7 +154,13 @@ def _unread():
             why = {"401": "AI 키가 맞지 않아요 (OPENAI_API_KEY 확인)", "403": "AI 키에 이 모델을 쓸 권한이 없어요",
                    "404": "AI 키의 프로젝트에서 이 모델을 쓸 수 없어요",
                    "429": "AI 사용 한도나 잔액이 부족해요 (OpenAI 결제·한도 확인)"}.get(code.group(1) if code else "")
-            why = why or ("AI 키가 설정되지 않았어요" if "OPENAI_API_KEY 없음" in log else "AI 호출에 실패했어요. 잠시 뒤 다시 올려 주세요")
+            if "OPENAI_API_KEY 없음" in log:
+                why = "AI 키가 설정되지 않았어요 (OPENAI_API_KEY 확인)"
+            elif "OPENAI_API_KEY 형식 오류" in log:
+                why = "AI 키 모양이 이상해요. 키만 다시 복사해 넣어 주세요 (OPENAI_API_KEY)"
+            elif not why:       # 모르는 오류도 무엇인지는 보여 준다 (config._safe_error가 키를 뺀 설명만 남긴다)
+                m = re.search(r"호출 실패: RuntimeError: ([^→()]{1,80})", log)
+                why = "AI 호출에 실패했어요" + (f" — {m.group(1).strip()}" if m else "")
         elif "AI 사용 상한" in log:
             why = "오늘 AI로 읽을 수 있는 파일 수를 다 썼어요"
         elif any(str(c.value).startswith("OCR 불가") for g in RV._grids(STATE["paths"][k]) for c in g.cells.values()):
