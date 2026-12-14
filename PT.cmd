@@ -9,7 +9,7 @@ if exist ".venv\Scripts\python.exe" (
 set "result=%errorlevel%"
 popd
 if not "%result%"=="0" (
-    echo See README.md for setup. Check Python 3.11+ and requirements.txt.
+    echo Check Python 3.11+ and run python -m pip install -r requirements.txt in this folder.
     if "%~1"=="" pause
 )
 exit /b %result%
