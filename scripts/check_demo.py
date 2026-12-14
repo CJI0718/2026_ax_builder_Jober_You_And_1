@@ -280,6 +280,37 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
     snap("mobile-sent")
     page.get_by_text("명세서 보기", exact=True).first.click()
     snap("employee")
+    if pt:
+        # 금액이 바뀌지 않은 문의 처리 알림은 명세서 한 건을 더 보낸 것으로 세지 않는다.
+        page.get_by_role("link", name="이상해요 · 이의제기").click()
+        page.locator("input[value=tax]").check()
+        page.locator("textarea[name=text]").fill("소득세가 지난달보다 달라서 확인하고 싶어요.")
+        click("이의제기 보내기")
+        assert "접수번호 #1" in page.locator(".edone").inner_text()
+        page.get_by_role("link", name="담당자 앱에서 이의제기 보기").click()
+        assert "소득세가 지난달보다" in page.locator(".mtodo.dispute").inner_text()
+        snap("mobile-dispute")
+        page.get_by_role("link", name="세무사에게 메일 쓰기").click()
+        assert "소득세가 지난달보다" in page.locator("#mbody").input_value()
+        assert not page.locator("#mailto").count()
+        snap("mobile-query")
+        # 클립보드 권한이 없는 발표용 브라우저에서도 제목·본문을 모두 선택할 수 있어야 한다.
+        page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: undefined})")
+        click("제목과 내용 복사")
+        assert page.locator("#copyhint").is_visible()
+        assert page.locator("#msub").input_value() in page.locator("#copytext").input_value()
+        assert "소득세가 지난달보다" in page.locator("#copytext").input_value()
+        page.locator("#msub").fill("시연용 문의")
+        assert page.locator("#copytext").is_hidden()
+        click("모의 문의 기록 남기기")
+        page.locator(".mwait").get_by_role("button", name="정정 완료 · 다시 알림").click()
+        page.goto(base + "/m/sent/2026-07")
+        page.locator(".ekakao").filter(has_text="이의제기 #1").get_by_role("link", name="명세서 보기").click()
+        assert "이의제기 #1 · 정정 완료" in page.locator(".ecard").last.inner_text()
+        assert "모의 문의 기록" in page.locator(".ecard").last.inner_text()
+        if history:
+            assert len(history.read_bytes().splitlines()) == 5
+        snap("mobile-resolved")
     page.goto(base + "/m/roster")
     snap("mobile-roster")
     assert page.locator("input[name=phone]").first.is_visible()
@@ -376,8 +407,10 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
             page.locator("#period").select_option("2026-07")
         assert page.locator(".co b").inner_text() == name
         assert page.locator("#period").input_value() == "2026-07"
-        page.get_by_role("link", name="명세서·발송", exact=True).click()
-        assert page.locator(".pick:enabled").count() == 5
+        with page.expect_navigation(wait_until="load"):
+            page.get_by_role("link", name="명세서·발송", exact=True).click()
+        assert page.locator("h1").inner_text() == f"명세서·발송 {name} · 2026-07"
+        assert page.locator(".pick:enabled").count() == 5, page.locator("main").inner_text()[:600]
         snap("pt-switch-company")
         page.goto(base + "/admin")
         page.locator(".client-row").filter(has_text="책여울").first.locator("a").first.click()

@@ -12,7 +12,7 @@
   <header class="mhead"><a class="mback" href="{{ back }}" aria-label="뒤로">←</a><b>{{ head }}</b><span class="mco">{{ sub }}</span></header>
   <main class="mhome">
     <div class="mnote">{{ 'PT 모드에서 사무소에 물어볼 내용을 검토하고 모의 기록을 남길 수 있어요.' if config.PT_MODE else note }}</div>
-        <form method="post" class="eform" id="mailform">
+    <form method="post" class="eform" id="mailform">
       <input type="hidden" name="office" id="moffice" value="{{ mail.office }}">
       {% if offs and offs|length > 1 %}
       <label class="small muted">누구에게 물을까요?</label>
@@ -23,14 +23,16 @@
         {% endfor %}
       </div>
       {% endif %}
-      <label class="small muted">받는 사람 (<span id="mofflabel">{{ mail.office }}</span>)</label>
-      <input name="to" id="mto" value="{{ mail.to }}" placeholder="메일 주소 (회사 설정에 넣어 두면 자동으로 채워져요)" class="minp">
-      <label class="small muted">제목</label>
-      <input name="subject" id="msub" value="{{ mail.subject }}" class="minp">
-      <label class="small muted">내용</label>
+      <label class="small muted" for="mto">받는 사람 (<span id="mofflabel">{{ mail.office }}</span>)</label>
+      <input name="to" id="mto" value="{{ mail.to }}" placeholder="{{ '모의 문의에는 주소가 필요 없어요' if config.PT_MODE else '메일 주소' }}" class="minp" inputmode="email">
+      <label class="small muted" for="msub">제목</label>
+      <textarea name="subject" id="msub" rows="2" maxlength="200">{{ mail.subject }}</textarea>
+      <label class="small muted" for="mbody">내용</label>
       <textarea name="body" id="mbody" rows="18">{{ mail.body }}</textarea>
       {% if not config.PT_MODE %}<a class="btn" id="mailto" href="#">메일 앱에서 열기</a>{% endif %}
-      <button type="button" class="chip" id="copy">내용 복사</button>
+      <button type="button" class="chip" id="copy" aria-live="polite">제목과 내용 복사</button>
+      <div id="copyhint" role="status" class="small muted" hidden>전체 선택된 글을 직접 복사해 주세요.</div>
+      <textarea hidden id="copytext" aria-label="직접 복사할 제목과 내용" readonly rows="4"></textarea>
       <button class="chip dark">{{ '모의 문의 기록 남기기' if config.PT_MODE else '보냈어요 · 기록 남기기' }}</button>
       <p class="small muted">{{ '기록만 남기며 실제 메일은 발송하지 않아요.' if config.PT_MODE else foot }}</p>
     </form>
@@ -41,7 +43,7 @@
   var to = document.getElementById('mto'), sub = document.getElementById('msub'), body = document.getElementById('mbody');
   document.getElementById('mailto')?.addEventListener('click', function (e) {
     e.preventDefault();
-    location.href = 'mailto:' + encodeURIComponent(to.value.trim()) + '?subject=' + encodeURIComponent(sub.value) + '&body=' + encodeURIComponent(body.value);
+    location.href = 'mailto:' + encodeURIComponent(to.value.trim()) + '?subject=' + encodeURIComponent(sub.value.replace(/[\r\n]+/g, ' ')) + '&body=' + encodeURIComponent(body.value);
   });
   document.querySelectorAll('.mpick').forEach(function (b) {
     b.addEventListener('click', function () {
@@ -54,10 +56,25 @@
       if (was && body.value.indexOf(was + ' 담당자님께') === 0) body.value = b.dataset.name + body.value.slice(was.length);
     });
   });
-  document.getElementById('copy').addEventListener('click', function () {
-    var t = '제목: ' + sub.value + '\n\n' + body.value, b = this;
-    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { b.textContent = '복사했어요 ✓'; },
-      function () { body.select(); document.execCommand('copy'); b.textContent = '복사했어요 ✓'; });
+  var copy = document.getElementById('copy'), hint = document.getElementById('copyhint'), manual = document.getElementById('copytext');
+  function resetCopy() {
+    copy.textContent = '제목과 내용 복사';
+    hint.hidden = manual.hidden = true;
+  }
+  document.getElementById('mailform').addEventListener('input', resetCopy);
+  document.querySelectorAll('.mpick').forEach(function (b) { b.addEventListener('click', resetCopy); });
+  copy.addEventListener('click', async function () {
+    resetCopy();
+    var text = '제목: ' + sub.value + '\n\n' + body.value;
+    try {
+      await navigator.clipboard.writeText(text);
+      copy.textContent = '복사했어요 ✓';
+    } catch (_) {
+      manual.value = text;
+      hint.hidden = manual.hidden = false;
+      manual.focus();
+      manual.select();
+    }
   });
 })();
 </script>

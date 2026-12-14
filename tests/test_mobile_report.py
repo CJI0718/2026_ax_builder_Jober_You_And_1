@@ -215,6 +215,7 @@ def test_dispute_revision_any_shape(boot, kind):
     assert "이전 판과 나란히" in pg and "CSV → XLSX" in pg and 'class="chg"' in pg and "150,000원" in pg
     if kind == "nobirth":                                                     # 이름으로만 맞춘 건 그렇다고 말함
         assert person["soft"] and any("이름으로만 맞춰 비교" in t for t in rev["asked"]) and "같은 사람인지 확인" in pg
+        assert not mobile.M().dispute(1).get("revised")
     else:
         assert not person["soft"] and not rev["soft"]
 

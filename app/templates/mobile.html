@@ -202,13 +202,18 @@
       <section class="mtodo dispute{{ ' has-off' if t.office }}"{% if t.office %} style="--fg:{{ t.office.fg }}"{% endif %}>
         {{ obadge(t.office) }}<div class="mtodo-t">이의제기 #{{ d.no }} · {{ d.name }} · {{ d.period[5:]|int }}월 <span class="mtag">{{ d.status }}</span></div>
         <div class="mtodo-b">{{ d.label }}{% if d.text and d.text != d.label %} — “{{ d.text }}”{% else %} <span class="small muted">(내용은 안 적음)</span>{% endif %}</div>
-        <div class="small muted">{% if d.mailed %}{{ d.office }}에 메일 보냄 (담당자가 직접){% else %}담당자에게만 왔어요 · 세무사에게 물을지는 직접 정해요{% endif %}</div>
+        {% if t.available %}
+        <div class="small muted">{% if d.to_office %}{{ d.office }}에 문의 기록을 남겼어요.{% else %}담당자에게만 왔어요 · 세무사에게 물을지는 직접 정해요{% endif %}</div>
         <div class="mchips">
           <a class="chip{% if not d.mailed %} dark{% endif %}" href="{{ url_for('mobile.dispute_mail', no=d.no) }}">{{ '세무사 메일 다시 보기' if d.mailed else '세무사에게 메일 쓰기' }}</a>
           {% if calls %}{{ call_btn('이의제기 #' ~ d.no ~ ' ' ~ d.name ~ ' 님 건을 물어볼 곳') }}{% endif %}
           {% if d.status == '접수' %}{{ act({'label': '확인 중', 'action': 'dispute_status', 'args': {'no': d.no, 'status': '확인 중'}, 'dark': False}) }}{% endif %}
           {{ act({'label': '정정 완료 · 다시 알림', 'action': 'dispute_status', 'args': {'no': d.no, 'status': '정정 완료'}, 'dark': d.mailed}) }}
         </div>
+        {% else %}
+        <p class="small muted">접수 당시 명세서가 바뀌었어요. 직원과 수정본을 먼저 확인해 주세요.</p>
+        <a class="chip" href="{{ url_for('mobile.month', period=d.period) }}">직원별로 보기</a>
+        {% endif %}
       </section>
       {% endif %}
     {% else %}
@@ -223,7 +228,8 @@
       <div class="mtodo-b">{{ w.title }}</div>
       <div class="mchips">
         {% if w.code %}{{ act({'label': '답 받았어요 · 맞아요', 'action': 'alert_ok', 'args': {'period': w.period, 'code': w.code}, 'dark': False}) }}{% endif %}
-        {% if w.dispute %}{{ act({'label': '정정 완료 · 다시 알림', 'action': 'dispute_status', 'args': {'no': w.dispute, 'status': '정정 완료'}, 'dark': False}) }}{% endif %}
+        {% if w.dispute and w.available %}{{ act({'label': '정정 완료 · 다시 알림', 'action': 'dispute_status', 'args': {'no': w.dispute, 'status': '정정 완료'}, 'dark': False}) }}
+        {% elif w.dispute %}<a class="chip" href="{{ url_for('mobile.month', period=w.period) }}">바뀐 명세서 확인</a>{% endif %}
         {% if w.rid %}<a class="chip" href="{{ url_for('mobile.row', rid=w.rid) }}">원본 한 줄</a>{% endif %}
       </div>
       <p class="small muted">수정본이 오면 이 건이 어떻게 됐는지 먼저 알려 드려요.</p>

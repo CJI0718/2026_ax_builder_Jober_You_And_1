@@ -471,3 +471,106 @@ def test_roster_preview_needs_explicit_save(company, ext):
     assert "1행을 읽었어요" in page.text and "1999-12-01" in page.text and "E29" in page.text
     assert mobile.M().profile["roster"] == original
     assert len(list(Path(run.UPLOADS).iterdir())) == 1
+
+def _file_dispute(company, namesakes=False):
+    run, mobile, c, recs = company
+    mst = mobile.M()
+    if namesakes:
+        recs[1].employee.name = recs[0].employee.name
+        mst.profile["roster"][1]["name"] = recs[0].employee.name
+    assert mobile.mock_send(mst, "데모카페", "2026-07") == 5
+    mst.save()
+    token = next(iter(mst.data["alimtalk"]))
+    page = c.post(f"/e/{token}/dispute", data={"code": "tax", "text": "개인문의 원문"}, follow_redirects=True)
+    assert page.status_code == 200 and "개인문의 원문" in page.text
+    return token
+
+
+def _mark_corrected(c, status="정정 완료"):
+    return c.post("/m/act", data={"action": "dispute_status", "args": json.dumps({"no": 1, "status": status})},
+                  follow_redirects=True)
+
+
+def test_follow_up_alert_opens_a_statement_and_duplicate_press_is_safe(company):
+    run, mobile, c, recs = company
+    token = _file_dispute(company)
+    _mark_corrected(c)
+    messages = mobile.M().data["alimtalk"]
+    alert, latest = list(messages.items())[-1]
+    assert latest["kind"] == "정정 안내" and alert != token
+    page = c.get(f"/e/{alert}")
+    assert page.status_code == 200 and "정정 완료" in page.text and "개인문의 원문" in page.text
+    assert f"/e/{alert}" in c.get("/m/month/2026-07").text
+    _mark_corrected(c)
+    _mark_corrected(c, "확인 중")
+    assert mobile.M().data["alimtalk"] == messages
+    assert mobile.M().dispute(1)["status"] == "정정 완료" and len(run.read_log()) == 5
+
+
+def test_dispute_follows_employee_when_rows_move_and_never_a_namesake(company):
+    run, mobile, c, recs = company
+    token = _file_dispute(company, namesakes=True)
+    other = list(mobile.M().data["alimtalk"])[1]
+    a, b = recs[:2]
+    a.record_id, b.record_id = b.record_id, a.record_id
+    for rec in (a, b):
+        key, _ = run.STATE["index"][rec.record_id]
+        run.STATE["index"][rec.record_id] = (key, rec)
+    assert "개인문의 원문" not in c.get("/e/" + other).text
+    assert "개인문의 원문" in c.get("/e/" + token).text
+    draft = c.get("/m/dispute/1/mail")
+    assert draft.status_code == 200 and a.employee.birth in draft.text and b.employee.birth not in draft.text
+    _mark_corrected(c)
+    latest = list(mobile.M().data["alimtalk"].values())[-1]
+    assert latest["version"] == D.version(a) and latest["rid"] == a.record_id
+
+
+@pytest.mark.parametrize("remove", [True, False])
+def test_unavailable_disputed_statement_does_not_make_mail_or_close_ticket(company, remove):
+    run, mobile, c, recs = company
+    token = _file_dispute(company)
+    if remove:
+        run.STATE["index"].pop(recs[0].record_id)
+        for result in run.STATE["results"].values():
+            result.records.remove(recs[0])
+    else:
+        recs[0].net.value += 100
+    old = copy.deepcopy(run.STORE.data["inquiries"])
+    for response in (c.get("/m/dispute/1/mail"), c.post("/m/dispute/1/mail", data={"subject": "이전 초안"})):
+        assert response.status_code == 409 and "접수 당시" in response.text
+    assert old == run.STORE.data["inquiries"]
+    _mark_corrected(c)
+    assert len(mobile.M().data["alimtalk"]) == 5 and mobile.M().dispute(1)["status"] == "접수"
+    for url in ("/m/month/2026-07", "/m/sent/2026-07"):
+        assert f'href="/e/{token}"' not in c.get(url).text
+
+
+def test_resending_correction_does_not_close_namesake_dispute(company):
+    run, mobile, c, recs = company
+    _file_dispute(company, namesakes=True)
+    mst = mobile.M()
+    mst.dispute(1)["revised"] = "급여수정.csv"
+    for r in recs[:2]:
+        r.net.value += 100
+    for i, state in ((1, "접수"), (0, "정정 완료")):
+        keys = [mobile._vkey("2026-07", recs[i].employee)]
+        assert mobile.mock_send(mst, "데모카페", "2026-07", kind="정정 안내", only=keys) == 1
+        assert mst.dispute(1)["status"] == state
+        mst.save()
+        notice = list(mst.data["alimtalk"])[-1]
+        assert ("개인문의 원문" in c.get("/e/" + notice).text) == (i == 0)
+
+def test_dispute_comparison_skips_skipped_month_and_conflicting_id(company):
+    run, mobile, c, recs = company
+    rec = recs[0]
+    current = copy.deepcopy(rec)
+    current.period = "2026-09"
+    assert mobile._prev_same_person(current, rec.workplace, current.period)[0] is None
+    current.period = "2026-08"
+    assert mobile._prev_same_person(current, rec.workplace, current.period)[0] is rec
+    current.employee.emp_no = "E-32"
+    rec.employee.emp_no = "E-17"
+    assert mobile._prev_same_person(current, rec.workplace, current.period)[0] is None
+    rec.employee.emp_no = "E-32"
+    recs[1].employee = copy.deepcopy(rec.employee)
+    assert mobile._prev_same_person(current, rec.workplace, current.period)[0] is None
