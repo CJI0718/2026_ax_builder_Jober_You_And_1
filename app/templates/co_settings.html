@@ -11,8 +11,8 @@
   </section>
   <section class="card">
     <h2>직원 명부</h2>
-    <p class="small">이름·생년월일·연락처·받는 채널. 급여대장 직원과 이름+생년월일로 맞춰요 (이름만으로는 맞추지 않아요).</p>
-    <button class="btn small ghost" disabled>명부 올리기 (다음 단계)</button>
+    <p class="small">이번 달 직원의 이름과 생년월일 또는 사번으로 휴대폰 번호를 대조해요. 모바일에 저장한 명부는 그대로 유지돼요.</p>
+    <a class="btn small ghost" href="{{ url_for('co_roster', wp=wp, period=period) }}">명부 올리기</a>
   </section>
   <section class="card">
     <h2>위임 규칙</h2>

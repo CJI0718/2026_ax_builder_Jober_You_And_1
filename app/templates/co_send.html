@@ -2,7 +2,9 @@
 {% block title %}명세서·발송 · {{ wp }}{% endblock %}
 {% block body %}
 <h1>명세서·발송 <span class="muted small">{{ wp }} · {{ period }}</span></h1>
-<p class="muted">확정한 명세서만 보낼 수 있어요. 받는 곳을 비우면 가상 연락처로 시연하고, 이력에는 일부만 표시해요. 실제 전송은 없어요.</p>
+<p class="muted">받는 곳을 비우면 가상 연락처를 써요. 실제 전송 없이 이력에 연락처 일부만 남겨요.
+  <a class="btn small ghost" href="{{ url_for('co_roster', wp=wp, period=period) }}">직원 명부로 한 번에 대조 →</a>
+</p>
 {% if msg %}<div role="status" class="flash {{ 'hold' if request.args.get('blocked', '0') != '0' else 'ok' }}">{{ msg }}</div>{% endif %}
 {% if s.repeated %}<div class="flash hold">급여 내역 {{ s.repeated }}건이 겹쳐서 해당 행은 발송할 수 없어요. <a href="{{ url_for('co_files', wp=wp, period=period) }}#overlap">자료함에서 대조하기 →</a></div>{% endif %}
 {% if locked %}<div class="flash hold"><b>발송 잠김</b> — 받은 급여대장에 세무사 확인 요청 문구가 있어요. 확정본인지 먼저 확인해 주세요. <a href="{{ url_for('co_home', wp=wp, period=period) }}">홈에서 확인하기</a></div>{% endif %}

@@ -124,7 +124,7 @@ def roster_phone(rec, roster):
     return roster_contacts([rec], roster)[rec.record_id].phone
 
 
-def read_roster(path):
+def read_roster(path, *, workplace=None, period=None):
     """첫 시트 명부를 미리보기용으로 읽는다. 급여대장 엔진·AI에 전송하지 않는다."""
     from .grid import load
     from .headers import norm
@@ -133,6 +133,13 @@ def read_roster(path):
         raise ValueError("직원 명부 시트를 표시하고 다시 올려 주세요.")
     aliases = {"name": ("성명", "이름", "직원명", "사원명"), "emp_no": ("사번", "사원번호", "사원코드"),
                "birth": ("생년월일", "생일"), "phone": ("휴대폰", "휴대폰번호", "휴대전화", "휴대전화번호", "전화번호", "연락처")}
+    scope = {}
+    if workplace:
+        aliases["workplace"] = ("사업장명", "사업장", "회사명", "회사")
+        scope["workplace"] = (workplace, "사업장")
+    if period:
+        aliases["period"] = ("귀속월", "급여귀속월")
+        scope["period"] = (period, "귀속월")
     for row in range(1, min(g.nrows, 12) + 1):
         if row in g.hidden_rows:
             continue
@@ -149,6 +156,10 @@ def read_roster(path):
             item = {key: str(g.get(r, ids[0]) or "").strip() if ids else "" for key, ids in cols.items()}
             if not item["name"]:
                 continue
+            for key, (expected, label) in scope.items():
+                value = item.pop(key)
+                if cols[key] and value != expected:
+                    raise ValueError(f"명부의 {r}행 {label}이 맞지 않거나 비어 있어요. 선택한 {label}만 남겨 주세요.")
             if cols["birth"]:
                 item["birth"] = normalize_birth(g.get(r, cols["birth"][0]))
             rows.append(item)

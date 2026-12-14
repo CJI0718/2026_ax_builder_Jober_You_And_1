@@ -31,6 +31,7 @@ from jober_payroll.schema import Status
 
 import gmailconn as GC
 import file_scope as FS
+import desk_roster
 import alert_review as AR
 import mailconn as MC
 import monthly_inquiry as MI
@@ -3507,22 +3508,10 @@ def roster_page():
         rows = suggested + rows
     preview = False
     if request.method == "POST" and request.form.get("do") == "import":
-        import tempfile
-        upload = request.files.get("roster")
-        suffix = os.path.splitext(upload.filename)[1].lower() if upload else ""
-        if suffix not in (".xlsx", ".xls", ".csv"):
-            err = "직원 명부는 엑셀이나 CSV 파일을 골라 주세요."
-        else:
-            try:
-                with tempfile.TemporaryDirectory() as tmp:
-                    path = os.path.join(tmp, "roster" + suffix)
-                    upload.save(path)
-                    rows = delivery.read_roster(path)
-                    preview = True
-            except ValueError as exc:
-                err = str(exc) if str(exc).startswith(("첫 시트", "같은 종류")) else "명부의 열과 파일 형식을 확인해 주세요."
-            except Exception:
-                err = "명부 파일을 열지 못했어요. 암호가 없는 엑셀이나 CSV를 골라 주세요."
+        imported, err = desk_roster.import_rows(request.files.get("roster"), P.get("company"), period or None)
+        if not err:
+            rows = imported
+            preview = True
     elif request.method == "POST":
         f = request.form
         if (period or "revision" in f) and f.get("revision") != revision:

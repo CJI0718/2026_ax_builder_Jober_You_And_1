@@ -37,6 +37,7 @@ from werkzeug.utils import secure_filename  # noqa: E402
 from werkzeug.routing import BaseConverter, ValidationError  # noqa: E402
 import worklist  # noqa: E402
 import file_scope  # noqa: E402
+import desk_roster  # noqa: E402
 
 from jober_payroll import offices as OF  # noqa: E402
 from jober_payroll import delivery  # noqa: E402
@@ -119,6 +120,7 @@ def too_large(error):
 
 
 def load_all(prepared=None):
+    STATE.pop("desk_rosters", None)
     results, paths = {}, {}
     if PRELOAD_SAMPLES:
         for f in sorted(os.listdir(RAW)):
@@ -592,12 +594,9 @@ def co_insurance(wp, period):
                       nrows=nrows, saved=os.path.basename(saved) if saved else None, cal=cal, nxt=nxt, msg=msg)
 
 
-@app.route("/c/<company:wp>/<period>/send")
-def co_send(wp, period):
-    recs = _co_or_404(wp, period)
-    if not isinstance(recs, list):
-        return recs
+def _delivery_rows(wp, period, recs):
     locked_keys = set(_locked_files(_co_files(wp, period)))
+    pending = (wp, period) in STATE.get("file_scope", {})
     sent = _co_sent(wp, period)
     done = delivery.completed(sent)
     rows = []
@@ -606,11 +605,78 @@ def co_send(wp, period):
             continue
         previous = done.get(delivery.version(r))
         rows.append({"r": r, "locked": k in locked_keys, "sent": previous,
-                     "can": not send_history().problem and r.status == Status.CONFIRMED
+                     "can": not pending and not send_history().problem and r.status == Status.CONFIRMED
                             and k not in locked_keys and not previous and not _repeated(r)})
     rows.sort(key=lambda x: (not x["can"], x["r"].section or "", x["r"].employee.name))
+    return rows, locked_keys, sent
+
+
+@app.route("/c/<company:wp>/<period>/send")
+def co_send(wp, period):
+    recs = _co_or_404(wp, period)
+    if not isinstance(recs, list):
+        return recs
+    rows, locked_keys, sent = _delivery_rows(wp, period, recs)
     return _co_render("co_send.html", wp, period, rows=rows, s=_summary(recs), locked=bool(locked_keys),
                       channels=CHANNELS, sent=list(reversed(sent)), msg=request.args.get("msg"))
+
+
+@app.get("/c/<company:wp>/<period>/roster.xlsx")
+def roster_template(wp, period):
+    recs = _co_or_404(wp, period)
+    if not isinstance(recs, list):
+        return recs
+    rows, _, _ = _delivery_rows(wp, period, recs)
+    example = app.config.get("PT_MODE") and request.args.get("example") == "1"
+    name = "demo-roster.xlsx" if example else "roster.xlsx"
+    return Response(desk_roster.template(wp, period, rows, example),
+                    mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@app.route("/c/<company:wp>/<period>/roster", methods=["GET", "POST"])
+def co_roster(wp, period):
+    recs = _co_or_404(wp, period)
+    if not isinstance(recs, list):
+        return recs
+    rows, _, _ = _delivery_rows(wp, period, recs)
+    key = (wp, period)
+    roster, err, view, code = [], "", None, 200
+    if request.method == "POST":
+        # 1회 대조를 시작하기만 해도 이전 명부의 연락처로 모의 발송할 수 없게 한다.
+        STATE.get("desk_rosters", {}).pop(key, None)
+        if len(request.files.getlist("roster")) != 1:
+            err = "한 회사의 직원 명부 한 개를 올려 주세요."
+        else:
+            roster, err = desk_roster.import_rows(request.files["roster"], wp, period)
+        if not err:
+            view = desk_roster.preview(STATE, key, rows, roster)
+    elif request.args.get("stale"):
+        err = "명부 대조가 만료됐거나 급여 내역이 달라져 보내지 않았어요. 현재 명부를 다시 올려 주세요."
+        code = 409
+    resp = _co_render("co_roster.html", wp, period, rows=rows, s=_summary(recs), err=err,
+                      n=len(roster), view=view, channels=[c for c in CHANNELS if c != "이메일"])
+    resp.headers["Cache-Control"] = "no-store"
+    return resp, code
+
+
+@app.post("/c/<company:wp>/<period>/roster/send")
+def roster_send(wp, period):
+    recs = _co_or_404(wp, period)
+    if not isinstance(recs, list):
+        return recs
+    rows, _, _ = _delivery_rows(wp, period, recs)
+    f = request.form
+    ids = f.getlist("rid")
+    channel = f.get("channel")
+    if (channel not in CHANNELS or channel == "이메일" or len(f.getlist("channel")) != 1
+            or len(ids) != len(set(ids)) or len(f.getlist("preview")) != 1
+            or any(k.startswith("contact_") for k in f)):
+        abort(400)
+    recipients = desk_roster.consume(STATE, (wp, period), rows, f["preview"], ids)
+    if not recipients:
+        return redirect(url_for("co_roster", wp=wp, period=period, stale=1))
+    return _deliver(ids, channel, recipients, (wp, period))
 
 
 @app.route("/c/<company:wp>/<period>/settings")
@@ -1040,6 +1106,10 @@ def send():
     if not ids or channel not in CHANNELS:
         return render_template("message.html", title="발송 대상과 채널을 확인해 주세요",
                                body="명세서와 발송 채널을 고른 다음 다시 시도해 주세요."), 400
+    return _deliver(ids, channel)
+
+
+def _deliver(ids, channel, roster=None, company=None):
     now = dt.datetime.now().isoformat(timespec="seconds")
     locked = set(_locked_files(list(STATE["results"])))
     done = delivery.completed(read_log())
@@ -1055,9 +1125,9 @@ def send():
                 continue
             key, rec = hit
             v = delivery.version(rec)
-            contact = delivery.target(rec, channel, addresses[rid])
+            contact = roster[rid] if roster is not None else delivery.target(rec, channel, addresses[rid])
             reason = ""
-            if request.form.get("version_" + rid) != v:
+            if roster is None and request.form.get("version_" + rid) != v:
                 reason = "화면을 연 뒤 명세서 변경"
             elif (rec.workplace, rec.period) in STATE.get("file_scope", {}):
                 reason = "같은 달 파일의 직원 범위 확인 필요"
@@ -1089,8 +1159,9 @@ def send():
     msg = f"모의 발송 {sent_n}건 완료"
     if reasons:
         msg += f" · {len(reasons)}건 차단 (" + ", ".join(dict.fromkeys(reasons)) + ")"
-    if request.form.get("wp") and request.form.get("period"):
-        return redirect(url_for("co_send", wp=request.form["wp"], period=request.form["period"],
+    wp, period = company or (request.form.get("wp"), request.form.get("period"))
+    if wp and period:
+        return redirect(url_for("co_send", wp=wp, period=period,
                                 msg=msg, blocked=len(reasons)))
     return redirect(url_for("sent", msg=msg, blocked=len(reasons)))
 

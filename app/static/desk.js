@@ -119,3 +119,41 @@ if (upload) {
     input.dispatchEvent(new Event('change'));
   });
 }
+
+const rosterForm = document.getElementById('roster-send');
+const rosterAll = document.getElementById('roster-all');
+if (rosterAll) {
+  const picks = [...rosterForm.querySelectorAll('[name=rid]:enabled')];
+  const sum = document.getElementById('roster-sum');
+  const action = rosterForm.querySelector('[type=submit]');
+  const upload = document.querySelector('.roster-import [name=roster]');
+  const update = () => {
+    const newFile = !!upload.files.length;
+    document.getElementById('roster-recheck').hidden = !newFile;
+    rosterForm.hidden = newFile;
+    const selected = picks.filter(row => row.checked);
+    rosterAll.checked = selected.length === picks.length;
+    rosterAll.indeterminate = selected.length > 0 && !rosterAll.checked;
+    const net = selected.reduce((acc, row) => acc + Number(row.dataset.net), 0);
+    sum.textContent = selected.length
+      ? selected.length + '명 선택 · ' + net.toLocaleString('ko-KR') + '원'
+      : '보낼 직원 선택';
+    action.disabled = newFile || !selected.length;
+  };
+  upload.addEventListener('change', update);
+  rosterAll.addEventListener('change', () => {
+    for (const row of picks) row.checked = rosterAll.checked;
+  });
+  rosterForm.addEventListener('change', update);
+  rosterForm.addEventListener('submit', event => {
+    update();
+    if (action.disabled || !confirm(sum.textContent + '\n명부와 대조한 번호로 ' +
+        rosterForm.elements.channel.value + ' 모의 발송을 기록할까요? 실제 전송은 없어요.')) {
+      event.preventDefault();
+    } else {
+      action.disabled = true;
+    }
+  });
+  window.addEventListener('pageshow', update);
+  update();
+}

@@ -54,7 +54,7 @@ def setup(page, base, run):
         views = {"start": "/?pick=1", "admin": "/admin", "file": url_for("file_view", key=key),
                  "review": "/review/" + first.record_id + "?queue=all",
                  "statement": "/statement/" + second.record_id, "inquiry": url_for("inquiry", key=key)}
-        for view in ("co_home", "co_check", "co_send", "co_files", "co_settings", "co_insurance"):
+        for view in ("co_home", "co_check", "co_send", "co_files", "co_settings", "co_insurance", "co_roster"):
             views[view] = url_for(view, wp=wp, period="2026-07")
     for view in ("", "contacts", "roster", "settings", "archive", "month/2026-07",
                  "row/" + first.record_id, "confirm/2026-07", "office/2026-07"):

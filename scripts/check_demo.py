@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(browser, base, shots, pt=False, story=False, history=None, backup=None, corrections=False, formula=False,
-          company=False, alerts=False, balance=False, contacts=False, agency=False):
+          company=False, alerts=False, balance=False, contacts=False, agency=False, roster=False):
     errors = []
     context = browser.new_context(viewport={"width": 1366, "height": 768}, locale="ko-KR")
     context.set_default_timeout(8000)
@@ -69,6 +69,63 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
 
     page.goto(base + "/")
     demo = sorted((ROOT / "data" / "demo").glob("*.csv"))
+    if roster:
+        import openpyxl
+        click("7월 · 명세서 발송")
+        page.get_by_role("link", name="회사 설정", exact=True).click()
+        page.get_by_role("link", name="명부 올리기").click()
+        snap("roster-start")
+        with page.expect_download() as download:
+            page.get_by_role("link", name="시연용 번호가 든 예제").click()
+        file = download.value.path().read_bytes()
+        wb = openpyxl.load_workbook(io.BytesIO(file))
+        wb.active["F2"] = wb.active["F3"].value.replace("-", "")
+        altered = io.BytesIO()
+        wb.save(altered)
+
+        def match(source):
+            page.locator('[name="roster"]').set_input_files({
+                "name": "가상 명부.xlsx", "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "buffer": source})
+            if page.locator("#roster-send").count():
+                assert page.locator("#roster-send").is_hidden() and page.locator("#roster-recheck").is_visible()
+            click("대조하기")
+            assert "010-0000-" not in page.content()
+
+        match(altered.getvalue())
+        assert page.locator(".roster-entry").filter(has_text="같은 번호 중복").count() == 2
+        assert "발송 가능 3명" in page.locator(".roster-summary").inner_text()
+        page.locator("#roster-all").check()
+        assert page.locator('[name="rid"]:checked').count() == 3
+        snap("roster-duplicate")
+        page.set_viewport_size({"width": 320, "height": 740})
+        snap("roster-small", target=page.locator(".roster-entry:visible").first)
+        assert not history.exists() or not history.read_bytes()
+        match(file)
+        assert page.locator("#roster-send button").is_disabled()
+        assert "발송 가능 5명" in page.locator(".roster-summary").inner_text()
+        page.locator("#roster-all").check()
+        page.locator('[name="rid"]').first.uncheck()
+        assert page.locator("#roster-all").evaluate("el => el.indeterminate")
+        page.locator('select[name="channel"]').select_option("문자(SMS/LMS)")
+        assert "4명 선택" in page.locator("#roster-sum").inner_text()
+        snap("roster-ready", target=page.locator(".roster-tools"))
+        click("선택한 직원 모의 발송")
+        assert "모의 발송 4건 완료" in page.locator("body").inner_text()
+        assert "010-0000-" not in history.read_text(encoding="utf8")
+        page.get_by_role("link", name="발송 이력 4건").click()
+        assert "문자(SMS/LMS)" in page.locator("body").inner_text()
+        snap("roster-receipt", target=page.locator("#history-count"))
+        page.get_by_role("link", name="발송 화면으로").click()
+        page.get_by_role("link", name="직원 명부로 한 번에 대조").click()
+        match(file)
+        assert "발송 가능 1명" in page.locator(".roster-summary").inner_text()
+        assert page.locator('[name="rid"]:enabled').count() == 1
+        page.set_viewport_size({"width": 1366, "height": 768})
+        snap("roster-remaining", target=page.locator(".roster-entries"))
+        if errors:
+            raise AssertionError(errors)
+        return
     if agency:
         page.goto(base + "/admin")
         with page.expect_navigation(timeout=30000):
@@ -1114,10 +1171,11 @@ def main():
     parser.add_argument("--balance", action="store_true", help="잘못 적힌 총액을 두 차례 수정한 뒤 직원 PDF와 모의 발송 이력 검사")
     parser.add_argument("--contacts", action="store_true", help="명부와 직접 입력한 중복 수신처, 이전 PC 발송 이력 확인")
     parser.add_argument("--agency", action="store_true", help="대리인용 사무소 확인 7건과 거래처 전체 보류 31건 순회")
+    parser.add_argument("--roster", action="store_true", help="PC 명부 대조와 중복 수신처, 4명 모의 발송 및 남은 1명 확인")
     args = parser.parse_args()
     args.story = args.story or args.backup
     scenarios = (args.story, args.corrections, args.formula, args.company, args.alerts, args.balance, args.contacts,
-                 args.agency)
+                 args.agency, args.roster)
     if sum(scenarios) > 1:
         parser.error("각 시연 시험은 따로 실행하세요.")
     args.pt = args.pt or any(scenarios)
@@ -1147,7 +1205,7 @@ def main():
             backup = ROOT / "outputs" / "final" / "PT_오프라인_시연.html" if args.backup else None
             check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story, history, backup,
                   corrections=args.corrections, formula=args.formula, company=args.company, alerts=args.alerts,
-                  balance=args.balance, contacts=args.contacts, agency=args.agency)
+                  balance=args.balance, contacts=args.contacts, agency=args.agency, roster=args.roster)
         finally:
             browser.close()
             server.shutdown()

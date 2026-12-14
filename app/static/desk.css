@@ -403,3 +403,34 @@
   .desk-summary .queue-start { padding-inline: 7px; }
   .desk-summary > div { word-break: keep-all; }
 }
+
+/* 직원 명부와 발송 대상 대조 */
+.roster-intro { background: var(--hr-soft); border: none; }
+.roster-import input[type=file] { display: block; max-width: 100%; margin-block: 5px; }
+.roster-import label, .roster-intro a { min-width: 0; max-width: 100%; }
+.roster-import .muted { margin-bottom: 0; }
+.roster-summary { display: flex; gap: 10px 22px; justify-content: space-between; align-items: center;
+  background: var(--lime); padding: 20px 24px; border-radius: 24px; flex-wrap: wrap; }
+.roster-summary h2 { margin: 0 0 4px; font-size: 22px; }
+.roster-tools { margin-block: 16px; }
+.roster-tools select { min-height: 38px; padding: 4px 10px; font: inherit; border: 1px solid var(--line); border-radius: 12px; }
+.roster-tools button { margin-left: auto; }
+.roster-entries { margin-top: 16px; }
+.roster-entry { display: grid; grid-template-columns: minmax(0, 1fr) 150px 150px 112px; align-items: center;
+  gap: 10px 24px; padding: 14px; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
+.roster-entry label, .roster-tools label { display: flex; gap: 8px; align-items: center; }
+.roster-entry .num { text-align: right; font-variant-numeric: tabular-nums; }
+.roster-entry input, #roster-all { width: 18px; height: 18px; flex-shrink: 0; }
+.roster-entry:has(:checked) { background: var(--hr-soft); }
+.roster-entry a { justify-self: end; }
+.roster-summary { word-break: keep-all; }
+.roster-heading { font-size: 12px; padding-block: 7px; }
+.roster-heading > :last-child { text-align: right; }
+@media (max-width: 760px) {
+  .roster-entry { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 14px 0; }
+  .roster-entry .muted { display: block; }
+  .roster-entry > :last-child { text-align: right; }
+  .roster-tools button { margin: 0; width: 100%; }
+  .roster-entry label { align-items: start; }
+  .roster-heading { display: none; }
+}
