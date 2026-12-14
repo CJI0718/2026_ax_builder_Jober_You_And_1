@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body class="mbody">
+<div class="mapp">
+  <header class="mhead"><a class="mback" href="{{ url_for('mobile.settings') }}" aria-label="돌아가기">←</a><b>직원 알림톡 번호</b><span class="mco"></span></header>
+  <main class="mhome">
+    {% if err %}<div class="mnote merr" role="alert">{{ err }}</div>{% endif %}
+    <p class="small muted">이름 칸을 비우면 그 줄은 지워져요. 같은 이름이 둘이면 생년월일로 구분해요.</p>
+    <form method="post" id="rf">
+      <div id="rows">
+      {% for r in rows %}
+      <div class="mrow3"><input class="minp" name="name" value="{{ r.name }}" placeholder="이름" aria-label="이름"><input class="minp" name="birth" value="{{ r.birth }}" placeholder="생년월일" aria-label="생년월일"><input class="minp" name="phone" value="{{ r.phone }}" placeholder="010-" inputmode="tel" aria-label="휴대폰"><button type="button" class="mdel" aria-label="이 줄 지우기" onclick="var d=this.parentNode;d.querySelector('[name=name]').value='';d.style.display='none'">✕</button></div>
+      {% endfor %}
+      </div>
+      <template id="t"><div class="mrow3"><input class="minp" name="name" placeholder="이름" aria-label="이름"><input class="minp" name="birth" placeholder="생년월일" aria-label="생년월일"><input class="minp" name="phone" placeholder="010-" inputmode="tel" aria-label="휴대폰"><button type="button" class="mdel" aria-label="이 줄 지우기" onclick="this.parentNode.remove()">✕</button></div></template>
+      <div class="mchips">
+        <button type="button" class="chip" onclick="document.getElementById('rows').append(document.getElementById('t').content.cloneNode(true))">+ 직원 더하기</button>
+        <button class="chip dark">저장</button>
+      </div>
+    </form>
+  </main>
+</div>
+</body>
+</html>

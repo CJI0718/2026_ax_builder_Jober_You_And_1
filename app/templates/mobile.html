@@ -40,7 +40,11 @@
           <button class="mmenu-btn">새 메일 확인<span>{{ m.profile.office_name }} 메일 · 30분마다 자동{% if m.mail_checked_at %} · 마지막 {{ m.mail_checked_at[11:16] }}{% endif %}</span></button></form>
         {% endif %}
         {% if stage == 'ready' %}
+        <a class="mmenu-item mmenu-set" href="{{ url_for('mobile.settings') }}">⚙️ 설정 · 고치기<span>받는 방법 · 사무소 · 직원 번호 · 보내는 시각</span></a>
         <a class="mmenu-item" data-tour="archive" href="{{ url_for('mobile.archive') }}">보관함<span>몇 월에 무엇을 받고 보냈는지 · 연말정산</span></a>
+        {% if m.profile.inbox_addr %}
+        <a class="mmenu-item" href="{{ url_for('mobile.inbox_page') }}">급여대장 받는 주소<span>{{ m.profile.inbox_addr }} · 세무사님께 안내</span></a>
+        {% endif %}
         <a class="mmenu-item" data-tour="contacts" href="{{ url_for('mobile.contacts_page') }}">세무사·노무사 연락처<span>{% if calls %}{{ calls|map(attribute='role')|join(' · ') }} · 바로 전화{% else %}문제가 생기면 바로 연락하도록 저장{% endif %}</span></a>
         <a class="mmenu-item" href="{{ url_for('mobile.home', tour=1) }}">기능 소개 다시 보기<span>화면 어디에 무엇이 있는지</span></a>
         <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mmenu-item">
@@ -98,11 +102,26 @@
     <section class="mhero tone-gray" data-tour="hero"><span class="mhero-k">아직 받은 급여대장이 없어요</span><span class="mhero-s">메일이 오면 여기에 이번 달이 보여요</span></section>
     {% endif %}
 
-    <div class="msec" id="todo" data-tour="todo">할 일 {{ todos|length }}</div>
+    {% macro obadge(o) %}{% if o %}<span class="mbadge" style="--fg:{{ o.fg }};--bg:{{ o.bg }}">{{ o.role }} · {{ o.name }}</span>{% endif %}{% endmacro %}
+    {% set cur_off = (offs|selectattr('name', 'equalto', opick)|first) if opick else None %}
+    <div class="moffbar">
+      <div class="msec" id="todo" data-tour="todo" style="margin:0">할 일 {{ todos|length }}</div>
+      {% if offs|length > 1 or opick %}
+      <details class="mswitch" style="margin-left:auto"><summary class="chip"{% if cur_off %} style="border-color:{{ cur_off.fg }};color:{{ cur_off.fg }}"{% endif %}>{{ cur_off.name if cur_off else '사무소 전체' }} ▾</summary>
+        <div class="mswitch-list" style="position:absolute;right:0;z-index:5;min-width:240px">
+          <a class="mswitch-i{{ ' on' if not opick }}" href="{{ url_for('mobile.home') }}#todo">전체 사무소<span>할 일 모두 보기</span></a>
+          {% for o in offs %}
+          <a class="mswitch-i{{ ' on' if opick == o.name }}" style="--fg:{{ o.fg }}" href="{{ url_for('mobile.home', o=o.name) }}#todo"><i class="dot"></i>{{ o.name }}<span>{{ o.role }} · 할 일·답변 대기 {{ o.n }}건</span></a>
+          {% endfor %}
+          <a class="mswitch-i" href="{{ url_for('mobile.contacts_page') }}">＋ 사무소 더하기·고치기</a>
+        </div>
+      </details>
+      {% endif %}
+    </div>
     {% for t in todos %}
       {% if t.type == 'report' %}
-      <section class="mtodo alert mreport" id="report-{{ t.period }}">
-        <div class="mtodo-t">평소와 다른 급여대장 · {{ t.period[5:]|int }}월</div>
+      <section class="mtodo alert mreport{{ ' has-off' if t.office }}" id="report-{{ t.period }}"{% if t.office %} style="--fg:{{ t.office.fg }}"{% endif %}>
+        {{ obadge(t.office) }}<div class="mtodo-t">평소와 다른 급여대장 · {{ t.period[5:]|int }}월</div>
         <div class="mtodo-b"><b>{{ t.period[5:]|int }}월 급여대장, 평소와 다른 점 {{ t['items']|length }}가지</b></div>
         <ul class="mpoints">
           {% for a in t['items'][:5] %}
@@ -118,8 +137,8 @@
         <p class="small muted">확인 전에는 명세서를 보내지 않아요. 전화·메일은 사장님 휴대폰 앱에서 직접 해요.</p>
       </section>
       {% elif t.type == 'msg' %}
-      <section class="mtodo{{ ' rev' if t.m.kind == 'revision' }}">
-        <div class="mtodo-t">{{ {'question': '확인이 필요해요', 'revision': '수정본 도착', 'reply': '작성처 답장 · 담당자 확인', 'mailnote': '작성처 메일 본문 · 원문 그대로'}.get(t.m.kind, '보내기 전에 확인') }}</div>
+      <section class="mtodo{{ ' rev' if t.m.kind == 'revision' }}{{ ' has-off' if t.office }}"{% if t.office %} style="--fg:{{ t.office.fg }}"{% endif %}>
+        {{ obadge(t.office) }}<div class="mtodo-t">{{ {'question': '확인이 필요해요', 'revision': '수정본 도착', 'reply': '작성처 답장 · 담당자 확인', 'mailnote': '작성처 메일 본문 · 원문 그대로'}.get(t.m.kind, '보내기 전에 확인') }}</div>
         <div class="mtodo-b">{{ t.m.text }}</div>
         {% if t.m.law %}
         <div class="mchips">
@@ -134,8 +153,8 @@
         {% if t.m.why %}<div class="mwhyq"><b>⚖️ 왜 묻나요?</b> {{ t.m.why }}</div>{% endif %}
       </section>
       {% else %}{% set d = t.d %}
-      <section class="mtodo dispute">
-        <div class="mtodo-t">이의제기 #{{ d.no }} · {{ d.name }} · {{ d.period[5:]|int }}월 <span class="mtag">{{ d.status }}</span></div>
+      <section class="mtodo dispute{{ ' has-off' if t.office }}"{% if t.office %} style="--fg:{{ t.office.fg }}"{% endif %}>
+        {{ obadge(t.office) }}<div class="mtodo-t">이의제기 #{{ d.no }} · {{ d.name }} · {{ d.period[5:]|int }}월 <span class="mtag">{{ d.status }}</span></div>
         <div class="mtodo-b">{{ d.label }}{% if d.text and d.text != d.label %} — “{{ d.text }}”{% else %} <span class="small muted">(내용은 안 적음)</span>{% endif %}</div>
         <div class="small muted">{% if d.mailed %}{{ d.office }}에 메일 보냄 (담당자가 직접){% else %}담당자에게만 왔어요 · 세무사에게 물을지는 직접 정해요{% endif %}</div>
         <div class="mchips">
@@ -147,14 +166,14 @@
       </section>
       {% endif %}
     {% else %}
-      <p class="mempty">지금 하실 일은 없어요. 메일이 오면 제가 먼저 읽어 둘게요.</p>
+      <p class="mempty">{% if opick %}{{ opick }} 관련 할 일은 없어요.{% else %}지금 하실 일은 없어요. 메일이 오면 제가 먼저 읽어 둘게요.{% endif %}</p>
     {% endfor %}
 
     {% if waits %}
     <div class="msec">작성처 답변 대기 {{ waits|length }}</div>
     {% for w in waits %}
-    <section class="mwait">
-      <div class="mtodo-t">{{ w.period[5:]|int }}월 · {{ w.to }}에 물어봄{% if w.at %} · {{ w.at[5:10]|replace('-', '/') }}{% endif %}</div>
+    <section class="mwait{{ ' has-off' if w.office }}"{% if w.office %} style="--fg:{{ w.office.fg }}"{% endif %}>
+      {{ obadge(w.office) }}<div class="mtodo-t">{{ w.period[5:]|int }}월 · {{ w.to }}에 물어봄{% if w.at %} · {{ w.at[5:10]|replace('-', '/') }}{% endif %}</div>
       <div class="mtodo-b">{{ w.title }}</div>
       <div class="mchips">
         {% if w.code %}{{ act({'label': '답 받았어요 · 맞아요', 'action': 'alert_ok', 'args': {'period': w.period, 'code': w.code}, 'dark': False}) }}{% endif %}
@@ -181,6 +200,12 @@
     <div class="mrow {{ x.who }}">
       <div class="mbubble">{{ x.text }}</div>
       {% if x.link %}<a class="mlink" href="{{ x.link.href }}">{{ x.link.label }} →</a>{% endif %}
+      {% if x.kind == 'upload' and stage == 'upload' and loop.last %}
+      <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mupload">
+        <label class="chip dark">📎 급여대장 파일 고르기
+          <input type="file" name="file" accept=".xlsx,.csv,.pdf" onchange="this.form.submit()" hidden></label>
+      </form>
+      {% endif %}
       {% if x.chips %}
       <div class="mchips">
         {% for c in x.chips %}

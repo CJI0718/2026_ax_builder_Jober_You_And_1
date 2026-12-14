@@ -65,7 +65,7 @@ def test_mobile_full_flow(env):
     assert "초기 설정" in _msgs(mobile)[0]["text"]
 
     # 초기 설정: 시작 → 메일 → 사무소 → 직원 연락처 → 보내기 규칙
-    for lab in ["네, 시작", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호", "좋아요"]:
+    for lab in ["네, 시작", "내 메일 연결", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
     st = mobile.M().data
     assert st["stage"] == "ready" and st["profile"]["roster"]
@@ -164,7 +164,7 @@ def test_home_cards_month_upload_and_mail_draft(env):
     run, mobile, c = env
     c.post("/m/reset")
     c.get("/m")
-    for lab in ["네, 시작", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호", "좋아요"]:
+    for lab in ["네, 시작", "내 메일 연결", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
 
     # 평소 화면: 채팅 대신 이번 달 카드 + 할 일
@@ -272,7 +272,7 @@ def test_alerts_and_archive(env):
     run, mobile, c = env
     c.post("/m/reset")
     c.get("/m")
-    for lab in ["네, 시작", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호", "좋아요"]:
+    for lab in ["네, 시작", "내 메일 연결", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
     assert mobile.detect_alerts(mobile.M(), "데모카페", "2026-07") == []      # 첫 달: 비교 대상 없음
     c.post("/m/confirm/2026-07", data={"do": "now"})
@@ -403,7 +403,7 @@ def test_setup_done_splash_and_tour(env):
     run, mobile, c = env
     c.post("/m/reset")
     c.get("/m")
-    for lab in ["네, 시작", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호"]:
+    for lab in ["네, 시작", "내 메일 연결", "네이버", "시연 메일함", "맞아요", "나중에", "시연용 번호"]:
         _press(c, mobile, lab)
     m = next(x for x in reversed(_msgs(mobile)) if any(ch["label"] == "좋아요" for ch in x["chips"]))
     ch = next(ch for ch in m["chips"] if ch["label"] == "좋아요")

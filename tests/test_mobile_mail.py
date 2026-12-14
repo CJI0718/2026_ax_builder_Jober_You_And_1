@@ -132,6 +132,7 @@ def test_mail_connect_pick_office_and_read_body(env):
 
     # 시작 → 네이버: 비밀번호는 채팅이 아니라 로그인 화면으로
     _press(c, mobile, "네, 시작")
+    _press(c, mobile, "내 메일 연결")
     _press(c, mobile, "네이버")
     last = _msgs(mobile)[-1]
     assert last["link"]["href"].startswith("/m/mail/connect")
@@ -230,6 +231,7 @@ def test_gmail_google_login(env, monkeypatch):
     FakeIMAP.box = [(11, _mail(11, f"세무법인 테스트 <{OFFICE}>", "데모카페 7월 급여대장", "7월분입니다.", [_demo("2026-07")], days_ago=2))]
 
     _press(c, mobile, "네, 시작")
+    _press(c, mobile, "내 메일 연결")
     _press(c, mobile, "Gmail")
     last = _msgs(mobile)[-1]
     assert last["link"]["label"] == "Google로 계속하기" and "허용" in last["text"]
@@ -281,6 +283,7 @@ def test_gmail_without_google_app_falls_back(env, monkeypatch):
     c.post("/m/reset")
     c.get("/m")
     _press(c, mobile, "네, 시작")
+    _press(c, mobile, "내 메일 연결")
     _press(c, mobile, "Gmail")
     assert _msgs(mobile)[-1]["link"]["label"] == "로그인 정보 넣기"
     r = c.get("/m/mail/google")
@@ -294,6 +297,7 @@ def test_naver_id_only(env):
     c.get("/m")
     FakeIMAP.log.clear()
     _press(c, mobile, "네, 시작")
+    _press(c, mobile, "내 메일 연결")
     _press(c, mobile, "네이버")
     assert _msgs(mobile)[-1]["link"]["label"] == "네이버 로그인"
     c.post("/m/mail/connect", data={"provider": "네이버 메일", "addr": "owner", "pw": PW})
@@ -323,6 +327,7 @@ def _setup_with(c, mobile, files, n):
     c.get("/m")
     FakeIMAP.box = [(n, _mail(n, f"세무법인 테스트 <{OFFICE}>", "데모카페 7월 급여대장", "7월분입니다.", files, days_ago=1))]
     _press(c, mobile, "네, 시작")
+    _press(c, mobile, "내 메일 연결")
     _press(c, mobile, "네이버")
     c.post("/m/mail/connect", data={"provider": "네이버 메일", "addr": "owner@naver.com", "pw": PW})
     for lab in ["세무법인 테스트", "나중에", "시연용 번호", "좋아요"]:

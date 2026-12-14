@@ -15,8 +15,9 @@
     {% if saved and not setup %}
     <div class="msec">바로 연락하기</div>
     {% for c in saved %}
-    <section class="mtodo mcontact">
-      <div class="mtodo-t">{{ c.role }}{% if c.source %} · {{ c.source }}{% endif %}</div>
+    {% set col = rc.get(c.role, oc) %}
+    <section class="mtodo mcontact has-off" style="--fg:{{ col[0] }};--bg:{{ col[1] }}">
+      <div class="mtodo-t"><span class="mbadge">{{ c.role }}</span>{% if c.source %}{{ c.source }}{% endif %}</div>
       <div class="mtodo-b"><b>{{ c.office or c.person }}</b>{% if c.office and c.person %} · {{ c.person }}{% endif %}<br>
         <span class="small muted">{{ c.phone }}{% if c.phone and c.email %} · {% endif %}{{ c.email }}</span></div>
       <div class="mchips">

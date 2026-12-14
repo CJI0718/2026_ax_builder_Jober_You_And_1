@@ -31,6 +31,11 @@ bp = Blueprint("mobile", __name__)
 R = None                      # run 모듈 (register에서 받음)
 DEMO_SENDER = "세무법인 새온결 (시연용)"
 OFFICE_NAME = "세무법인 새온결"
+UPLOAD_WAY = "직접 올리기"            # 초기 설정에서 메일 연결 대신 파일을 직접 올리는 방식
+UPLOAD_SENDER = "직접 올림"
+SETTING_WORDS = ("설정", "바꾸", "바꿔", "고치", "고쳐", "수정", "변경", "연락처", "번호", "사무소")
+INBOX_WAY = "전용 주소"              # 회사마다 하나씩 주는 '급여대장 받는 주소' — 세무사가 참조(CC)로 넣으면 앱이 받음
+INBOX_DOMAIN = "in.jober-demo.test"  # 시제품: 실제로 메일을 받지 않는 예시 도메인(.test). 실서비스는 메일 수신 서버 필요
 COLORS = ["#ECFE75", "#75FBA2", "#96AFF9", "#F3AC6B", "#CEADF9"]
 
 
@@ -1121,6 +1126,62 @@ def contacts(mst):
     return mst.profile.setdefault("contacts", [])
 
 
+ROLE_COLORS = {"세무사": ("#2F5BEA", "#E7EEFF"), "노무사": ("#0E9F5B", "#E1F7EA")}   # 글자색, 바탕색
+OTHER_COLOR = ("#6B6B6B", "#EFEFEF")
+
+
+def offices(mst):
+    """이 회사의 사무소 목록 (연락처 + 급여대장 보내는 곳). 역할마다 색을 정해 화면 어디서나 같은 색으로 보여 준다."""
+    P = mst.profile
+    out, seen = [], set()
+    rows = list(contacts(mst))
+    sender = P.get("office") or P.get("office_name")
+    if sender and not any((c.get("office") or "").strip() == sender for c in rows):
+        rows.insert(0, {"role": "세무사", "office": sender, "email": P.get("office_addr", ""), "source": "급여대장 보내는 곳"})
+    for c in rows:
+        name = (c.get("office") or c.get("person") or "").strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        fg, bg = ROLE_COLORS.get(c.get("role"), OTHER_COLOR)
+        out.append({"name": name, "role": c.get("role") or "사무소", "fg": fg, "bg": bg, "email": c.get("email") or "",
+                    "phone": c.get("phone") or "", "sender": name == sender})
+    return out
+
+
+def office_of(mst, name):
+    """이름(메일 보낸 곳·물어본 곳)으로 사무소 찾기. '(시연용)' 같은 꼬리는 무시."""
+    name = (name or "").strip()
+    for o in offices(mst):
+        if name and (name == o["name"] or name.startswith(o["name"]) or o["name"].startswith(name.split(" (")[0])):
+            return o
+    return None
+
+
+def _period_office(mst, period):
+    """그 달 급여대장을 보낸 사무소. 없으면 급여대장 보내는 곳."""
+    frm = next((x["from"] for x in reversed(mst.data["mails"]) if x.get("period") == period), "")
+    return office_of(mst, frm) or next((o for o in offices(mst) if o["sender"]), None)
+
+
+def tag_offices(mst, cards, waits):
+    """할 일·답변 대기 카드에 사무소 꼬리표(이름·역할·색)를 붙인다."""
+    for c in cards:
+        if c["type"] == "dispute":
+            c["office"] = office_of(mst, c["d"].get("office")) or _period_office(mst, c["d"]["period"])
+        else:
+            per = c.get("period") or next((x for x in [_msg_period(c["m"])] if x), None)
+            c["office"] = _period_office(mst, per) if per else next((o for o in offices(mst) if o["sender"]), None)
+    for w in waits:
+        w["office"] = office_of(mst, w.get("to")) or _period_office(mst, w["period"])
+
+
+def _msg_period(m):
+    import re
+    hit = re.search(r"(\d{4}-\d{2})", json.dumps(m.get("chips") or [], ensure_ascii=False) + (m.get("link") or {}).get("href", ""))
+    return hit.group(1) if hit else None
+
+
 def tel(num):
     """tel: 링크용 숫자만. '(시연용)' 같은 글은 뺀다."""
     return "".join(ch for ch in (num or "") if ch.isdigit())
@@ -1149,7 +1210,7 @@ def ask_contacts(mst):
     P = mst.profile
     mst.set_stage("contacts")
     f = mst.data.get("contact_found") or {}
-    demo = P.get("mail") == "시연 메일함"
+    demo = P.get("mail") in ("시연 메일함", UPLOAD_WAY, INBOX_WAY)
     found = []
     if f.get("phones"):
         found.append(f"· {P.get('office_name') or P.get('office')}"
@@ -1159,6 +1220,8 @@ def ask_contacts(mst):
             + (f"{P.get('office_name')} 메일 서명에서 찾았어요 (원문 그대로):\n" + "\n".join(found)
                + "\n이대로 저장할까요? 노무사 연락처는 ‘직접 넣기’에서 더할 수 있어요." if found else
                "메일 서명에서 전화번호를 찾지 못했어요. 직접 넣어 주세요." if not demo else
+               "급여대장을 보내 주는 세무사·노무사 이름과 전화번호를 넣어 주세요. 시연이면 시연용 번호로 채워도 돼요."
+               if P.get("mail") in (UPLOAD_WAY, INBOX_WAY) else
                "시연 메일함이라 서명이 없어요. 시연용 번호로 채울까요?"))
     chips = []
     if found:
@@ -1167,6 +1230,49 @@ def ask_contacts(mst):
         chips.append(chip("시연용 연락처로 채우기", "contacts_demo", dark=True))
     chips.append(chip("나중에 할게요", "contacts_later"))
     mst.say(text, chips, link={"href": url_for("mobile.contacts_page", setup=1), "label": "연락처 직접 넣기·고치기"})
+
+
+def inbox_address():
+    """회사 전용 받는 주소. 추측하기 어렵게 무작위 8자 (스팸·남의 회사로 잘못 보내기 방지)."""
+    return f"pay-{secrets.token_hex(4)}@{INBOX_DOMAIN}"
+
+
+def inbox_notice(mst):
+    """세무사·노무사에게 보낼 안내문 — 사장님이 복사하거나 문자·메일 앱에서 직접 보낸다 (앱이 대신 보내지 않음)."""
+    P = mst.profile
+    co = P.get("company") or "저희 회사"
+    return (f"안녕하세요, {co}입니다.\n앞으로 급여대장을 메일로 보내 주실 때 참조(CC)에 아래 주소도 넣어 주세요.\n"
+            f"{P.get('inbox_addr')}\n직원 임금명세서를 보내는 앱이 받는 주소예요. 받는 사람은 지금처럼 두시면 됩니다. 감사합니다.")
+
+
+@bp.route("/m/inbox")
+def inbox_page():
+    R._ensure()
+    mst = M()
+    P = mst.profile
+    if not P.get("inbox_addr"):
+        return redirect(url_for("mobile.home"))
+    text = inbox_notice(mst)
+    to = next((c.get("email") for c in contacts(mst) if c.get("email")), "")
+    phone = next((tel(c.get("phone")) for c in contacts(mst) if len(tel(c.get("phone"))) >= 8), "")
+    return render_template("mobile_inbox.html", title="급여대장 받는 주소", addr=P["inbox_addr"], text=text,
+                           mailto=f"mailto:{to}?subject={quote('급여대장 받는 주소 안내')}&body={quote(text)}",
+                           sms=f"sms:{phone}?&body={quote(text)}", setup=request.args.get("setup") == "1", m=mst.data)
+
+
+def _upload_found(mst, wp, period, name):
+    """초기 설정 '직접 올리기': 올린 파일에서 회사를 찾으면 연락처 단계로, 못 찾으면 다시 올리게 한다."""
+    P = mst.profile
+    if not wp:
+        if mst.data["mails"] and mst.data["mails"][-1].get("file") == name:
+            mst.data["mails"].pop()
+        mst.say(f"‘{name}’에서 직원을 찾지 못했어요. 다른 파일(엑셀 원본이 가장 잘 읽혀요)을 올려 주세요.",
+                [chip("시연 파일로 해 보기", "upload_demo"), chip("메일 연결로 바꿀래요", "way_mail")], kind="upload")
+        return
+    P["company"] = wp
+    n = len({(r.employee.name, r.employee.birth or r.employee.emp_no or "") for _, r in company_recs(wp, period)})
+    mst.say(f"‘{name}’을(를) 읽었어요: {wp} · {month_label(period)}분 · 직원 {n}명.")
+    ask_contacts(mst)
 
 
 def _after_contacts(mst):
@@ -1214,7 +1320,7 @@ def contacts_page():
             cur.append({"role": "노무사", "office": "", "person": "", "phone": "", "email": ""})
     return render_template("mobile_contacts.html", title="세무사·노무사 연락처", rows=cur, roles=CONTACT_ROLES, err=err,
                            saved=callable_contacts(mst) + [c for c in contacts(mst) if c not in callable_contacts(mst) and c.get("email")],
-                           tel=tel, setup=mst.stage == "contacts", why=request.args.get("why") or "")
+                           tel=tel, setup=mst.stage == "contacts", why=request.args.get("why") or "", rc=ROLE_COLORS, oc=OTHER_COLOR)
 
 
 def month_events(mst, p):
@@ -1279,8 +1385,17 @@ def home():
     if mst.data.get("flash") is not None and view == "home":
         mst.data["flash"] = None
         mst.save()
-    return render_template("mobile.html", m=mst.data, stage=mst.stage, view=view, help=AS.HELP,
-                           hero=hero(mst, focus) if view == "home" else None, todos=todos(mst), waits=waiting(mst), notes=note,
+    tds, wts = todos(mst), waiting(mst)
+    tag_offices(mst, tds, wts)
+    offs = offices(mst)
+    pick = request.args.get("o") or ""
+    for o in offs:
+        o["n"] = sum(1 for c in tds + wts if (c.get("office") or {}).get("name") == o["name"])
+    if pick:
+        tds = [c for c in tds if (c.get("office") or {}).get("name") == pick]
+        wts = [w for w in wts if (w.get("office") or {}).get("name") == pick]
+    return render_template("mobile.html", m=mst.data, stage=mst.stage, view=view, help=AS.HELP, offs=offs, opick=pick,
+                           hero=hero(mst, focus) if view == "home" else None, todos=tds, waits=wts, notes=note,
                            past=[b for b in bl if b["period"] != (focus or (bl[0]["period"] if bl else None))], blocks=bl, demo_left=demo_left, demo_next=_demo_label(mst.data["demo_next"]),
                            back=request.args.get("back") or "", tour=tour, calls=callable_contacts(mst), tel=tel)
 
@@ -1342,7 +1457,7 @@ def mail_connect():
                 mst.data["flash"] = len(mst.data["messages"])
                 mst.me(f"{prov} 로그인 정보를 넣었어요 ({addr})")
                 _connected(mst, prov, mails)
-                return redirect(url_for("mobile.home") + "#end")
+                return redirect(url_for("mobile.home", **({"v": "chat"} if mst.stage == "ready" else {})) + "#end")
     return render_template("mobile_mailconnect.html", title="메일 연결", provider=prov, how=MC.PROVIDERS[prov]["how"],
                            need_host=(prov == "다른 메일"), err=err, addr=addr, host=host,
                            nogoogle=bool(request.args.get("nogoogle")))
@@ -1354,7 +1469,8 @@ def _connected(mst, prov, mails):
     mst.data["mail_cands"] = [{"addr": c["addr"], "name": c["name"], "n": c["n"], "subject": c["last"].subject,
                                "at": c["last"].date[:10], "contact": MC.find_contact(c["last"].body)} for c in cands[:3]]
     if cands:
-        mst.set_stage("office")
+        if mst.stage != "ready":
+            mst.set_stage("office")
         lst = "\n".join(f"· {c['name']} <{c['addr']}> — 급여 메일 {c['n']}통, 최근 “{c['subject'][:40]}” ({c['at']})"
                          for c in mst.data["mail_cands"])
         mst.say(f"{prov}에 연결했어요 (읽기만 해요). 최근 4개월 메일 {len(mails)}통을 살펴보니 급여대장을 보내는 곳이 있어요:\n{lst}\n"
@@ -1404,7 +1520,7 @@ def mail_google_cb():
         else:
             _connected(mst, "Gmail", mails)
     mst.save()
-    return redirect(url_for("mobile.home") + "#end")
+    return redirect(url_for("mobile.home", **({"v": "chat"} if mst.stage == "ready" else {})) + "#end")
 
 
 @bp.post("/m/act")
@@ -1447,6 +1563,7 @@ def say():
         mst.save()
         return redirect(url_for("mobile.home") + "#end")
     it = AS.intent(text)
+    it["text"] = text
     _intent(mst, it)
     mst.save()
     goto = mst.data.pop("goto", None)
@@ -1528,6 +1645,21 @@ def upload():
     mst = M()
     mst.data["flash"] = len(mst.data["messages"])
     files = [f for f in request.files.getlist("file") if f and f.filename]
+    if mst.stage == "upload":                 # 초기 설정 '직접 올리기': 첫 파일로 회사를 찾고 다음 단계로
+        f = files[0] if files else None
+        if not f:
+            mst.say("올린 파일이 없어요.")
+        elif not R._safe_name(f.filename).lower().endswith(R.SUPPORTED):
+            mst.say(f"‘{R._safe_name(f.filename)}’은(는) 읽을 수 없는 형식이에요. 엑셀(xlsx)·csv·pdf만 돼요.")
+        else:
+            name = R._safe_name(f.filename)
+            os.makedirs(R.UPLOADS, exist_ok=True)
+            f.save(os.path.join(R.UPLOADS, name))
+            mst.me(f"(파일 올림) {name}")
+            wp, period, _ = _after_saved(mst, name, UPLOAD_SENDER)
+            _upload_found(mst, wp, period, name)
+        mst.save()
+        return redirect(url_for("mobile.home") + "#end")
     if mst.stage != "ready":
         mst.say("초기 설정을 먼저 마친 뒤에 파일을 올려 주세요.")
     elif not files:
@@ -1735,13 +1867,14 @@ def ask(period, code):
                                (request.form.get("subject") or "")[:200] + "\n" + (request.form.get("body") or "")[:3000],
                                kind="특이점", to=mail["office"])
         R.STORE.log({"event": "특이점 문의", "by": "담당자", "workplace": wp, "period": period, "reason": al["title"]})
+        to_office = (request.form.get("office") or "").strip() or mail["office"]
         for x in al.get("all") or [al]:
-            x.update(state="asked", asked_at=AS._now(), to=mail["office"])
+            x.update(state="asked", asked_at=AS._now(), to=to_office)
         mst.data["flash"] = len(mst.data["messages"])
-        mst.say(f"‘{al['title']}’ 문의를 {mail['office']}에 보낸 것으로 기록했어요. 수정본이나 답이 오면 이어서 볼게요.")
+        mst.say(f"‘{al['title']}’ 문의를 {to_office}에 보낸 것으로 기록했어요. 수정본이나 답이 오면 이어서 볼게요.")
         mst.save()
         return redirect(url_for("mobile.home"))
-    return render_template("mobile_mail.html", mail=mail, back=url_for("mobile.home"), title="급여대장 작성처에 물어보기",
+    return render_template("mobile_mail.html", mail=mail, back=url_for("mobile.home"), title="급여대장 작성처에 물어보기", offs=offices(mst),
                            head="작성처에 물어보기", sub=month_label(period),
                            note="받는 곳은 이 회사 급여대장을 보내는 급여 계산 담당이에요. 금액은 원본 칸에서 그대로 가져왔어요. "
                                 "고친 뒤 메일 앱에서 직접 보내 주세요 — 자동으로 보내지 않아요.",
@@ -1925,13 +2058,61 @@ def _intent(mst, it):
     elif it["do"] == "status":
         last = mst.data["mails"][-1] if mst.data["mails"] else None
         mst.say(f"마지막으로 받은 급여대장: {last['from']} · {month_label(last['period'])}분 ({last['at'][:10]})." if last else "아직 받은 급여대장이 없어요.")
+    elif any(k in it.get("text", "") for k in SETTING_WORDS):
+        mst.say("설정을 바꾸려면 여기서 하나씩 고칠 수 있어요 — 받는 방법, 사무소·연락처, 직원 번호, 보내는 시각.",
+                link={"href": url_for("mobile.settings"), "label": "설정 · 고치기"})
     else:
-        mst.say("아직 그 말은 이해하지 못했어요. " + AS.HELP)
+        mst.say("아직 그 말은 이해하지 못했어요. 설정을 바꾸려면 메뉴 → ‘설정 · 고치기’예요. " + AS.HELP)
 
 
 def handle(mst, a, g):
     P = mst.profile
-    if a == "start":
+    if a == "start":               # 먼저 받는 방법: 메일 연결(자동) 또는 파일 직접 올리기
+        mst.set_stage("way")
+        mst.say("세무사·노무사에게 급여대장을 어떻게 받으세요?\n"
+                "· 전용 주소 (추천): 이 회사만의 받는 주소를 드려요. 세무사님이 참조(CC)에 넣기만 하면 제가 알아서 읽어요 — 메일 비밀번호·2단계 인증 필요 없음.\n"
+                "· 내 메일 연결: Gmail은 구글 로그인 한 번, 네이버 등은 메일 설정이 필요해요.\n"
+                "· 직접 올리기: 받은 파일을 그때그때 올려요.",
+                [chip("전용 주소로 받기 (추천)", "way_inbox", dark=True), chip("내 메일 연결하기", "way_mail"),
+                 chip("파일을 직접 올릴게요", "way_upload")])
+    elif a == "way_inbox":
+        P["mail"] = INBOX_WAY
+        P.setdefault("inbox_addr", inbox_address())
+        mst.set_stage("inbox")
+        mst.say(f"이 회사 전용 ‘급여대장 받는 주소’를 만들었어요:\n{P['inbox_addr']}\n"
+                "세무사·노무사님께 ‘급여대장 보내실 때 이 주소도 참조(CC)에 넣어 주세요’라고 한 번만 알려 주세요.\n"
+                "사장님 메일 비밀번호나 2단계 인증은 필요 없어요. 이 주소로 온 급여대장만 제가 읽어요.",
+                [chip("첫 메일 도착 (시연)", "inbox_demo", dark=True), chip("파일을 직접 올릴게요", "way_upload")],
+                link={"href": url_for("mobile.inbox_page", setup=1), "label": "세무사님께 보낼 안내문 (복사·문자·메일)"})
+    elif a == "inbox_demo":        # 시연: 세무사가 전용 주소를 참조로 넣어 첫 급여대장을 보냄 (가상)
+        fs = demo_files()
+        if not fs:
+            mst.say("시연 메일함(data/demo)이 비어 있어요.")
+            return
+        wp, period, _ = ingest(mst, fs[0], DEMO_SENDER)
+        mst.data["demo_next"] = 1
+        P["company"] = wp
+        mst.set_stage("office")
+        mst.say(f"[전용 주소] {P['inbox_addr']}로 첫 메일이 왔어요 (시연용 가상 메일):\n"
+                f"· {OFFICE_NAME} → {wp} {month_label(period)}분 급여대장\n"
+                "이곳을 ‘급여 계산 담당’으로 둘까요? 앞으로 이곳에서 온 메일만 읽을게요.",
+                [chip("맞아요", "office_ok", dark=True), chip("다른 곳도 있어요", "office_more")])
+    elif a == "way_upload":
+        P["mail"] = UPLOAD_WAY
+        mst.set_stage("upload")
+        mst.say("좋아요. 이번 달(또는 가장 최근) 급여대장 파일을 올려 주세요. 엑셀(xlsx)·csv·pdf 모두 돼요.\n"
+                "읽은 파일로 회사·직원을 찾아 다음 설정을 이어갈게요.",
+                [chip("시연 파일로 해 보기", "upload_demo"), chip("메일 연결로 바꿀래요", "way_mail")], kind="upload")
+    elif a == "upload_demo":
+        fs = demo_files()
+        if not fs:
+            mst.say("시연 파일(data/demo)이 비어 있어요.")
+            return
+        wp, period, _ = ingest(mst, fs[0], UPLOAD_SENDER)
+        mst.data["demo_next"] = 1
+        _upload_found(mst, wp, period, os.path.basename(fs[0]))
+    elif a == "way_mail":
+        P.pop("mail", None)
         mst.set_stage("mail")
         mst.say("급여대장이 오는 메일을 연결할게요. 어떤 메일을 쓰세요?",
                 [chip("네이버 메일", "connect", provider="네이버 메일", dark=True), chip("Gmail", "connect", provider="Gmail"),
@@ -1944,7 +2125,10 @@ def handle(mst, a, g):
                     "받는 권한은 ‘메일 보기’뿐이에요 — 읽음 표시·삭제·보내기는 못 해요.",
                     demo, link={"href": url_for("mobile.mail_google"), "label": "Google로 계속하기"})
         elif prov == "네이버 메일":
-            mst.say("네이버 메일은 한 번만 설정해 주세요: 네이버 메일 → 환경설정 → POP3/IMAP 설정 → IMAP ‘사용함’.\n"
+            demo = [chip("전용 주소로 받기 (더 쉬워요)", "way_inbox", dark=True)] + demo
+            mst.say("네이버 메일을 직접 연결하려면 PC 웹에서 IMAP 사용 설정과 2단계 인증·애플리케이션 비밀번호가 필요할 수 있어요 — 휴대폰으로는 번거로워요.\n"
+                    "더 쉬운 방법: ‘전용 주소로 받기’ — 세무사님이 참조(CC)에 주소 하나만 넣으면 돼요.\n"
+                    "그래도 직접 연결하려면: 네이버 메일 → 환경설정 → POP3/IMAP 설정 → IMAP ‘사용함’.\n"
                     "그다음 아래 화면에 네이버 아이디·비밀번호를 넣으면 돼요 (채팅에는 쓰지 마세요). 받은편지함을 읽기만 해요.",
                     demo, link={"href": url_for("mobile.mail_connect", provider=prov), "label": "네이버 로그인"})
         else:
@@ -2004,7 +2188,8 @@ def handle(mst, a, g):
         mst.set_stage("ready")
         mst.data["tour"] = "intro"                 # 홈 카드로 넘어가며 '설정 끝' 화면 → 기능 소개(화살표 안내)
         mst.data["goto"] = url_for("mobile.home")
-        mst.say("설정 끝! 이제 메일만 오면 제가 알아서 읽을게요. 달마다 위에 블록이 쌓여요.\n" + AS.HELP)
+        mst.say("설정 끝! 이제 메일만 오면 제가 알아서 읽을게요. 달마다 위에 블록이 쌓여요.\n"
+                "바꿀 게 생기면 메뉴 → ‘설정 · 고치기’에서 하나씩 고칠 수 있어요. 처음부터 다시 할 필요 없어요.\n" + AS.HELP)
         m0 = mst.data["mails"][0] if mst.data["mails"] else None
         if m0:
             mst.say(f"[메일] 아까 찾은 {m0['from']}의 {month_label(m0['period'])}분 급여대장부터 볼게요.")
@@ -2017,6 +2202,9 @@ def handle(mst, a, g):
         mst.data["contact_found"] = c.get("contact") or {}
         got = mail_receive(mst, only_latest=True)
         if got is None:                 # 연결 오류: mail_receive가 이미 말함
+            return
+        if got and mst.stage == "ready":       # 설정에서 받는 방법을 바꾼 경우: 회사는 그대로, 초기 설정으로 돌아가지 않음
+            mst.say(f"이제 {c['name']} 메일을 읽어요. 다른 설정은 그대로예요.")
             return
         if got:
             P["company"] = mst.data["mails"][-1]["company"]
@@ -2335,6 +2523,75 @@ def dispute(token):
     _dispute_msg(mst, d)
     mst.save()
     return redirect(url_for("mobile.employee", token=token, v="done"))
+
+
+# ───────────────────────── 설정 · 고치기 (초기 설정으로 돌아가지 않고 하나씩)
+
+WAY_LABEL = {INBOX_WAY: "회사 전용 주소로 받기", UPLOAD_WAY: "파일 직접 올리기", "시연 메일함": "시연 메일함 (가상)"}
+
+
+@bp.route("/m/settings", methods=["GET", "POST"])
+def settings():
+    """초기 설정에서 정한 것을 한곳에서 고친다. 바꿔도 받은 급여대장·보낸 기록은 그대로."""
+    R._ensure()
+    mst = M()
+    P = mst.profile
+    msg = err = None
+    if request.method == "POST":
+        do = request.form.get("do")
+        if do == "way_inbox":
+            P.setdefault("inbox_addr", inbox_address())
+            P["mail"] = INBOX_WAY
+            R.STORE.log({"event": "설정 변경", "by": "담당자", "workplace": P.get("company"), "reason": "받는 방법 → 전용 주소"})
+            mst.save()
+            return redirect(url_for("mobile.inbox_page"))
+        if do == "way_upload":
+            P["mail"] = UPLOAD_WAY
+            msg = "이제 받은 파일을 메뉴 → ‘급여대장 직접 올리기’로 올려 주세요."
+        elif do == "send":
+            t = (request.form.get("send_time") or "").strip()
+            pct = (request.form.get("alert_pct") or "").strip()
+            ok_t = len(t) == 5 and t[2] == ":" and t[:2].isdigit() and t[3:].isdigit() and int(t[:2]) < 24 and int(t[3:]) < 60
+            if not ok_t or not pct.isdigit() or not 1 <= int(pct) <= 100:
+                err = "보내는 시각은 09:00처럼, 알림 기준은 1~100 사이 숫자로 넣어 주세요."
+            else:
+                P["send_time"], P["alert_pct"] = t, int(pct)
+                P["dispute_route"] = "always_both" if request.form.get("dispute_route") == "always_both" else "staff_only"
+                msg = "보내는 방식을 저장했어요."
+        if msg:
+            R.STORE.log({"event": "설정 변경", "by": "담당자", "workplace": P.get("company"), "reason": msg})
+            mst.save()
+    way = WAY_LABEL.get(P.get("mail")) or (f"내 메일 연결 · {P.get('mail')}" + (f" ({P.get('mail_addr')})" if P.get("mail_addr") else "")
+                                           if P.get("mail") else "아직 안 정함")
+    return render_template("mobile_settings.html", title="설정 · 고치기", P=P, way=way, offs=offices(mst), msg=msg, err=err,
+                           roster=P.get("roster", []), pct=P.get("alert_pct", ALERT_PCT_DEFAULT), m=mst.data,
+                           ready=mst.stage == "ready", gmail=GC.enabled())
+
+
+@bp.route("/m/roster", methods=["GET", "POST"])
+def roster_page():
+    """직원 알림톡 번호: 한 줄씩 고치고, 더하고, 지운다 (비운 줄은 지움)."""
+    R._ensure()
+    mst = M()
+    P = mst.profile
+    err = None
+    rows = P.get("roster", [])
+    if request.method == "POST":
+        f = request.form
+        new = [{"name": n.strip(), "birth": b.strip(), "phone": ph.strip()}
+               for n, b, ph in zip(f.getlist("name"), f.getlist("birth"), f.getlist("phone")) if n.strip()]
+        bad = [r["name"] for r in new if r["phone"] and not 8 <= len(tel(r["phone"])) <= 12]
+        if bad:
+            err = f"휴대폰 번호를 확인해 주세요: {', '.join(bad)}"
+            rows = new
+        else:
+            P["roster"] = new
+            R.STORE.log({"event": "직원 번호 수정", "by": "담당자", "workplace": P.get("company"), "reason": f"{len(new)}명"})
+            mst.data["flash"] = len(mst.data["messages"])
+            mst.say(f"직원 알림톡 번호 {len(new)}명을 저장했어요.")
+            mst.save()
+            return redirect(url_for("mobile.settings"))
+    return render_template("mobile_roster.html", title="직원 알림톡 번호", rows=rows, err=err, m=mst.data)
 
 
 @bp.post("/m/reset")

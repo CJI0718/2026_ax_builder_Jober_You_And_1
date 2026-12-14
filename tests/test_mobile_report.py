@@ -99,7 +99,7 @@ def _press(c, mobile, part):
 
 def _setup(c, mobile, contacts="나중에"):
     c.get("/m")
-    for lab in ["네, 시작", "네이버", "시연 메일함", "맞아요", contacts, "시연용 번호", "좋아요"]:
+    for lab in ["네, 시작", "내 메일 연결", "네이버", "시연 메일함", "맞아요", contacts, "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
     assert mobile.M().data["stage"] == "ready"
 
@@ -215,3 +215,133 @@ def test_dispute_revision_any_shape(boot, kind):
         assert person["soft"] and any("이름으로만 맞춰 비교" in t for t in rev["asked"]) and "같은 사람인지 확인" in pg
     else:
         assert not person["soft"] and not rev["soft"]
+
+
+# ───────────────────────── 4) 초기 설정: 메일 연결 대신 파일 직접 올리기
+
+def test_setup_by_direct_upload(boot):
+    tmp, start = boot
+    run, mobile, c = start([D07])
+    c.get("/m")
+    _press(c, mobile, "네, 시작")
+    ask = [m for m in mobile.M().data["messages"] if m["who"] == "bot"][-1]
+    assert [ch["label"] for ch in ask["chips"]] == ["전용 주소로 받기 (추천)", "내 메일 연결하기", "파일을 직접 올릴게요"]
+    _press(c, mobile, "직접 올릴게요")
+    assert mobile.M().data["stage"] == "upload"
+    assert "급여대장 파일 고르기" in c.get("/m").get_data(as_text=True)       # 채팅 안에 파일 고르는 버튼
+    # 읽을 수 없는 형식 → 같은 단계에 머묾
+    c.post("/m/upload", data={"file": (io.BytesIO(b"x"), "memo.txt")}, content_type="multipart/form-data")
+    assert mobile.M().data["stage"] == "upload"
+    # 급여대장 올림 → 회사를 찾고 연락처 단계로 (메일 없이)
+    c.post("/m/upload", data={"file": (open(D07, "rb"), os.path.basename(D07))}, content_type="multipart/form-data")
+    mst = mobile.M()
+    assert mst.data["stage"] == "contacts" and mst.profile["mail"] == "직접 올리기" and mst.profile["company"]
+    assert any("직원" in m["text"] and "읽었어요" in m["text"] for m in mst.data["messages"])
+    for lab in ["시연용 연락처로 채우기", "시연용 번호", "좋아요"]:
+        _press(c, mobile, lab)
+    mst = mobile.M()
+    assert mst.data["stage"] == "ready" and not mst.profile.get("office_addr")
+    assert mst.data["mails"][0]["from"] == "직접 올림"
+    home = c.get("/m").get_data(as_text=True)
+    assert "급여대장 직접 올리기" in home and "mail_check" not in home     # 메뉴: 메일 확인 대신 직접 올리기
+
+
+def test_setup_upload_can_switch_to_mail(boot):
+    tmp, start = boot
+    run, mobile, c = start([D07])
+    c.get("/m")
+    for lab in ["네, 시작", "직접 올릴게요", "메일 연결로 바꿀래요"]:
+        _press(c, mobile, lab)
+    assert mobile.M().data["stage"] == "mail" and not mobile.M().profile.get("mail")
+
+
+# ───────────────────────── 5) 초기 설정: 회사 전용 받는 주소 (메일 비밀번호·2단계 인증 없이)
+
+def test_setup_by_inbox_address(boot):
+    tmp, start = boot
+    run, mobile, c = start([D07])
+    c.get("/m")
+    _press(c, mobile, "네, 시작")
+    _press(c, mobile, "전용 주소로")
+    mst = mobile.M()
+    addr = mst.profile["inbox_addr"]
+    assert mst.data["stage"] == "inbox" and addr.startswith("pay-") and addr.endswith("@in.jober-demo.test")
+    assert addr in mst.data["messages"][-1]["text"]
+    page = c.get("/m/inbox?setup=1").get_data(as_text=True)
+    assert addr in page and "참조(CC)" in page and "sms:" in page and "mailto:" in page
+    for lab in ["첫 메일 도착", "맞아요", "시연용 연락처로 채우기", "시연용 번호", "좋아요"]:
+        _press(c, mobile, lab)
+    mst = mobile.M()
+    assert mst.data["stage"] == "ready" and mst.profile["inbox_addr"] == addr       # 주소는 한 번 만들면 그대로
+    assert mst.profile["mail"] == "전용 주소" and "password" not in json.dumps(mst.profile)
+    assert "급여대장 받는 주소" in c.get("/m").get_data(as_text=True)               # 메뉴에서 다시 볼 수 있음
+    assert "참조(CC)" in c.get("/m/inbox").get_data(as_text=True)
+
+
+def test_naver_recommends_inbox_address(boot):
+    tmp, start = boot
+    run, mobile, c = start([D07])
+    c.get("/m")
+    for lab in ["네, 시작", "내 메일 연결", "네이버"]:
+        _press(c, mobile, lab)
+    last = mobile.M().data["messages"][-1]
+    assert "2단계 인증" in last["text"] and last["chips"][0]["action"] == "way_inbox"
+
+
+# ───────────────────────── 6) 세무사·노무사 색 구분 + 사무소 바꾸기 / 7) 설정 · 고치기
+
+def test_offices_colored_and_switch(boot):
+    tmp, start = boot
+    run, mobile, c = start([D07, _month08_as_xlsx(tmp)])
+    _setup(c, mobile, contacts="시연용 연락처로 채우기")
+    offs = mobile.offices(mobile.M())
+    assert [(o["role"], o["sender"]) for o in offs] == [("세무사", True), ("노무사", False)]
+    assert offs[0]["fg"] != offs[1]["fg"]                                         # 역할마다 다른 색
+    c.post("/m/confirm/2026-07", data={"do": "now"})
+    c.post("/m/act", data={"action": "next_mail", "args": "{}"})                 # 8월: 평소와 다른 점 카드
+    home = c.get("/m").get_data(as_text=True)
+    assert "사무소 전체 ▾" in home and "mbadge" in home and offs[1]["name"] in home
+    tax = c.get("/m", query_string={"o": offs[0]["name"]}).get_data(as_text=True)
+    labor = c.get("/m", query_string={"o": offs[1]["name"]}).get_data(as_text=True)
+    assert "평소와 다른 급여대장" in tax and "평소와 다른 급여대장" not in labor and "관련 할 일은 없어요" in labor
+    # 물어보기에서 노무사를 고르면 '답변 대기'가 노무사 쪽으로 간다
+    page = c.get("/m/ask/2026-08/_all").get_data(as_text=True)
+    assert "누구에게 물을까요?" in page and offs[1]["name"] in page
+    c.post("/m/ask/2026-08/_all", data={"office": offs[1]["name"], "subject": "s", "body": "b"})
+    labor = c.get("/m", query_string={"o": offs[1]["name"]}).get_data(as_text=True)
+    assert f"{offs[1]['name']}에 물어봄" in labor
+
+
+def test_settings_fix_without_restart(boot):
+    tmp, start = boot
+    run, mobile, c = start([D07])
+    _setup(c, mobile)
+    assert "설정 · 고치기" in c.get("/m").get_data(as_text=True)                 # 메뉴에 항상
+    page = c.get("/m/settings").get_data(as_text=True)
+    for word in ["급여대장 받는 방법", "세무사·노무사 사무소", "직원 알림톡 번호", "보내는 방식", "처음부터 다시"]:
+        assert word in page
+    # 받는 방법 바꾸기 → 준비 끝 상태 그대로
+    c.post("/m/settings", data={"do": "way_inbox"})
+    mst = mobile.M()
+    assert mst.data["stage"] == "ready" and mst.profile["mail"] == "전용 주소" and mst.profile["inbox_addr"]
+    # 보내는 방식: 잘못된 값은 저장 안 함, 맞으면 저장
+    assert "09:00처럼" in c.post("/m/settings", data={"do": "send", "send_time": "9시", "alert_pct": "10"}).get_data(as_text=True)
+    c.post("/m/settings", data={"do": "send", "send_time": "08:30", "alert_pct": "25", "dispute_route": "always_both"})
+    P = mobile.M().profile
+    assert (P["send_time"], P["alert_pct"], P["dispute_route"]) == ("08:30", 25, "always_both")
+    # 직원 번호: 한 줄 고치고, 한 줄 지우고(이름 비움), 한 명 더하기
+    ro = P["roster"]
+    names = [r["name"] for r in ro]
+    phones = [r["phone"] for r in ro]
+    names[1] = ""
+    phones[0] = "010-1234-5678"
+    c.post("/m/roster", data={"name": names + ["새직원"], "birth": [r["birth"] for r in ro] + [""], "phone": phones + ["010-2222-3333"]})
+    ro2 = mobile.M().profile["roster"]
+    assert len(ro2) == len(ro) and ro2[0]["phone"] == "010-1234-5678" and ro2[-1]["name"] == "새직원"
+    bad = c.post("/m/roster", data={"name": ["가"], "birth": [""], "phone": ["12"]}).get_data(as_text=True)
+    assert "휴대폰 번호를 확인" in bad and len(mobile.M().profile["roster"]) == len(ro2)
+    assert mobile.M().data["stage"] == "ready"
+    # 말로 '설정 바꿔줘' → 설정 화면 안내
+    c.post("/m/say", data={"text": "연락처 바꾸고 싶어"})
+    last = mobile.M().data["messages"][-1]
+    assert last["link"]["href"].endswith("/m/settings")

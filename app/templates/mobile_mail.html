@@ -13,7 +13,17 @@
   <main class="mhome">
     <div class="mnote">{{ note }}</div>
         <form method="post" class="eform" id="mailform">
-      <label class="small muted">받는 사람 ({{ mail.office }})</label>
+      <input type="hidden" name="office" id="moffice" value="{{ mail.office }}">
+      {% if offs and offs|length > 1 %}
+      <label class="small muted">누구에게 물을까요?</label>
+      <div class="mchips" id="mpick">
+        {% for o in offs %}
+        <button type="button" class="chip mpick{{ ' on' if o.name == mail.office or (o.sender and not (offs|selectattr('name','equalto',mail.office)|list)) }}" style="--fg:{{ o.fg }};--bg:{{ o.bg }}"
+          data-name="{{ o.name }}" data-mail="{{ o.email }}">{{ o.role }} · {{ o.name }}</button>
+        {% endfor %}
+      </div>
+      {% endif %}
+      <label class="small muted">받는 사람 (<span id="mofflabel">{{ mail.office }}</span>)</label>
       <input name="to" id="mto" value="{{ mail.to }}" placeholder="메일 주소 (회사 설정에 넣어 두면 자동으로 채워져요)" class="minp">
       <label class="small muted">제목</label>
       <input name="subject" id="msub" value="{{ mail.subject }}" class="minp">
@@ -32,6 +42,17 @@
   document.getElementById('mailto').addEventListener('click', function (e) {
     e.preventDefault();
     location.href = 'mailto:' + encodeURIComponent(to.value.trim()) + '?subject=' + encodeURIComponent(sub.value) + '&body=' + encodeURIComponent(body.value);
+  });
+  document.querySelectorAll('.mpick').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var off = document.getElementById('moffice'), was = off.value;
+      document.querySelectorAll('.mpick').forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on');
+      off.value = b.dataset.name;
+      document.getElementById('mofflabel').textContent = b.dataset.name;
+      to.value = b.dataset.mail || '';
+      if (was && body.value.indexOf(was + ' 담당자님께') === 0) body.value = b.dataset.name + body.value.slice(was.length);
+    });
   });
   document.getElementById('copy').addEventListener('click', function () {
     var t = '제목: ' + sub.value + '\n\n' + body.value, b = this;

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body class="mbody">
+<div class="mapp">
+  <header class="mhead"><a class="mback" href="{{ url_for('mobile.home') }}{{ '#end' if setup }}" aria-label="돌아가기">←</a><b>급여대장 받는 주소</b><span class="mco">{{ '초기 설정' if setup else '' }}</span></header>
+  <main class="mhome">
+    <section class="mtodo">
+      <div class="mtodo-t">이 회사 전용 주소</div>
+      <div class="mtodo-b"><b class="minbox" id="addr">{{ addr }}</b></div>
+      <div class="mchips"><button class="chip dark" type="button" onclick="cp('addr', this)">📋 주소 복사</button></div>
+    </section>
+
+    <div class="msec">세무사·노무사님께 보낼 안내문</div>
+    <section class="mtodo">
+      <pre class="mnotice" id="notice">{{ text }}</pre>
+      <div class="m3">
+        <button class="chip m3b" type="button" onclick="cp('notice', this)">📋 복사</button>
+        <a class="chip m3b" href="{{ sms }}">💬 문자로</a>
+        <a class="chip m3b" href="{{ mailto }}">✉️ 메일로</a>
+      </div>
+    </section>
+    <p class="small muted">문자·메일은 사장님 휴대폰 앱에서 직접 보내요. 앱이 대신 보내지 않아요.<br>
+      시제품의 주소(<code>.test</code>)는 실제로 메일을 받지 않는 예시예요. 시연에서는 ‘첫 메일 도착 (시연)’으로 보여 드려요.</p>
+    <p class="small muted">실서비스에서는 이 주소로 온 메일 중 등록한 세무사·노무사가 보낸 것만 읽고, 주소가 새어 나가면 새 주소로 바꿀 수 있게 할 예정이에요.</p>
+  </main>
+</div>
+<script>
+function cp(id, btn) {
+  var t = document.getElementById(id).innerText;
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { btn.textContent = '✓ 복사했어요'; },
+    function () { var r = document.createRange(); r.selectNodeContents(document.getElementById(id)); var s = getSelection(); s.removeAllRanges(); s.addRange(r); btn.textContent = '길게 눌러 복사하세요'; });
+}
+</script>
+</body>
+</html>

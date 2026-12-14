@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+</head>
+<body class="mbody">
+<div class="mapp">
+  <header class="mhead"><a class="mback" href="{{ url_for('mobile.home') }}" aria-label="돌아가기">←</a><b>설정 · 고치기</b><span class="mco">{{ P.company or '' }}</span></header>
+  <main class="mhome">
+    <p class="small muted">초기 설정에서 정한 것을 여기서 하나씩 고쳐요. 바꿔도 받은 급여대장·보낸 기록은 그대로예요.</p>
+    {% if msg %}<div class="mnote" role="status">{{ msg }}</div>{% endif %}
+    {% if err %}<div class="mnote merr" role="alert">{{ err }}</div>{% endif %}
+
+    <section class="mtodo mset">
+      <div class="mtodo-t">급여대장 받는 방법</div>
+      <div class="mtodo-b"><b>{{ way }}</b>{% if P.inbox_addr %}<br><span class="small muted">전용 주소 {{ P.inbox_addr }}</span>{% endif %}</div>
+      <details class="mswitch"><summary class="chip">바꾸기 ▾</summary>
+        <div class="mswitch-list">
+          <form method="post"><input type="hidden" name="do" value="way_inbox"><button class="mswitch-i">📮 회사 전용 주소로 받기<span>세무사님이 참조(CC)에 넣기만 · 비밀번호 필요 없음 (추천)</span></button></form>
+          {% if gmail %}<a class="mswitch-i" href="{{ url_for('mobile.mail_google') }}">Gmail 연결<span>구글 로그인 한 번</span></a>{% endif %}
+          <a class="mswitch-i" href="{{ url_for('mobile.mail_connect', provider='네이버 메일') }}">네이버 메일 연결<span>PC 웹에서 IMAP·2단계 인증 설정 필요</span></a>
+          <a class="mswitch-i" href="{{ url_for('mobile.mail_connect', provider='다른 메일') }}">다른 메일 연결<span>회사 메일 등</span></a>
+          <form method="post"><input type="hidden" name="do" value="way_upload"><button class="mswitch-i">📎 파일 직접 올리기<span>받은 파일을 그때그때 올려요</span></button></form>
+        </div>
+      </details>
+      {% if P.inbox_addr %}<a class="mlink" href="{{ url_for('mobile.inbox_page') }}">전용 주소·세무사 안내문 보기 →</a>{% endif %}
+    </section>
+
+    <section class="mtodo mset">
+      <div class="mtodo-t">세무사·노무사 사무소</div>
+      {% for o in offs %}
+      <div class="moff"><span class="mbadge" style="--fg:{{ o.fg }};--bg:{{ o.bg }}">{{ o.role }}</span><b>{{ o.name }}</b>{% if o.sender %}<span class="small muted"> · 급여대장 보내는 곳</span>{% endif %}
+        <div class="small muted">{{ o.phone or '전화 없음' }}{% if o.email %} · {{ o.email }}{% endif %}</div></div>
+      {% else %}
+      <div class="mtodo-b muted">아직 없어요.</div>
+      {% endfor %}
+      <div class="mchips"><a class="chip dark" href="{{ url_for('mobile.contacts_page') }}">고치기 · 사무소 더하기</a></div>
+    </section>
+
+    <section class="mtodo mset">
+      <div class="mtodo-t">직원 알림톡 번호</div>
+      <div class="mtodo-b"><b>{{ roster|length }}명</b> <span class="small muted">{{ roster[:3]|map(attribute='name')|join(' · ') }}{% if roster|length > 3 %} 외{% endif %}</span></div>
+      <div class="mchips"><a class="chip dark" href="{{ url_for('mobile.roster_page') }}">번호 고치기 · 직원 더하기</a></div>
+    </section>
+
+    <section class="mtodo mset">
+      <div class="mtodo-t">보내는 방식</div>
+      <form method="post" class="mform">
+        <input type="hidden" name="do" value="send">
+        <label>예약 발송 시각 <input class="minp" name="send_time" value="{{ P.send_time or '09:00' }}" inputmode="numeric" placeholder="09:00"></label>
+        <label>실지급 합계가 지난달보다 몇 % 넘게 바뀌면 알릴까요 <input class="minp" name="alert_pct" value="{{ pct }}" inputmode="numeric"></label>
+        <label class="mcheck"><input type="checkbox" name="dispute_route" value="always_both" {% if P.dispute_route == 'always_both' %}checked{% endif %}> 직원 이의제기를 세무사에게도 바로 알리기 <span class="small muted">(끄면 사장님에게만 와요)</span></label>
+        <p class="small muted">마지막 발송은 언제나 사장님이 눌러요. 바꿀 수 없는 원칙이에요.</p>
+        <button class="chip dark">저장</button>
+      </form>
+    </section>
+
+    <section class="mtodo mset">
+      <div class="mtodo-t">회사</div>
+      <div class="mtodo-b"><b>{{ P.company or '아직 없음' }}</b><br><span class="small muted">급여대장에서 읽은 이름이에요. 다른 회사로 바꾸려면 아래 ‘처음부터’를 써 주세요.</span></div>
+    </section>
+
+    <details class="mreset mset-reset"><summary class="chip">처음부터 다시 (모두 지움)</summary>
+      <form action="{{ url_for('mobile.reset') }}" method="post">
+        <p class="small">모바일 비서 대화·설정과, 이 회사로 받은 파일·규칙·발송 기록을 지우고 처음부터 할까요? 되돌릴 수 없어요. 위에서 하나씩 고칠 수 있으면 그쪽을 쓰세요.</p>
+        <button class="chip">네, 지우고 처음부터</button>
+      </form>
+    </details>
+  </main>
+</div>
+</body>
+</html>
