@@ -26,12 +26,13 @@ if (cellNote) {
     }
   });
 }
-const search = document.querySelector('#client-find');
+const search = document.querySelector('#client-find, #history-find');
 if (search) {
-  const clients = [...document.querySelectorAll('.client-row')];
+  const historyList = search.id === 'history-find';
+  const clients = [...document.querySelectorAll(historyList ? '.history-row' : '.client-row')];
   const filters = [...document.querySelectorAll('[data-state]')];
   const simplify = s => s.normalize('NFC').toLowerCase().replace(/\s/g, '');
-  const matches = clients.map(el => simplify(el.textContent + el.dataset.files));
+  const matches = clients.map(el => simplify(el.textContent + (el.dataset.files || '')));
   const update = () => {
     const state = filters.find(b => b.getAttribute('aria-pressed') === 'true').dataset.state;
     const query = simplify(search.value);
@@ -43,8 +44,9 @@ if (search) {
       el.hidden = !show || !matches[index].includes(query);
       if (!el.hidden) visible += 1;
     });
-    document.getElementById('client-count').textContent = '사업장·귀속월 기준 ' + visible + '건';
-    document.getElementById('client-empty').hidden = visible > 0;
+    const prefix = historyList ? 'history' : 'client';
+    document.getElementById(prefix + '-count').textContent = (historyList ? '발송 시도 ' : '사업장·귀속월 기준 ') + visible + '건';
+    document.getElementById(prefix + '-empty').hidden = visible > 0;
   };
   filters.forEach(b => b.addEventListener('click', () => {
     filters.forEach(el => el.setAttribute('aria-pressed', String(el === b)));

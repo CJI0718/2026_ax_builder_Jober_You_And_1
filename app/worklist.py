@@ -48,7 +48,7 @@ def topics(records):
                                                    -len(x["records"]), x["label"]))
 
 
-def clients(results, locked, log, repeated=()):
+def clients(results, locked, log, repeated=(), *, history_issue=False):
     """세무대리인이 확인할 거래처를 먼저 정렬하고 발송과 보류를 따로 집계한다."""
     grouped = defaultdict(list)
     done = delivery.completed(log)
@@ -66,9 +66,9 @@ def clients(results, locked, log, repeated=()):
         office = [g for g in groups if g["owner"] == review.OWNER_OFFICE]
         focus = next(iter(office or groups), None)
         draft = any(key in locked for key, _ in entries)
-        ready = len(versions - done.keys())
+        ready = 0 if history_issue else len(versions - done.keys())
         sent = len({delivery.version(r) for _, r in confirmed} & done.keys())
-        state = ("office" if office else "check" if held or draft or overlap else "ready" if ready
+        state = ("office" if office else "check" if held or draft or overlap or (history_issue and confirmed) else "ready" if ready
                  else "sent" if sent else "excluded")
         rows.append({"wp": wp, "period": period, "files": files, "n": len(entries),
                      "hold": len(held), "ready": ready, "sent": sent, "locked": draft,

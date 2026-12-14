@@ -101,6 +101,7 @@
 
 <section class="card actions no-print">
 {% if repeated(rec) %}<a href="{{ url_for('co_files', wp=rec.workplace, period=rec.period or '미상') }}#overlap">발송 전 자료함에서 중복 내역 확인하기 →</a>
+{% elif history_issue %}<a class="btn ghost" href="{{ url_for('sent') }}">발송 이력 확인하기</a>
 {% elif done %}<a class="btn ghost" href="{{ url_for('sent', wp=rec.workplace, period=rec.period) }}">발송 완료 · 이력 보기</a>
 {% elif locked %}<a href="{{ url_for('co_home', wp=rec.workplace, period=rec.period or '미상') }}">발송 잠김 · 확정본 확인하기</a>
 {% elif rec.status == Status.CONFIRMED %}

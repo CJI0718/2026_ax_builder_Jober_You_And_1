@@ -9,6 +9,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -843,26 +844,26 @@ def mock_send(mst, wp, period, kind="명세서", only=None):
     recs, reason = _recipients(mst, wp, period, only)
     if reason:
         return 0
-    sv = mst.data.setdefault("sent_versions", {})
-    done = delivery.completed(R.read_log())
+    history = R.send_history()
+    done = delivery.completed(history.rows)
     dup = [r for r in recs if delivery.version(r) in done]
     recs = [r for r in recs if r not in dup]
     now = AS._now()
-    os.makedirs(R.OUT, exist_ok=True)
-    with open(R.SEND_LOG, "a", encoding="utf-8") as f:
+    with history.batch() as entries:
         for r in recs:
-            token = mst.alimtalk(r.record_id, r.employee.name, period, kind)
-            version = delivery.version(r)
-            mst.data["alimtalk"][token].update(version=version, person=_vkey(period, r.employee), workplace=wp,
-                                               identity=list(r.employee.key(wp)))
-            sv[_vkey(period, r.employee)] = {"sha": r.file_sha, "file": r.file, "at": now, "kind": kind,
-                                             "net": str(r.net.value) if r.net else None}
-            f.write(json.dumps({"at": now, "record_id": r.record_id, "file": r.file, "sha": r.file_sha, "workplace": r.workplace,
-                                "period": r.period, "name": r.employee.name, "birth": r.employee.birth,
-                                "channel": "카카오 알림톡", "net": str(r.net.value) if r.net else None, "kind": kind,
-                                "version": version, "result": "모의 발송 완료 (실제 전송 없음)",
-                                "contact": delivery.roster_phone(r, mst.profile["roster"]),
-                                "by": "모바일 비서", "confirmed_by": r.confirmed_by}, ensure_ascii=False) + "\n")
+            entries.append({"at": now, "record_id": r.record_id, "file": r.file, "sha": r.file_sha, "workplace": r.workplace,
+                            "period": r.period, "name": r.employee.name, "birth": r.employee.birth,
+                            "channel": "카카오 알림톡", "net": format(r.net.value, "f") if r.net else None, "kind": kind,
+                            "version": delivery.version(r), "result": "모의 발송 완료 (실제 전송 없음)",
+                            "contact": delivery.roster_phone(r, mst.profile["roster"]),
+                            "by": "모바일 비서", "confirmed_by": r.confirmed_by})
+    # 이력 저장이 끝나기 전에는 직원 링크나 발송 완료 표시를 만들지 않는다.
+    sv = mst.data.setdefault("sent_versions", {})
+    for r, entry in zip(recs, entries):
+        token = mst.alimtalk(r.record_id, r.employee.name, period, kind)
+        mst.data["alimtalk"][token].update(version=entry["version"], person=_vkey(period, r.employee), workplace=wp,
+                                           identity=list(r.employee.key(wp)))
+        sv[_vkey(period, r.employee)] = {"sha": r.file_sha, "file": r.file, "at": now, "kind": kind, "net": entry["net"]}
     if only is None:
         mst.data["sent"][period] = {"at": now, "n": len(recs) + len(dup), "dup": len(dup)}
     else:
@@ -878,10 +879,16 @@ def mock_send(mst, wp, period, kind="명세서", only=None):
     return len(recs)
 
 
+def _clock_time(t):
+    return isinstance(t, str) and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", t) is not None
+
+
 def _next_9am(mst, pay_date=None):
-    """예약 시각: 지급일 오전 9시. 지급일이 이미 지났으면(시연 데이터) 다음 오전 9시."""
-    import datetime as dt
-    hh, mm = (mst.profile.get("send_time") or "09:00").split(":")
+    """지급일에 설정한 시각. 지급일이 이미 지났으면 다음 시각. 잘못된 설정으로는 예약하지 않는다."""
+    clock = mst.profile.get("send_time", "09:00")
+    if not _clock_time(clock):
+        return None
+    hh, mm = clock.split(":")
     now = dt.datetime.now()
     try:
         t = dt.datetime.fromisoformat(f"{pay_date}T{hh}:{mm}:00") if pay_date else None
@@ -897,10 +904,19 @@ def _next_9am(mst, pay_date=None):
 def _when_label(when):
     if not when:
         return ""
-    date = dt.datetime.fromisoformat(when)
+    date = _reservation_date(when)
+    if date is None:
+        return "예약 시각 확인 필요"
     part = "오전" if date.hour < 12 else "오후"
     minute = f" {date.minute:02d}분" if date.minute else ""
     return f"{date.month}/{date.day} {part} {date.hour % 12 or 12}시{minute}"
+
+
+def _reservation_date(when):
+    try:
+        return dt.datetime.strptime(when, "%Y-%m-%dT%H:%M")
+    except (TypeError, ValueError):
+        return None
 
 
 def _close_merged(mst, period, rid):
@@ -915,7 +931,9 @@ def _recipients(mst, wp, period, only=None):
             and (only is None or _vkey(period, r.employee) in only)]
     people = {_vkey(period, r.employee) for r in recs}
     reason = ""
-    if not recs or (only is not None and people != set(only)):
+    if R.send_history().problem:
+        reason = R.send_history().problem
+    elif not recs or (only is not None and people != set(only)):
         reason = "보낼 직원을 찾지 못했어요. 급여대장과 귀속월을 확인해 주세요."
     elif any(R._repeated(r) for r in recs):
         reason = "같은 급여 내역이 중복됐을 수 있어요. 자료함에서 원본을 대조해 주세요."
@@ -941,16 +959,32 @@ def fire_reservations(mst, force=False):
     """사람이 예약한 발송만 그 시각에 보낸다. 보내기 직전에 다시 본다: 확인할 게 생겼거나 파일이 바뀌었으면 보내지 않고 예약을 푼다."""
     out = 0
     for p, rv in list(mst.data.get("reserved", {}).items()):
-        if not force and AS._now() < rv["when"]:
+        when = _reservation_date(rv.get("when")) if isinstance(rv, dict) else None
+        if (when is None or not rv.get("wp") or rv["wp"] != mst.profile.get("company")
+                or not re.fullmatch(r"20[0-9]{2}-(?:0[1-9]|1[0-2])", p)):
+            mst.data["reserved"].pop(p)
+            mst.say("예약 정보를 확인할 수 없어 발송을 멈췄어요. 회사와 귀속월, 시각을 확인한 뒤 다시 예약해 주세요.")
+            continue
+        if not force and dt.datetime.now() < when:
             continue
         recs, blocked = _recipients(mst, rv["wp"], p)
         changed = _batch(mst, recs) != rv.get("batch")
         mst.data["reserved"].pop(p)
         if changed or blocked:
-            mst.say(f"{month_label(p)} 예약 발송을 멈췄어요 — 예약한 뒤 " + ("급여대장이나 연락처가 바뀌었어요" if changed else "확인할 것이 생겼어요")
-                    + ". 확인한 뒤 다시 눌러 주세요.", link={"href": f"/m/confirm/{p}", "label": "발송 대상 확인"})
+            why = "예약한 뒤 급여대장이나 연락처가 바뀌었어요." if changed else blocked
+            mst.say(f"{month_label(p)} 예약 발송을 멈췄어요. {why}",
+                    link={"href": f"/m/confirm/{p}", "label": "발송 대상 확인"})
             continue
-        n = mock_send(mst, rv["wp"], p)
+        done = delivery.completed(R.read_log())
+        if all(delivery.version(r) in done for r in recs):
+            mst.say(f"{month_label(p)} 명세서는 모두 발송돼서 예약을 해제했어요. 다시 보내지 않았어요.")
+            continue
+        try:
+            n = mock_send(mst, rv["wp"], p)
+        except R.HistoryError as exc:
+            mst.say(f"{month_label(p)} 예약 발송을 멈췄어요. {exc}",
+                    link={"href": f"/m/confirm/{p}", "label": "발송 대상 확인"})
+            continue
         out += n
         mst.say(f"예약대로 보냈어요 ✓ {month_label(p)} 명세서 {n}명 · 카카오 알림톡 (모의, 예약: 담당자).",
                 link={"href": url_for("mobile.employee_list", period=p), "label": "직원이 받은 알림톡 보기"})
@@ -994,6 +1028,10 @@ def hero(mst, focus=None):
         h.update(tone="orange", repeated=True, amount=_period_amount(s), missing=0,
                  state=f"급여 내역 {s['repeated']}건이 겹쳐요. 대조하기 전에는 보내지 않아요.",
                  link=_compare_link(wp, p))
+        return h
+    if R.send_history().problem:
+        h.update(tone="orange", state="발송 이력 확인이 필요해요. 중복 방지를 위해 발송을 잠시 멈췄어요.",
+                 link={"href": url_for("sent", wp=wp, period=p), "label": "발송 이력 확인"})
         return h
     if sent and (sent_n == n or mst.data.get("corrections", {}).get(p)):
         h.update(tone="mint", state=f"명세서 {sent_n}명 발송 완료 · {sent['at'][5:10].replace('-', '/')}",
@@ -1493,6 +1531,8 @@ def _month_status(mst, wp, p, summary, done):
         return "정정본 확인", False
     if not n:
         return "대상 없음", False
+    if R.send_history().problem:
+        return "발송 이력 확인", False
     if count == n:
         return f"발송 완료 · {count}명", True
     if R._locked_files(R._co_files(wp, p)):
@@ -2205,15 +2245,17 @@ def confirm(period):
     batch = _batch(mst, recs)
     s = R._summary(company_recs(wp, period))
     done = delivery.completed(R.read_log())
-    already = bool(recs) and all(delivery.version(r) in done for r in recs)
+    already = not R.send_history().problem and bool(recs) and all(delivery.version(r) in done for r in recs)
     can = not reason and not already
+    when = _next_9am(mst, (s["dates"] or [None])[0])
     if request.method == "POST" and request.form.get("batch", batch) != batch:
         return redirect(url_for("mobile.confirm", period=period, changed=1))
     if request.method == "POST" and not can:
         return redirect(url_for("mobile.confirm", period=period))
     if request.method == "POST":
-        if request.form.get("do") == "reserve" and not corr:
-            when = _next_9am(mst, (s["dates"] or [None])[0])
+        if request.form.get("do") == "reserve":
+            if corr or not when:
+                return redirect(url_for("mobile.confirm", period=period))
             mst.data.setdefault("reserved", {})[period] = {"wp": wp, "when": when, "at": AS._now(), "by": "담당자",
                                                           "batch": batch}
             R.STORE.log({"event": "발송 예약", "by": "담당자", "workplace": wp, "period": period, "reason": f"{when} 알림톡 (모의)"})
@@ -2249,13 +2291,13 @@ def confirm(period):
     files = sorted({r.file for r in recs})
     pending = [r for r in recs if delivery.version(r) not in done]
     pending_net = sum((r.net.value for r in pending if r.net and r.net.value is not None), Decimal(0))
-    return render_template("mobile_confirm.html", people=people, rules=rules, month=month_label(period), period=period, corr=corr,
+    return render_template("mobile_confirm.html", wp=wp, people=people, rules=rules, month=month_label(period), period=period, corr=corr,
                            overlap=_compare_link(wp, period) if s["repeated"] else None,
                            pending_n=len(pending), pending_net=AS.won(pending_net),
                            total=AS.won(s["net"]), missing=s["missing"], pay=", ".join(s["dates"]) or "—", can=can, files=files, title="발송 대상 확인", already=already,
                            won=lambda v: AS.won(Decimal(v)) + "원" if v not in (None, "") else "없음",
                            reserved=mst.data.get("reserved", {}).get(period), when_label=_when_label, batch=batch, reason=reason,
-                           when=_when_label(_next_9am(mst, (s["dates"] or [None])[0])))
+                           when=_when_label(when))
 
 
 def _period_for_month(mst, month):
@@ -2818,8 +2860,7 @@ def settings():
         elif do == "send":
             t = (request.form.get("send_time") or "").strip()
             pct = (request.form.get("alert_pct") or "").strip()
-            ok_t = len(t) == 5 and t[2] == ":" and t[:2].isdigit() and t[3:].isdigit() and int(t[:2]) < 24 and int(t[3:]) < 60
-            if not ok_t or not pct.isdigit() or not 1 <= int(pct) <= 100:
+            if not _clock_time(t) or not re.fullmatch(r"[0-9]{1,3}", pct) or not 1 <= int(pct) <= 100:
                 err = "보내는 시각은 09:00처럼, 알림 기준은 1~100 사이 숫자로 넣어 주세요."
             else:
                 P["send_time"], P["alert_pct"] = t, int(pct)
@@ -2897,6 +2938,7 @@ def roster_page():
 def reset():
     """시연 처음부터: 모바일 대화·설정, 모바일로 받은 파일, 그 회사의 조치·규칙·사무소·발송 기록만 지운다."""
     R._ensure()
+    R.send_history().check()
     mst = M()
     wp = mst.profile.get("company")
     for name in mst.data["uploads"]:
@@ -2912,11 +2954,7 @@ def reset():
         st.setdefault("offices", {}).pop(wp, None)
         st["inquiries"] = [x for x in st["inquiries"] if x.get("workplace") != wp]
         R.STORE._save()
-        if os.path.exists(R.SEND_LOG):
-            with open(R.SEND_LOG, encoding="utf-8") as f:
-                keep = [l for l in f if l.strip() and json.loads(l).get("workplace") != wp]
-            with open(R.SEND_LOG, "w", encoding="utf-8") as f:
-                f.writelines(keep)
+        R.send_history().remove_company(wp)
     for k in mst.data.get("hidden_samples", []):      # 실제 메일 때문에 목록에서 뺐던 시험 파일은 되돌린다
         R.STORE.unhide_file(k)
     shutil.rmtree(os.path.join(R.OUT, "mobile"), ignore_errors=True)

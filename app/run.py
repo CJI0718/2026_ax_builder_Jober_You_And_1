@@ -31,13 +31,14 @@ from decimal import Decimal
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from flask import (Flask, Response, abort, redirect, render_template, request,  # noqa: E402
+from flask import (Flask, Response, abort, has_request_context, redirect, render_template, request,  # noqa: E402
                    url_for)
 from werkzeug.utils import secure_filename  # noqa: E402
 import worklist  # noqa: E402
 
 from jober_payroll import offices as OF  # noqa: E402
 from jober_payroll import delivery  # noqa: E402
+from jober_payroll.send_history import HistoryError, SendHistory  # noqa: E402
 from jober_payroll.comparison import repeated_rows  # noqa: E402
 from jober_payroll import review as RV  # noqa: E402
 from jober_payroll import suggest as SG  # noqa: E402
@@ -116,11 +117,22 @@ def _ensure():
         load_all()
 
 
+def send_history():
+    """한 요청의 목록, 인원 계산, 보내기에서 동일한 이력을 본다."""
+    if not has_request_context():
+        return SendHistory(SEND_LOG)
+    if "jober.history" not in request.environ:
+        request.environ["jober.history"] = SendHistory(SEND_LOG)
+    return request.environ["jober.history"]
+
+
 def read_log():
-    if not os.path.exists(SEND_LOG):
-        return []
-    with open(SEND_LOG, encoding="utf-8") as f:
-        return [json.loads(x) for x in f if x.strip()]
+    return send_history().rows
+
+
+@app.errorhandler(HistoryError)
+def history_error(exc):
+    return render_template("message.html", title="발송 이력 확인이 필요해요", body=str(exc), history_issue=""), 409
 
 
 def _q(v):
@@ -154,7 +166,9 @@ def _inject():
         if recs:
             co = {"wp": wp, "period": period, "periods": _companies().get(wp, {}).get("periods", []),
                   "hold": sum(1 for _, r in recs if r.status == Status.REVIEW)}
-    return {"reviewer": reviewer(), "nrules": len(STORE.rules), "co": co}
+    history = request.environ.get("jober.history")
+    return {"reviewer": reviewer(), "nrules": len(STORE.rules), "co": co,
+            "history_issue": history.problem if history else ""}
 
 
 def _where():
@@ -327,7 +341,7 @@ def co_home(wp, period):
     sent = _co_sent(wp, period)
     done = delivery.completed(sent)
     sent_ok = {delivery.version(r) for r in s["ok"] if delivery.version(r) in done}
-    ready = [r for k, r in recs if r.status == Status.CONFIRMED
+    ready = [] if send_history().problem else [r for k, r in recs if r.status == Status.CONFIRMED
              and not _repeated(r) and k not in {key for key, _ in locked} and delivery.version(r) not in done]
     ledgers = {k: v for k, v in RV.same_ledger(STATE["results"]).items() if k in keys}
     office = sum(g["count"] for g in todos if g["owner"] == RV.OWNER_OFFICE)
@@ -379,7 +393,7 @@ def co_files(wp, period):
     ledgers = RV.same_ledger(STATE["results"])
     done = delivery.completed(_co_sent(wp, period))
     locked = set(_locked_files(keys))
-    ready = {delivery.version(r) for key, r in recs if r.status == Status.CONFIRMED
+    ready = set() if send_history().problem else {delivery.version(r) for key, r in recs if r.status == Status.CONFIRMED
              and not _repeated(r) and key not in locked and delivery.version(r) not in done}
     rows = []
     for k in keys:
@@ -507,7 +521,8 @@ def co_send(wp, period):
             continue
         previous = done.get(delivery.version(r))
         rows.append({"r": r, "locked": k in locked_keys, "sent": previous,
-                     "can": r.status == Status.CONFIRMED and k not in locked_keys and not previous and not _repeated(r)})
+                     "can": not send_history().problem and r.status == Status.CONFIRMED
+                            and k not in locked_keys and not previous and not _repeated(r)})
     rows.sort(key=lambda x: (not x["can"], x["r"].section or "", x["r"].employee.name))
     return _co_render("co_send.html", wp, period, rows=rows, s=_summary(recs), locked=bool(locked_keys),
                       channels=CHANNELS, sent=list(reversed(sent)), msg=request.args.get("msg"))
@@ -592,7 +607,8 @@ def dashboard():
     tot = {x: sum(r[x] for r in rows) for x in ("n", "확정", "보류", "제외")}
     allrecs = [r for res in STATE["results"].values() for r in res.records]
     log = read_log()
-    clients, counts = worklist.clients(STATE["results"], set(_locked_files(STATE["results"])), log, STATE.get("repeated", ()))
+    clients, counts = worklist.clients(STATE["results"], set(_locked_files(STATE["results"])), log,
+                                       STATE.get("repeated", ()), history_issue=bool(send_history().problem))
     return render_template("dashboard.html", rows=rows, tot=tot, processed_at=STATE["processed_at"],
                            clients=clients, counts=counts, unread=_unread(),
                            nsent=len(delivery.completed(log)), how=_breakdown(allrecs), owners=_owners(allrecs))
@@ -607,6 +623,7 @@ def reload():
 @app.post("/reset")
 def reset():
     """시연용: 올린 파일·발송 이력·저장 결과를 지우고 빈 상태로."""
+    send_history().check()
     shutil.rmtree(UPLOADS, ignore_errors=True)
     shutil.rmtree(os.path.join(OUT, "결과"), ignore_errors=True)
     shutil.rmtree(REVIEW_DIR, ignore_errors=True)
@@ -924,8 +941,7 @@ def send():
     done = delivery.completed(read_log())
     sent_n = 0
     reasons = []
-    os.makedirs(OUT, exist_ok=True)
-    with open(SEND_LOG, "a", encoding="utf-8") as f:
+    with send_history().batch() as entries:
         for rid in ids:
             hit = STATE["index"].get(rid)
             if not hit:
@@ -952,14 +968,14 @@ def send():
             else:
                 sent_n += 1
                 done[v] = True
-            f.write(json.dumps({
+            entries.append({
                 "at": now, "record_id": rid, "file": rec.file, "workplace": rec.workplace,
                 "period": rec.period, "name": rec.employee.name, "birth": rec.employee.birth,
-                "channel": channel, "net": str(rec.net.value) if rec.net and rec.net.value is not None else None,
+                "channel": channel, "net": format(rec.net.value, "f") if rec.net and rec.net.value is not None else None,
                 "result": f"차단: {reason}" if reason else "모의 발송 완료 (실제 전송 없음)",
                 "version": v, "sha": rec.file_sha, "contact": contact or "형식 확인",
                 "by": reviewer(), "confirmed_by": rec.confirmed_by,
-            }, ensure_ascii=False) + "\n")
+            })
     msg = f"모의 발송 {sent_n}건 완료"
     if reasons:
         msg += f" · {len(reasons)}건 차단 (" + ", ".join(dict.fromkeys(reasons)) + ")"
@@ -1038,7 +1054,8 @@ def sent():
     if request.args.get("wp"):
         log = [x for x in log if x["workplace"] == request.args["wp"] and
                (not request.args.get("period") or x.get("period") == request.args["period"])]
-    return render_template("sent.html", log=log, current=current, msg=request.args.get("msg"))
+    blocked = sum(x["result"].startswith("차단") for x in log)
+    return render_template("sent.html", log=log, current=current, msg=request.args.get("msg"), blocked=blocked)
 
 
 @app.route("/export/<path:key>.json")

@@ -2,6 +2,7 @@
 import copy
 from concurrent.futures import ThreadPoolExecutor
 import io
+import json
 from pathlib import Path
 import sys
 
@@ -45,6 +46,137 @@ def payload(r):
     return {"rid": [r.record_id, r.record_id], "version_" + r.record_id: D.version(r),
             "wp": r.workplace, "period": r.period, "channel": "이메일",
             "contact_" + r.record_id: "person@example.test"}
+
+
+@pytest.mark.parametrize("broken", [b'{"at":', b"\xff", b"[]", b"{}", b'{"version":[],"result":null}'])
+def test_corrupt_log_keeps_good_rows_and_blocks_pc_mobile_and_reset(company, broken):
+    run, mobile, c, recs = company
+    log = Path(run.SEND_LOG)
+    c.post("/send", data=payload(recs[0]))
+    valid = log.read_bytes()
+    c.post("/send", data=payload(recs[1]))
+    good = log.read_bytes()
+    original = valid + broken + b"\n" + good[len(valid):]
+    log.write_bytes(original)
+    for path in ("/admin", "/sent", "/c/데모카페/2026-07/", "/c/데모카페/2026-07/send",
+                 "/statement/" + recs[2].record_id, "/m/confirm/2026-07"):
+        result = c.get(path)
+        assert result.status_code == 200 and "발송 이력" in result.text and "잠시" in result.text, path
+    assert "2행" in c.get("/sent").text and len(D.completed(run.read_log())) == 2
+    assert "지금 보내기 (모의)" not in c.get("/m/confirm/2026-07").text
+    assert "이 명세서 발송 (모의)" not in c.get("/statement/" + recs[2].record_id).text
+    assert c.post("/send", data=payload(recs[2])).status_code == 409
+    for action in ("now", "reserve"):
+        c.post("/m/confirm/2026-07", data={"do": action})
+    mst = mobile.M()
+    assert not mst.data["alimtalk"] and not mst.data.get("reserved")
+    assert c.post("/m/reset").status_code == 409
+    assert log.read_bytes() == original and len(mobile.M().profile["roster"]) == 5
+    log.write_bytes(good)
+    assert "이번에 보낼 명세서 3명" in c.get("/m/confirm/2026-07").text
+    c.post("/m/confirm/2026-07", data={"do": "now"})
+    assert len(D.completed(run.read_log())) == 5 and len(mobile.M().data["alimtalk"]) == 3
+
+
+def test_history_line_missing_final_newline_is_preserved_and_separated(company):
+    run, _, c, recs = company
+    log = Path(run.SEND_LOG)
+    c.post("/send", data=payload(recs[0]))
+    valid = log.read_bytes().rstrip()
+    log.write_bytes(valid)
+    c.post("/send", data=payload(recs[1]))
+    assert log.read_bytes().startswith(valid) and len(D.completed(run.read_log())) == 2
+
+
+def test_bad_history_stops_reservation_and_cannot_issue_a_link(company):
+    run, mobile, c, recs = company
+    c.post("/m/confirm/2026-07", data={"do": "reserve"})
+    mst = mobile.M()
+    assert mst.data["reserved"]
+    log = Path(run.SEND_LOG)
+    log.write_bytes(b'{"at":')
+    assert not mobile.fire_reservations(mst, force=True)
+    assert not mst.data["reserved"] and not mst.data["alimtalk"] and not mst.data["sent"]
+    assert log.read_bytes() == b'{"at":'
+
+
+def test_unversioned_legacy_history_and_bad_amount_are_not_completed(company):
+    run, _, c, recs = company
+    c.post("/send", data=payload(recs[0]))
+    old, = run.read_log()
+    del old["version"]
+    log = Path(run.SEND_LOG)
+    log.write_text(json.dumps(old) + "\n", encoding="utf-8")
+    assert not run.send_history().problem and not D.completed(run.read_log())
+    assert "이전 기록" in c.get("/sent").text
+    invalid = dict(old, net="NaN")
+    with log.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(invalid) + "\n")
+    assert "2행" in c.get("/sent").text and run.read_log() == [old]
+
+
+def test_write_failure_cannot_issue_links_or_complete_a_partial_batch(company, monkeypatch):
+    import os
+    run, mobile, c, recs = company
+    c.post("/send", data=payload(recs[0]))
+    log = Path(run.SEND_LOG)
+    before = log.read_bytes()
+    original_replace = os.replace
+    def refused(src, dst):
+        if Path(dst) == log:
+            raise PermissionError
+        return original_replace(src, dst)
+    monkeypatch.setattr(os, "replace", refused)
+    for path, args in (("/send", payload(recs[1])), ("/m/confirm/2026-07", {"do": "now"})):
+        response = c.post(path, data=args)
+        assert response.status_code == 409 and "저장하지 못했어요" in response.text
+        assert log.read_bytes() == before
+    assert not mobile.M().data["alimtalk"] and not mobile.M().data["sent"]
+    assert not list(log.parent.glob("tmp*"))
+
+
+def test_competing_history_change_keeps_newer_log(company):
+    run, _, c, recs = company
+    old_view = run.send_history()
+    c.post("/send", data=payload(recs[0]))
+    row, = run.read_log()
+    with pytest.raises(run.HistoryError, match="이력이 바뀌었어요"):
+        with old_view.batch() as entries:
+            entries.append(row)
+    assert run.read_log() == [row]
+
+
+@pytest.mark.parametrize("when", ["2026-11-31T14:45", "2026-01-01", "24:96", None, {}])
+def test_reservation_with_broken_time_does_not_fire(company, when):
+    run, mobile, c, _ = company
+    c.post("/m/confirm/2026-07", data={"do": "reserve"})
+    mst = mobile.M()
+    mst.data["reserved"]["2026-07"]["when"] = when
+    mst.save()
+    assert c.get("/m/confirm/2026-07").status_code == 200
+    assert c.get("/m").status_code == 200
+    assert not mobile.M().data["reserved"] and not mobile.M().data["alimtalk"] and not run.read_log()
+
+
+def test_invalid_clock_does_not_turn_booking_into_immediate_send(company):
+    run, mobile, c, _ = company
+    mst = mobile.M()
+    mst.profile["send_time"] = "잘못된 설정"
+    mst.save()
+    assert "예약 시각을 읽지 못했어요" in c.get("/m/confirm/2026-07").text
+    c.post("/m/confirm/2026-07", data={"do": "reserve"})
+    assert not mobile.M().data.get("reserved") and not run.read_log()
+
+
+def test_due_reservation_after_pc_sent_all_does_not_create_blank_receipt(company):
+    run, mobile, c, recs = company
+    c.post("/m/confirm/2026-07", data={"do": "reserve"})
+    for rec in recs:
+        c.post("/send", data=payload(rec))
+    mst = mobile.M()
+    assert not mobile.fire_reservations(mst, force=True)
+    assert len(run.read_log()) == 5 and not mst.data["reserved"] and not mst.data["alimtalk"]
+    assert not mst.data["sent"] and "다시 보내지 않았어요" in mst.data["messages"][-1]["text"]
 
 
 def test_concurrent_pc_and_mobile_use_one_completed_delivery_per_version(company):

@@ -25,6 +25,7 @@
       <a class="btn" href="#draft">자료 확인하기 →</a>
     {% elif s.hold %}<h2>{{ s.hold|length }}명의 급여에 확인할 내용이 있어요</h2>
       <a class="btn" href="#tasks">확인할 항목 {{ todos|length }}가지 보기 ↓</a>
+    {% elif history_issue %}<h2>보내기 전에 발송 이력을 복구해 주세요</h2><a class="btn" href="{{ history }}">발송 이력 보기 →</a>
     {% elif ready %}<h2>{{ ready|length }}명에게 명세서를 보낼 수 있어요</h2>
       <a class="btn" href="{{ send }}">명세서 확인하고 보내기 →</a>
     {% elif sent_count %}<h2>이번 달 발송을 마쳤어요</h2><a class="btn" href="{{ history }}">발송 이력 보기 →</a>

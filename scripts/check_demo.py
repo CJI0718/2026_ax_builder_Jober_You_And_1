@@ -19,7 +19,7 @@ from werkzeug.serving import make_server
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(browser, base, shots, pt=False, story=False):
+def check(browser, base, shots, pt=False, story=False, history=None):
     errors = []
     context = browser.new_context(viewport={"width": 1366, "height": 768}, locale="ko-KR")
     context.set_default_timeout(8000)
@@ -189,6 +189,29 @@ def check(browser, base, shots, pt=False, story=False):
     snap("mobile-home")
     hero.get_by_text("발송 대상 확인").click()
     snap("mobile-confirm")
+    if history:
+        intact = history.read_bytes()
+        try:
+            history.write_bytes(intact + b'{"at":')
+            page.reload()
+            assert "2행" in page.get_by_role("alert").inner_text()
+            assert page.get_by_role("button", name="지금 보내기").count() == 0
+            snap("history-blocked")
+            page.get_by_role("link", name="발송 이력 확인하기").click()
+            assert "모의 발송 완료" in page.locator("tbody").inner_text()
+            snap("history-partial")
+            page.locator('[data-state="blocked"]').click()
+            assert page.locator("#history-empty").is_visible()
+            page.locator('[data-state="ok"]').click()
+            page.locator("#history-find").fill("이메일")
+            assert page.locator(".history-row:visible").count() == 1
+            page.locator("#history-find").fill("없는사람")
+            assert page.locator("#history-empty").is_visible()
+        finally:
+            history.write_bytes(intact)
+        page.go_back()
+        page.reload()
+        assert "이번에 보낼 명세서 4명" in page.locator(".send-preview").inner_text()
     click("지금 보내기")
     assert "발송 완료" in page.locator("body").inner_text()
     page.goto(base + "/m?p=2026-07")
@@ -304,7 +327,9 @@ def main():
         thread.start()
         browser = pw.chromium.launch(channel=args.channel)
         try:
-            check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story)
+            history = Path(tmp) / "send_log.jsonl"
+            assert history.resolve() == Path(run.SEND_LOG).resolve()
+            check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story, history)
         finally:
             browser.close()
             server.shutdown()

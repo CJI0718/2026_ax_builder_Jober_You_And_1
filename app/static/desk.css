@@ -175,6 +175,27 @@
 .filter-list a, .filter-list button { display: inline-block; font: inherit; font-weight: 500; font-size: 14px;
   cursor: pointer; background: var(--gray); color: #252938; border: none; text-decoration: none; padding: 9px 14px; border-radius: 999px; }
 .filter-list [aria-current], .filter-list [aria-pressed=true] { background: #111; color: white; }
+.history-box .history-row[hidden] { display: none; }
+.history-box .history-row td { white-space: normal; overflow-wrap: anywhere; }
+.history-box .badge { white-space: normal; }
+@media screen and (max-width: 860px) {
+  .history-box { border: none; border-radius: 0; }
+  .history-box .grid, .history-box tbody { display: block; width: 100%; }
+  .history-box thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .history-box .history-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+    padding: 16px; border: 1px solid var(--line); border-radius: 18px; margin-bottom: 12px; gap: 6px; }
+  .history-box .history-row td { display: block; padding: 0; border: 0; font-size: 14px; }
+  .history-row td:nth-child(1) { grid-area: 5 / 1 / 6 / 3; color: var(--muted); }
+  .history-row td:nth-child(2) { grid-area: 2 / 1; }
+  .history-row td:nth-child(3) { grid-area: 2 / 2; text-align: right; }
+  .history-row td:nth-child(4) { grid-area: 1 / 1; }
+  .history-row td:nth-child(4) a, .history-row td:nth-child(6) { font-weight: 700; }
+  .history-row td:nth-child(4) .muted { display: block; }
+  .history-row td:nth-child(5) { grid-area: 3 / 1; }
+  .history-row td:nth-child(6) { grid-area: 1 / 2; font-variant-numeric: tabular-nums; }
+  .history-row td:nth-child(7) { grid-area: 4 / 1 / 5 / 3; }
+  .history-row td:nth-child(8) { grid-area: 3 / 2; text-align: right; }
+}
 .work-tools { align-items: center; margin-bottom: 8px; }
 .work-tools input { border: 1px solid #d7d8df; border-radius: 14px; padding: 12px 16px; width: 260px; font-size: 14px; }
 .client-list { border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }

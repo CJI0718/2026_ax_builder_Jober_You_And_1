@@ -49,6 +49,12 @@
   </form>
 </header>
 <main>
+{% if history_issue and not request.path.startswith('/e/') %}
+<div class="flash hold no-print" role="alert">{{ history_issue }}
+  {% if request.endpoint != 'sent' %}<a href="{{ url_for('sent') }}">발송 이력 보기 →</a>
+  {% else %}<a href="{{ url_for('sent') }}">복구 후 다시 읽기 ↻</a>{% endif %}
+</div>
+{% endif %}
 {% block body %}{% endblock %}
 </main>
 <footer class="foot no-print">팀 유&amp;일 시제품 · 자버 공식 서비스 아님 · 가상 자료 전용 · 발송은 모의<br>
