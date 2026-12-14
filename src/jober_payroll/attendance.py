@@ -76,7 +76,7 @@ def read(g):
             att = {}
             for c, std in times:
                 cell = g.cell(r, c)
-                a = _money(cell, 1) if std in _RATES else _hours(cell)
+                a = _money(cell, 1) if std in _RATES else _hours(cell, std)
                 if a and a.value is not None:
                     att[std] = a
             emp = g.get(r, cols["사번"]) if "사번" in cols else None

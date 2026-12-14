@@ -83,7 +83,7 @@
   <h4 class="att-title">근태와 단가</h4>
   <div class="att-list">{% for k, a in rec.attendance.items() %}
     <div class="att-item"><span>{{ k }}</span>
-      <b>{{ a.value|won }}{% if k in ('시급','일당','시간당강사료') %}원{% elif k.endswith('일수') %}일{% elif k.endswith('시간') %}시간{% endif %}</b>
+      <b>{% if k.endswith('시간') %}{{ a.value|hours }}{% else %}{{ a.value|won }}{% if k in ('시급','일당','시간당강사료') %}원{% elif k.endswith('일수') %}일{% endif %}{% endif %}</b>
       {% if win and a.source in win.positions %}
       <a class="cell-link" href="#{{ win.positions[a.source] }}" aria-label="{{ k }} 원본 {{ a.source.label() }}">{{ a.source.label() }}</a>
       {% else %}<span class="muted">{{ a.source.label() }}</span>{% endif %}
@@ -185,7 +185,8 @@
     {% elif k.form == 'hours' %}
       <form action="{{ act }}" method="post" class="mini"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="op" value="set_hours">
         <select name="key">{% for x in ['연장시간','야간시간','휴일시간'] %}<option {% if x[:2] in q %}selected{% endif %}>{{ x }}</option>{% endfor %}</select>
-        <input name="value" size="4" required> 시간 <input name="reason" placeholder="근거 (예: 근태 기록, 사무소 회신)" size="18">
+        <input name="value" size="13" aria-label="원본 근로시간" placeholder="8.5 또는 8시간 30분" required>
+        <input name="reason" aria-label="근로시간 확인 근거" placeholder="근거 (예: 근태 기록, 사무소 회신)" size="18">
         <button class="btn small">넣고 다시 계산</button></form>
     {% elif k.form == 'calc_basis' %}
       <form action="{{ act }}" method="post" class="mini"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="op" value="set_calc_basis">

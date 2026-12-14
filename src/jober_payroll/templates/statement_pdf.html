@@ -7,8 +7,8 @@
 <table class="t">
 <tr><th>성명</th><td>{{ e.name }}</td><th>생년월일{% if e.emp_no %}(사원번호){% endif %}</th><td>{{ e.birth or '' }}{% if e.emp_no %} ({{ e.emp_no }}){% endif %}</td></tr>
 {% if cfg.show_dept %}<tr><th>부서</th><td>{{ e.dept or rec.section or '' }}</td><th>직급·직무</th><td>{{ e.position or e.pay_type or '' }}</td></tr>{% endif %}
-<tr><th>근로일수</th><td>{{ a['근무일수'].value|won ~ '일' if a.get('근무일수') else '' }}</td><th>총 근로시간수</th><td>{{ a['근로시간'].value|won ~ '시간' if a.get('근로시간') else (a['소정근로시간'].value|won ~ '시간(소정)' if a.get('소정근로시간') else '') }}</td></tr>
-<tr><th>연장근로시간수</th><td>{{ a['연장시간'].value|won ~ '시간' if a.get('연장시간') else '' }}</td><th>야간 / 휴일근로시간수</th><td>{{ a['야간시간'].value|won ~ '시간' if a.get('야간시간') else '' }} / {{ a['휴일시간'].value|won ~ '시간' if a.get('휴일시간') else '' }}</td></tr>
+<tr><th>근로일수</th><td>{{ a['근무일수'].value|won ~ '일' if a.get('근무일수') else '' }}</td><th>총 근로시간수</th><td>{{ a['근로시간'].value|hours if a.get('근로시간') else (a['소정근로시간'].value|hours ~ '(소정)' if a.get('소정근로시간') else '') }}</td></tr>
+<tr><th>연장근로시간수</th><td>{{ a['연장시간'].value|hours if a.get('연장시간') else '' }}</td><th>야간 / 휴일근로시간수</th><td>{{ a['야간시간'].value|hours if a.get('야간시간') else '' }} / {{ a['휴일시간'].value|hours if a.get('휴일시간') else '' }}</td></tr>
 </table>
 
 <h2>세부 내역</h2>

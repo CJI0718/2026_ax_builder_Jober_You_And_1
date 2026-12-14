@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 from decimal import Decimal, ROUND_FLOOR
+from fractions import Fraction
 from itertools import combinations
+from math import floor
 
 from .headers import FIXED_ALLOWANCES
 from .normalize import calendar_date, valid_birth
@@ -23,6 +25,33 @@ def won(v) -> str:
     if v == v.to_integral_value():
         return f"{int(v):,}"
     return f"{v:,.2f}"
+
+
+def _whole_seconds(hours):
+    # 시간으로 나눈 값이 동일할 때만 정수 초로 되돌린다. 소수 시간을 임의로 반올림하지 않는다.
+    seconds = (hours * 3600).to_integral_value()
+    return int(seconds) if seconds / 3600 == hours else None
+
+
+def _duration(hours) -> Fraction:
+    """분·초를 나눈 순환소수에 시급과 배율을 곱할 때 1원이 사라지지 않도록 분수로 계산한다."""
+    seconds = _whole_seconds(hours)
+    return Fraction(seconds, 3600) if seconds is not None else Fraction(hours)
+
+
+def hours_text(value) -> str:
+    """1시간 20분이 1.33시간으로 반올림되어 표시한 계산식의 금액이 달라지지 않게 한다."""
+    if value is None:
+        return "—"
+    value = Decimal(value)
+    if value == value.to_integral_value():
+        return f"{won(value)}시간"
+    seconds = _whole_seconds(value)
+    if seconds and seconds > 0:
+        h, rem = divmod(seconds, 3600)
+        m, s = divmod(rem, 60)
+        return " ".join(f"{n}{label}" for n, label in ((h, "시간"), (m, "분"), (s, "초")) if n)
+    return f"{value:f}시간"
 
 
 def _floor(d: Decimal) -> Decimal:
@@ -138,11 +167,11 @@ def _hourly_candidates(rec):
 
 _TARGETS = [
     # (표준 항목, 시간 키, [(배율 설명, 함수)])
-    ("연장근로수당", ("연장시간",), [("1.5", lambda h: h * Decimal("1.5")), ("1.0 (가산 없음)", lambda h: h)]),
-    ("야간근로수당", ("야간시간",), [("0.5 (야간 가산분)", lambda h: h * Decimal("0.5")),
-                               ("1.5", lambda h: h * Decimal("1.5")), ("1.0 (가산 없음)", lambda h: h)]),
+    ("연장근로수당", ("연장시간",), [("1.5", lambda h: h * 3 / 2), ("1.0 (가산 없음)", lambda h: h)]),
+    ("야간근로수당", ("야간시간",), [("0.5 (야간 가산분)", lambda h: h / 2),
+                               ("1.5", lambda h: h * 3 / 2), ("1.0 (가산 없음)", lambda h: h)]),
     ("휴일근로수당", ("휴일시간",), [("1.5 (8시간 이내) / 2.0 (8시간 초과)",
-                                lambda h: min(h, Decimal(8)) * Decimal("1.5") + max(h - 8, Decimal(0)) * 2),
+                                lambda h: min(h, 8) * Fraction(3, 2) + max(h - 8, 0) * 2),
                                ("1.0 (가산 없음)", lambda h: h)]),
 ]
 
@@ -158,44 +187,46 @@ def derive_calc_basis(rec: PayrollRecord):
             rec.questions.append(f"{item.name_raw} {won(item.amount.value)}원의 계산방법 근거(시간)가 원본에 없음")
             continue
         hit = None
+        elapsed = _duration(h)
         for hr, desc in cands:
             for mdesc, f in mults:
-                if _floor(hr * f(h)) == item.amount.value:
+                if floor(Fraction(hr) * f(elapsed)) == item.amount.value:
                     hit = (hr, desc, mdesc)
                     break
             if hit:
                 break
         if hit:
             hr, desc, mdesc = hit
-            item.calc_basis = f"{desc} × {won(h)}시간 × {mdesc} = {won(item.amount.value)}원"
+            item.calc_basis = f"{desc} × {hours_text(h)} × {mdesc} = {won(item.amount.value)}원"
             item.basis_evidence = _EVID.format(src=item.amount.source.label())
             if mdesc.startswith("1.0"):
                 rec.notes.append(f"{item.name_raw}: 가산율 없이(1.0) 재현됨 — 상시 5인 미만 사업장이면 가산 의무 없음(근로기준법 제11조), 사업장 규모 확인")
         else:
-            rec.questions.append(f"{item.name_raw} {won(item.amount.value)}원을 시간 {won(h)}h로 재현하지 못함 — 계산방법 확인 필요")
+            rec.questions.append(f"{item.name_raw} {won(item.amount.value)}원을 {hours_text(h)} 기준으로 재현하지 못함 — 계산방법 확인 필요")
 
     rate = _att(rec, "시급")
     base = _item(rec, "기본급")
     hours = _att(rec, "근로시간")
     if rate and base and hours and not base.calc_basis:
-        if _floor(rate * hours) == base.amount.value:
-            base.calc_basis = f"시급 {won(rate)}원 × {won(hours)}시간 = {won(base.amount.value)}원"
+        if floor(Fraction(rate) * _duration(hours)) == base.amount.value:
+            base.calc_basis = f"시급 {won(rate)}원 × {hours_text(hours)} = {won(base.amount.value)}원"
             base.basis_evidence = _EVID.format(src=base.amount.source.label())
     wk = _item(rec, "주휴수당")
     wkh = _att(rec, "주휴시간")
     if rate and wk and wkh and wk.amount.value and not wk.calc_basis:
-        if _floor(rate * wkh) == wk.amount.value:
-            wk.calc_basis = f"시급 {won(rate)}원 × 주휴 {won(wkh)}시간 = {won(wk.amount.value)}원"
+        if floor(Fraction(rate) * _duration(wkh)) == wk.amount.value:
+            wk.calc_basis = f"시급 {won(rate)}원 × 주휴 {hours_text(wkh)} = {won(wk.amount.value)}원"
             wk.basis_evidence = _EVID.format(src=wk.amount.source.label())
     # 주휴수당: 주휴시간 열이 없으면 주 소정근로시간(열 또는 '시급(주18h)' 같은 급여형태 표기)으로 재현 시도
     #   1주 주휴시간 = 주 소정근로시간 ÷ 40 × 8 (주 15시간 미만은 주휴 없음), 주 수 후보 4·5
     if rate and wk and wk.amount.value and not wk.calc_basis:
         wh, wh_src = _weekly_hours(rec)
         if wh and wh >= 15:
-            per_week = min(wh, Decimal(40)) / 40 * 8
-            for weeks in (Decimal(4), Decimal(5)):
-                if _floor(rate * per_week * weeks) == wk.amount.value:
-                    wk.calc_basis = (f"시급 {won(rate)}원 × 주휴 {won(per_week)}시간(주 {won(wh)}시간 ÷ 40 × 8) × {won(weeks)}주"
+            per_week = min(_duration(wh), Fraction(40)) / 5
+            displayed = Decimal(per_week.numerator) / per_week.denominator
+            for weeks in (4, 5):
+                if floor(Fraction(rate) * per_week * weeks) == wk.amount.value:
+                    wk.calc_basis = (f"시급 {won(rate)}원 × 주휴 {hours_text(displayed)}(주 {hours_text(wh)} ÷ 40 × 8) × {won(weeks)}주"
                                      f" = {won(wk.amount.value)}원")
                     wk.basis_evidence = _EVID.format(src=wk.amount.source.label()) + f" · 주 소정근로시간 근거: {wh_src}"
                     break
@@ -216,8 +247,8 @@ def derive_calc_basis(rec: PayrollRecord):
                 break
     lec = _item(rec, "강사료")
     lr, lh = _att(rec, "시간당강사료"), _att(rec, "강의시간")
-    if lec and lr and lh and lr * lh == lec.amount.value:
-        lec.calc_basis = f"시간당 {won(lr)}원 × {won(lh)}시간"
+    if lec and lr and lh and Fraction(lr) * _duration(lh) == lec.amount.value:
+        lec.calc_basis = f"시간당 {won(lr)}원 × {hours_text(lh)}"
         lec.basis_evidence = _EVID.format(src=lec.amount.source.label())
 
 

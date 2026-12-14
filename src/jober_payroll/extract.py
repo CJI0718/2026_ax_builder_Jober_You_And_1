@@ -123,10 +123,10 @@ def _record_unit(rec, unit, source):
         rec.questions.append(f"{source}. 원본에서 단위를 통일한 후 다시 확인")
 
 
-def _hours(cell) -> Amount | None:
+def _hours(cell, std) -> Amount | None:
     if cell is None:
         return None
-    p = parse_hours(cell.value)
+    p = parse_hours(cell.value, days=(std or "").endswith("일수"))
     return Amount(p.value, cell.ref, unit="", note=p.note or None)
 
 
@@ -1235,7 +1235,7 @@ def _apply_cont(g, r, cont, rec):
                 rec.questions.append(f"둘째 줄의 금액 항목 '{raw}' {cell.value!r} ({cell.ref.label()})을 읽지 못함 — "
                                      "2줄 블록의 금액 줄인지 확인 필요")
             continue
-        a = _hours(cell)
+        a = _hours(cell, std)
         if a and a.value is not None and std:
             rec.attendance[std] = a
 
@@ -1298,7 +1298,7 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
                 rec.notes.append(f"근무일자: {v}")
                 continue
             else:
-                a = _hours(cell)
+                a = _hours(cell, std)
             if a and a.value is not None:
                 rec.attendance[std or raw] = a
         elif role in (H.PAY, H.DED):
@@ -1414,7 +1414,7 @@ def _parse_card(g: Grid, res: FileResult, year):
     for label, std in (("근무일수", "근무일수"), ("연장근로시간", "연장시간"), ("야간·휴일", "야간·휴일시간")):
         c = right(label)
         if c is not None:
-            a = _hours(c)
+            a = _hours(c, std)
             if a and a.value is not None:
                 rec.attendance[std] = a
 

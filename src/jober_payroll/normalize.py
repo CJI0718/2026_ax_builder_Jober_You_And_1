@@ -106,21 +106,46 @@ def _scale(d: Decimal, m: int) -> Decimal:
     return d * m if m != 1 else d
 
 
-def parse_hours(raw) -> Parsed:
-    """근로시간: 숫자, '209:00' 형식, '22일' 같은 접미사."""
+def parse_hours(raw, *, days: bool | None = None) -> Parsed:
+    """단위가 붙은 근태와 엑셀의 시간·누적시간. days=None은 단위가 정해지지 않은 호출용."""
     if raw is None or str(raw).strip() == "":
         return Parsed(None, "blank", "빈칸")
-    s = unicodedata.normalize("NFKC", str(raw)).strip()
-    m = re.fullmatch(r"(\d{1,4}):(\d{2})", s)
-    if m:
-        h, mi = int(m.group(1)), int(m.group(2))
-        if mi >= 60:
-            return Parsed(None, "invalid", "분은 0~59 사이여야 함")
-        return Parsed(Decimal(h) + Decimal(mi) / Decimal(60), "number", "h:mm")
-    if ":" in s:
-        return Parsed(None, "invalid", "시간:분 형식을 확인")
-    s2 = re.sub(r"(시간|일|h)$", "", s)
-    return parse_amount(s2)
+    if isinstance(raw, bool):
+        return Parsed(None, "invalid", "불리언")
+    if isinstance(raw, (int, float, Decimal)):
+        parsed = parse_amount(raw)
+        if parsed.value is None or parsed.value < 0:
+            return Parsed(None, "invalid", "근태는 0 이상의 숫자여야 함")
+        return parsed
+
+    def elapsed(seconds, label):
+        if days or seconds < 0:
+            return Parsed(None, "invalid", "일수와 시간 구분 필요")
+        return Parsed(Decimal(seconds) / 3600, "number", label)
+
+    if isinstance(raw, dt.timedelta):
+        if raw.microseconds:
+            return Parsed(None, "invalid", "1초 미만 단위 확인 필요")
+        return elapsed(raw.days * 86400 + raw.seconds, "엑셀 누적시간")
+    if isinstance(raw, dt.time):
+        if raw.microsecond or raw.tzinfo:
+            return Parsed(None, "invalid", "시간 형식 확인 필요")
+        return elapsed(raw.hour * 3600 + raw.minute * 60 + raw.second, "엑셀 시간")
+
+    s = unicodedata.normalize("NFKC", str(raw))
+    s = re.sub(r"[\u200b\u2060\ufeff]", "", s).strip()
+    if s in DASHES:
+        return Parsed(None, "dash", "근태 대시")
+    if m := re.fullmatch(r"([0-9]{1,4}):([0-5][0-9])(?::([0-5][0-9]))?", s):
+        return elapsed(int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3] or 0), "시간:분" + (":초" if m[3] else ""))
+    if m := re.fullmatch(r"([0-9]{1,4})\s*(?:시간|h)\s*([0-5]?[0-9])\s*(?:분|m)", s, re.I):
+        return elapsed((int(m[1]) * 60 + int(m[2])) * 60, "시간·분")
+    if m := re.fullmatch(r"([0-9]{1,6})\s*분", s):
+        return elapsed(int(m[1]) * 60, "분을 시간으로 환산")
+    if m := re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(시간|h|일)?", s, re.I):
+        if not m[2] or days is None or (m[2] == "일") == days:
+            return Parsed(Decimal(m[1]), "number")
+    return Parsed(None, "invalid", "일수와 시간의 단위 또는 분·초 범위 확인")
 
 
 def calendar_date(value: str, *, birth=False) -> bool:

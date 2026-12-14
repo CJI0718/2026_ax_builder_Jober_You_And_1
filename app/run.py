@@ -49,7 +49,7 @@ from jober_payroll.export import save_batch, write_statement_pdf  # noqa: E402
 from jober_payroll.pipeline import (SUPPORTED, finish, process_file,  # noqa: E402
                                     record_to_dict, summarize)
 from jober_payroll.schema import ItemKind, Status  # noqa: E402
-from jober_payroll.verify import legal_checklist, memo_candidates, won  # noqa: E402
+from jober_payroll.verify import hours_text, legal_checklist, memo_candidates, won  # noqa: E402
 
 RAW = os.path.join(ROOT, "data", "raw")
 OUT = os.environ.get("JOBER_OUTPUT_DIR") or os.path.join(ROOT, "outputs")
@@ -61,6 +61,7 @@ CHANNELS = ["카카오 알림톡", "이메일", "문자(SMS/LMS)"]
 app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.jinja_env.filters["won"] = won
+app.jinja_env.filters["hours"] = hours_text
 app.jinja_env.filters["oplabel"] = lambda op: RV.OP_LABELS.get(op, op)
 app.jinja_env.globals["describe"] = RV.describe
 app.jinja_env.globals["version"] = delivery.version
@@ -1214,7 +1215,7 @@ def review_act(rid):
             k = f.get("key")
             if k not in ("연장시간", "야간시간", "휴일시간", "근로시간", "근무일수"):
                 abort(400)
-            h = RV.parse_hours(f.get("value"))
+            h = RV.parse_hours(f.get("value"), days=k == "근무일수")
             STORE.add_action("set_att", one, {"key": k, "value": str(h)}, by, reason, ctx)
         elif op == "set_calc_basis":
             RV.check_target(rec, f.get("item"), pay_only=True)

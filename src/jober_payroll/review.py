@@ -27,7 +27,7 @@ from decimal import Decimal
 from .headers import lookup, norm
 from .normalize import valid_birth
 from .schema import Amount, IncomeType, ItemKind, LineItem, PayrollRecord, SourceRef, Status
-from .verify import legal_checklist, memo_candidates, won
+from .verify import hours_text, legal_checklist, memo_candidates, won
 
 # ───────────────────────── 보류 사유 분류
 
@@ -185,11 +185,14 @@ def parse_won(text) -> Decimal:
     return Decimal(s.replace(",", ""))
 
 
-def parse_hours(text) -> Decimal:
-    s = re.sub(r"(시간|일|h)$", "", str(text if text is not None else "").strip()).strip()
-    if len(s) > 20 or not re.fullmatch(r"\d+(?:\.\d+)?", s):
-        raise ValueError("시간으로 읽을 수 없어요. 8 또는 8.5처럼 숫자로 입력해 주세요.")
-    v = Decimal(s)
+def parse_hours(text, *, days=False) -> Decimal:
+    from .normalize import parse_hours as parse_attendance
+    s = str(text if text is not None else "").strip()
+    v = parse_attendance(s, days=days).value if len(s) <= 20 else None
+    if v is None:
+        if days:
+            raise ValueError("근무일수는 22 또는 22일처럼 입력해 주세요.")
+        raise ValueError("시간으로 읽을 수 없어요. 8.5 또는 8시간 30분처럼 입력해 주세요.")
     if v < 0 or v > 400:
         raise ValueError(f"시간 범위를 벗어났어요: {text!r}")
     return v
@@ -485,7 +488,7 @@ def _rule_weekly(rec, rule) -> bool:
     if p.get("rate") and "시급" not in rec.attendance:       # 원본에 시급이 있으면 원본을 쓴다
         rec.attendance["시급"] = Amount(Decimal(p["rate"]), src, unit="원", note=note)
         rate = f" · 시급 {won(p['rate'])}원"
-    rec.delegated.append(f"{rule['id']}: {p['name']} 주 소정근로시간 {won(p['hours'])}시간{rate} ({rule['by']} 승인 {rule['at'][:10]})")
+    rec.delegated.append(f"{rule['id']}: {p['name']} 주 소정근로시간 {hours_text(p['hours'])}{rate} ({rule['by']} 승인 {rule['at'][:10]})")
     return True
 
 
@@ -538,6 +541,8 @@ def describe(op: str, args: dict | None) -> str:
         return f"{a.get('kind', '')} '{a.get('name')}' {won(a.get('value'))}원 (메모 '{a.get('basis', '')}')"
     if op == "set_att":
         unit = {"근무일수": "일", "시급": "원"}.get(a.get("key"), "시간")
+        if unit == "시간":
+            return f"{a.get('key')} {hours_text(a.get('value'))}"
         return f"{a.get('key')} {won(a.get('value'))}{unit}"
     if op == "escalate":
         k = next((x for x in KINDS if x.code == a.get("code")), _OTHER)
@@ -725,6 +730,9 @@ def _col_name(g, c):
 def _fmt(v):
     if v is None:
         return ""
+    if isinstance(v, dt.timedelta) and v.days >= 0 and not v.microseconds:
+        h, rem = divmod(v.days * 86400 + v.seconds, 3600)
+        return f"{h}:{rem // 60:02d}:{rem % 60:02d}"
     if isinstance(v, (dt.date, dt.datetime)):
         return v.strftime("%Y-%m-%d")
     if isinstance(v, float) and v.is_integer():

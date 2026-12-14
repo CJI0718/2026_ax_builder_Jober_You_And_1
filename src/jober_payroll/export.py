@@ -25,10 +25,11 @@ from jinja2 import Environment, FileSystemLoader
 
 from .pipeline import record_to_dict, summarize
 from .schema import PayrollRecord, Status
-from .verify import legal_checklist, won
+from .verify import hours_text, legal_checklist, won
 
 _TPL = Environment(loader=FileSystemLoader(os.path.join(os.path.dirname(__file__), "templates")), autoescape=True)
 _TPL.filters["won"] = won
+_TPL.filters["hours"] = hours_text
 
 _FONT_DIRS = ["C:/Windows/Fonts", "/usr/share/fonts/truetype/nanum", "/Library/Fonts", os.path.expanduser("~/Library/Fonts")]
 _FONT_PAIRS = [("NanumGothic.ttf", "NanumGothicBold.ttf"), ("malgun.ttf", "malgunbd.ttf")]  # 나눔이 작아 빠름
