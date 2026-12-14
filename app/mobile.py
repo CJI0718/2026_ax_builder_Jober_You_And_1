@@ -608,7 +608,8 @@ def compare_versions(mst, wp, period, old, old_file, new_file):
     for k in sorted({c["key"] for c in changed}):
         people[k] = {"name": new[k].employee.name, "rid": new[k].record_id, "soft": bool(old[k].get("soft")),
                      "disputed": any(c["key"] == k for c in disputed), "rows": _person_table(old[k]["vals"], _vals(new[k]))}
-    rev = {"at": AS._now(), "period": period, "old_file": old_file, "new_file": new_file, "removed": removed, "added": added,
+    rev = {"at": AS._now(), "wp": wp, "period": period, "old_file": old_file, "new_file": new_file, "removed": removed, "added": added,
+           "sources": {r.record_id: r.file_sha for r in new.values() if r.file == new_file},
            "changed": changed, "asked": asked_res, "disputed": disputed, "unasked": unasked, "unasked_add": unasked_add, "unasked_rm": unasked_rm,
            "sent_affected": sent_aff, "people": people, "soft": sorted(soft.values()),
            "formats": [os.path.splitext(old_file)[1].lower().lstrip("."), os.path.splitext(new_file)[1].lower().lstrip(".")]}
@@ -643,28 +644,14 @@ def revision_card(mst, rev):
 
 
 def row_slice(rec, key=None, marks=()):
-    """폰에서 엑셀 전체 대신: 그 행과 바로 위아래 행을 열 제목과 함께. marks = 테두리를 칠 원본 칸(SourceRef) —
-    열 제목 글자가 아니라 엔진이 금액을 읽은 칸 자체로 표시하므로 열 이름·순서·형식이 달라도 맞는 칸에 표시된다."""
+    """현재 직원과 직접 연결된 원본 칸만 보여 준다."""
+    from phone_source import evidence
     key = key or R.STATE["index"].get(rec.record_id, (None,))[0]
     res = R.STATE["results"].get(key)
     path = R.STATE["paths"].get(key) if key else None
-    if not res or not path or not os.path.exists(path) or rec.row_source is None:
+    if not res or not path or not os.path.isfile(path) or rec.row_source is None:
         return None
-    for g in R.RV._grids(path):
-        hit = next(((r, c) for (r, c), cell in g.cells.items() if cell.ref == rec.row_source), None)
-        if not hit:
-            continue
-        r0 = hit[0]
-        hdr = max((t.header_row for t in res.tables if t.sheet == g.sheet and t.header_row < r0), default=None)
-        rows = [r for r in (r0 - 1, r0, r0 + 1) if 0 < r <= g.nrows and r != hdr and g.row_values(r)]
-        cols = [c for c in range(1, g.ncols + 1) if any(g.get(r, c) not in (None, "") for r in rows + ([hdr] if hdr else []))]
-        head = [R.RV._fmt(g.get(hdr, c)) if hdr else R.RV._col_name(g, c) for c in cols]
-        body = [{"r": r, "me": r == r0, "cells": [R.RV._fmt(g.get(r, c)) for c in cols],
-                 "mark": [bool(marks) and getattr(g.cells.get((r, c)), "ref", None) in marks for c in cols]} for r in rows]
-        me = next(b for b in body if b["me"])
-        mine = [(h, v) for h, v in zip(head, me["cells"]) if v not in ("", None)]
-        return {"sheet": g.sheet, "head": head, "rows": body, "row": r0, "file": rec.file, "mine": mine}
-    return None
+    return evidence(path, rec, res.tables, marks)
 
 
 def company_recs(wp, period):
@@ -1951,7 +1938,8 @@ def _employee_entry(mst, rec, done):
     """월 상세와 검색에서 동일한 발송 기준으로 판정한다. 새 판에 옛 알림톡을 붙이지 않는다."""
     current = delivery.version(rec)
     sent = rec.status == Status.CONFIRMED and current in done
-    dest = url_for("statement" if sent else "review_view", rid=rec.record_id)
+    dest = (url_for("statement", rid=rec.record_id) if sent else
+            url_for("mobile.row", rid=rec.record_id, back="month", revision=R._review_revision(rec)))
     if sent:
         token = next((t for t, a in reversed(mst.data["alimtalk"].items())
                       if a.get("version") == current), None)
@@ -2240,18 +2228,25 @@ def dispute_mail(no):
 
 def _rec(rid):
     hit = R.STATE["index"].get(rid)
-    if not hit:
+    wp = M().profile.get("company")
+    if not hit or not wp or hit[1].workplace != wp:
         abort(404)
     return hit
 
 
 @bp.route("/m/row/<rid>")
 def row(rid):
-    """폰에서 원본 전체 대신 그 행 하나(+ 위아래 한 줄)와 열 제목만."""
+    """선택한 직원의 급여대장 위치와 읽은 원문."""
     R._ensure()
     key, rec = _rec(rid)
+    if "revision" in request.args and request.args["revision"] != R._review_revision(rec):
+        return render_template("message.html", title="직원 내역이 달라졌어요",
+                               body="최신 자료에서 직원 이름과 금액을 다시 확인해 주세요.",
+                               resume_url=url_for("mobile.month", period=R._pkey(rec))), 409
+    period = R._pkey(rec)
+    back = url_for("mobile.month", period=period) if request.args.get("back") == "month" else url_for("mobile.home", p=period)
     return render_template("mobile_row.html", rec=rec, sl=row_slice(rec, key), month=month_label(R._pkey(rec)),
-                           back=request.args.get("back") or url_for("mobile.home"), title=f"원본 한 줄 · {rec.employee.name}")
+                           back=back, title=f"원본 대조 · {rec.employee.name}")
 
 
 ALL = "_all"
@@ -2293,7 +2288,7 @@ def ask_mail(mst, period, al):
         ask = f"{mth}월 급여대장에서 아래 내용이 지난달과 달라 맞는지 확인 부탁드립니다.\n■ {al['title']} — {al['detail']}"
     if rec:
         sl = row_slice(rec)
-        lines.append(f"■ 위치: {rec.file}" + (f" · {sl['row']}행" if sl else ""))
+        lines.append(f"■ 위치: {rec.file}" + (f" · {sl['sheet']} {sl['source']}" if sl else ""))
         for i in rec.items:
             if i.amount.value:
                 now, where = _item_line(i)
@@ -2417,6 +2412,11 @@ def diff(period):
     mst = M()
     revs = mst.data.get("revisions", {}).get(period) or abort(404)
     rev = revs[-1]
+    wp = mst.profile.get("company")
+    if not wp or (rev.get("wp") and rev["wp"] != wp):
+        abort(404)
+    current = {r.record_id for _, r in company_recs(wp, period)
+               if r.file == rev["new_file"] and r.file_sha and rev.get("sources", {}).get(r.record_id) == r.file_sha}
 
     def sl(rid, labs):
         rec = R.STATE["index"][rid][1]
@@ -2425,10 +2425,10 @@ def diff(period):
     rows, drows = {}, {}
     for kind, src in (("d", rev.get("disputed", [])), ("u", rev["unasked"])):
         for rid in dict.fromkeys(c["rid"] for c in src):
-            if rid in R.STATE["index"] and rid not in drows and rid not in rows:
+            if rid in current and rid not in drows and rid not in rows:
                 (drows if kind == "d" else rows)[rid] = sl(rid, {c["label"] for c in rev["changed"] if c["rid"] == rid})
     people = rev.get("people") or {}
-    return render_template("mobile_diff.html", rev=rev, rows=rows, drows=drows, people=people, month=month_label(period),
+    return render_template("mobile_diff.html", rev=rev, rows=rows, drows=drows, people=people, current=current, month=month_label(period),
                            title=f"{month_label(period)} 수정본 비교",
                            won=lambda v: AS.won(Decimal(v)) if v not in (None, "") else "없음")
 
