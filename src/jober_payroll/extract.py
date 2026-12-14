@@ -24,6 +24,7 @@ from .context import (DEFAULT_YEAR, UNIT_LABELS, find_pay_date, find_period, fin
                       find_workplace, parse_date, row_field, title_fields)
 from .grid import Grid, source_grids
 from .normalize import parse_amount, parse_hours
+from .period_columns import dated_money, references as reference_amounts
 from .schema import (Amount, AmountGap, Employee, IncomeType, ItemKind, LineItem,
                      PayrollRecord, SourceRef, Status)
 
@@ -393,6 +394,8 @@ def _row_lookups(g, r):
     for c, v in g.row_values(r):
         if isinstance(v, str):
             hit = H.lookup(v)
+            if not hit and g.kind in ("xlsx", "xls", "xlsm", "csv"):
+                hit = dated_money(v)
             if hit:
                 out[c] = hit
     return out
@@ -512,11 +515,11 @@ def _columns(g, h):
                     continue
             if raw is None:
                 continue
-            cols[c] = _coldef(raw, gm.get(c))
+            cols[c] = _coldef(raw, gm.get(c), lk_n.get(c))
     else:
         gm = group_map(h - 1) if h > 1 and not g.transposed else {}
         for c, v in g.row_values(h):
-            cols[c] = _coldef(v, gm.get(c))
+            cols[c] = _coldef(v, gm.get(c), lk_h.get(c))
         if h > 1 and not g.transposed:
             # 위아래로 병합된 헤더 칸 (2단 헤더에서 '실수령액'처럼 두 줄을 차지): 엑셀은 값을 위 줄에만 둔다.
             # 이 줄이 비고 위 줄 글자가 아는 헤더 이름(묶음 이름 아님)일 때만 쓴다 — 제목 줄은 헤더 이름이 아니라 걸리지 않음.
@@ -553,8 +556,8 @@ def _row_has_money(g, r):
     return sum(1 for _, v in g.row_values(r) if parse_amount(v).value is not None and parse_amount(v).value > 1000) >= 2
 
 
-def _coldef(raw, group):
-    hit = H.lookup(raw)
+def _coldef(raw, group, hit=None):
+    hit = hit or H.lookup(raw)
     if hit:
         role, std = hit
         if group == H.DED and role == H.PAY:  # 그룹이 공제인데 지급 이름이면 그룹을 믿는다
@@ -578,7 +581,6 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
     if pairs and not warning:
         for c, (role, std) in pairs.items():
             cols[c] = (role, std, str(g.get(h, c)))
-    from .period_columns import references as reference_amounts
     refs = reference_amounts(g, h + 1 if layout == "2단헤더" else h)
     for c in refs:
         if c in cols:

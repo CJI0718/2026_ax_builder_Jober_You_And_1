@@ -26,6 +26,8 @@ def test_ledger_with_adjacent_reference_amounts(tmp_path, style):
                 assert result["confirmed"] == 0
             if style not in ONLY:
                 assert result["target"] == result["exact"] == result["read"]
+            else:
+                assert not result["read"]
 
 
 def test_do_not_choose_between_two_current_columns_or_hidden_cells(tmp_path):
@@ -46,8 +48,40 @@ def test_preserve_code_and_tax_qualifiers(tmp_path):
     assert references(grid.load(str(path))[0], 1) == {2: None, 5: None, 6: 7, 8: 9, 10: 11}
 
 
+def test_calendar_columns_use_period_not_pay_day(tmp_path):
+    path = tmp_path / "비교.csv"
+    path.write_text("귀속 2027년 1월 지급일 2027년 2월 5일\n"
+                    "성명,P21(1월),P21(11월),P21(2026/01),기본급[2026.12],기본급[2027-01],"
+                    "실지급액(02월),실지급액(1월분),식대(12월)(비과세),식대(1월)(과세)\n", encoding="utf8")
+    sheet = grid.load(str(path))[0]
+    assert references(sheet, 2) == {3: 2, 4: 2, 5: 6, 7: 8, 9: None}
+    sheet.hidden_cols.add(2)
+    assert references(sheet, 2)[3] is None
+
+
+@pytest.mark.parametrize("label", ["기본급(0월)", "기본급[2026-13]", "2026년 00월 기본급"])
+def test_invalid_month_is_never_current(tmp_path, label):
+    path = tmp_path / "월.csv"
+    path.write_text(f"귀속 2026년 12월\n성명,{label},실지급액\n", encoding="utf8")
+    assert references(grid.load(str(path))[0], 2) == {2: None}
+
+
+@pytest.mark.parametrize("title", ["지급일 2027년 1월 10일", "귀속 2026년 11월 | 귀속 2026년 12월"])
+def test_no_guess_for_missing_or_conflicting_attribution(tmp_path, title):
+    path = tmp_path / "연월.csv"
+    path.write_text(f"{title}\n성명,기본급(12월),기본급(1월)\n", encoding="utf8")
+    assert references(grid.load(str(path))[0], 2) == {2: None, 3: None}
+
+
+def test_whole_table_title_is_not_a_reference_group(tmp_path):
+    path = tmp_path / "제목.csv"
+    path.write_text("2026-12\n성명,기본급,공제총액,실지급액\n", encoding="utf8")
+    assert not references(grid.load(str(path))[0], 2)
+
+
 @pytest.mark.parametrize("label", ["식대(전월 소급분)", "소득세(전월 정산)", "전월 환급", "전월 차액",
-                                  "기본급(전월 누락 추가)", "기본급(전월 재지급)", "식대(전월 미지급)"])
+                                  "기본급(전월 누락 추가)", "기본급(전월 재지급)", "식대(전월 미지급)",
+                                  "소득세(11월 정산)", "기본급(2026-11 소급분)"])
 def test_adjustments_are_not_history_columns(tmp_path, label):
     path = tmp_path / "대장.csv"
     path.write_text(f"성명,기본급,소득세,식대,{label},실지급액\n", encoding="utf-8-sig")
