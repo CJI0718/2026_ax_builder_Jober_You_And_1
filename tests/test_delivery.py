@@ -49,6 +49,30 @@ def payload(r):
             "contact_" + r.record_id: "person@example.test"}
 
 
+@pytest.mark.parametrize("stage", ["upload", "ready"])
+def test_partial_pdf_requires_all_pages_and_does_not_change_company(company, stage):
+    import pymupdf
+    team = ROOT / "data" / "test_ledgers_20261214" / "엔진입력_8종"
+    if not team.is_dir():
+        pytest.skip("팀원 시험 파일 없음")
+    run, mobile, c, _ = company
+    mst = mobile.M()
+    original_company = mst.profile["company"]
+    mst.set_stage(stage)
+    mst.save()
+    with pymupdf.open(next(team.glob("07_*.pdf"))) as doc, pymupdf.open() as partial:
+        partial.insert_pdf(doc, from_page=0, to_page=0)
+        short = partial.tobytes()
+    response = c.post("/m/upload", data={"file": (io.BytesIO(short), "한쪽.pdf")}, follow_redirects=True)
+    assert response.status_code == 200
+    assert "PDF에 적힌 쪽 번호와 파일의 실제 페이지가 다름" in response.get_data(as_text=True)
+    for url in ("/m?v=chat", "/admin", "/?pick=1"):
+        assert "PDF에 적힌 쪽 번호와 파일의 실제 페이지가 다름" in c.get(url).get_data(as_text=True)
+    assert mobile.M().profile["company"] == original_company
+    assert not any(x["file"] == "한쪽.pdf" for x in mobile.M().data["mails"])
+    assert len(run.STATE["index"]) == 5 and not run.read_log()
+
+
 @pytest.mark.parametrize("broken", [b'{"at":', b"\xff", b"[]", b"{}", b'{"version":[],"result":null}'])
 def test_corrupt_log_keeps_good_rows_and_blocks_pc_mobile_and_reset(company, broken):
     run, mobile, c, recs = company

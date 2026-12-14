@@ -351,6 +351,9 @@ def refine(spec, views):
 
 def recover(path, res):
     """일반 표 인식이 0명이거나 여러 줄에 걸친 급여를 빠뜨렸을 때만 사용한다."""
+    if res.kind == "pdf" and not res.records and not res.errors:
+        from . import pdf_blocks
+        return pdf_blocks.recover(path, res)
     if res.errors or res.kind not in ("xlsx", "xlsm", "csv", "xls"):
         return False
     from .grid import source_grids

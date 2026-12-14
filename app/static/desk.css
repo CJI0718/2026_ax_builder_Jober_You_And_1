@@ -79,6 +79,8 @@
 #linked, #act, #audit, .qcard, .origwrap { scroll-margin-block-start: 110px; }
 .rv .origwrap { overscroll-behavior-x: contain; }
 .rv .orig th { z-index: 1; }
+.rv .orig.pdf-source .cv { white-space: pre; line-height: 1.65; }
+.rv .orig td.current .cv { max-width: 220px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rv .orig td.current, .rv .vals tr.current td { background: var(--lime); color: #111; }
 .rv .orig td.current { outline: 2px solid #111; outline-offset: -2px; }
 .rv .att-title { margin: 20px 0 8px; }

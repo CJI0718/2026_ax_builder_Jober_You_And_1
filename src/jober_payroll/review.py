@@ -60,6 +60,8 @@ KINDS = [
          "원본의 인원과 누락된 행을 확인하고 직원마다 성명과 금액이 있는 파일을 다시 올려 주세요."),
     Kind("unread_sheet", r"금액이 있는 직원 표를 읽지 않은 시트", OWNER_OFFICE, "none", "다른 시트에 급여 내역 가능성",
          "누락된 시트의 회사·귀속월과 직원 수를 확인하고, 시트별로 항목명이 있는 파일로 나눠 다시 올려 주세요."),
+    Kind("unread_pdf", r"PDF 급여 표의 원본 범위 확인 필요", OWNER_OFFICE, "none", "PDF 원본 대조 필요",
+         "전체 쪽수와 각 쪽의 직원·금액 칸을 확인하세요. 일부가 빠졌다면 전체 대장이나 엑셀 파일로 교체하세요."),
     Kind("name_conflict", r"직원 성명 후보가 여러 열", OWNER_OFFICE, "none", "직원 성명 열 충돌",
          "한 줄에 다른 이름이 두 개 이상 있어요. 급여를 받을 직원과 검토자·예금주의 열 제목을 구분한 파일을 요청하세요."),
     Kind("attendance_conflict", r"근태 보조 시트|같은 직원·월의 근태가 여러 행", OWNER_OFFICE, "none", "근태표 대조 필요",
@@ -68,7 +70,7 @@ KINDS = [
          "왼쪽 원본에서 직원, 지급·공제 항목과 합계의 열이 맞는지 확인해 주세요. 맞으면 대조한 근거를 남기세요."),
     Kind("code_legend", r"원본 코드에 항목명 범례가 없음", OWNER_OFFICE, "ack", "급여 항목 코드 대조",
          "소득세와 지방소득세 열이 바뀌어도 공제 합계는 같아요. 작성처의 코드표로 각 항목을 확인하고 근거를 남겨 주세요. 다르면 항목명이 표기된 원본으로 교체해 주세요."),
-    Kind("block_layout", r"여러 줄 급여대장 배치 확인", OWNER_STAFF, "ack", "직원별 여러 줄 대조",
+    Kind("block_layout", r"여러 줄 급여대장 배치 확인|한 칸에 여러 값이 있음", OWNER_STAFF, "ack", "직원별 여러 줄 대조",
          "직원 한 명의 지급·공제와 실지급액이 어느 줄까지 이어지는지 원본과 나란히 확인하세요."),
     Kind("layout_identity", r"새 양식에서 생년월일·사번|생년월일 형식이 맞지", OWNER_STAFF, "identity", "직원 식별 정보",
          "직원 명부에서 생년월일을 확인한 뒤 입력하세요. 이름만으로 다른 달의 기록과 연결하지 않아요."),
@@ -849,6 +851,8 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
         if hrow:
             # 2단 헤더는 윗줄(그룹)·아랫줄(항목) 위치가 표마다 달라 앞뒤 한 줄씩 보되, 비어 있지 않은 줄만
             header_end = hrow + 1
+            if rec.layout == "PDF 항목별 금액":
+                header_end = hrow
             if rec.layout in ("다단 급여대장", "한 칸 여러 금액"):
                 header_end = hrow + max(rows) - rmin
             if rec.layout == "한 칸 여러 금액":

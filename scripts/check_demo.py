@@ -464,6 +464,31 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
                 assert page.locator(".vals a:focus").get_attribute("data-item") == f"{k} · {v}원"
                 page.set_viewport_size({"width": 360, "height": 800})
             page.set_viewport_size({"width": 1366, "height": 900})
+            import pymupdf
+            pdf = next(team.glob("07_*.pdf"))
+            with pymupdf.open(pdf) as original, pymupdf.open() as partial:
+                partial.insert_pdf(original, from_page=0, to_page=0)
+                short = {"name": "가상_마지막쪽누락.pdf", "mimeType": "application/pdf", "buffer": partial.tobytes()}
+            page.goto(base + "/admin")
+            with page.expect_navigation(timeout=30000):
+                page.locator('input[type="file"]').first.set_input_files(short)
+            assert "PDF에 적힌 쪽 번호와 파일의 실제 페이지가 다름" in page.locator("body").inner_text()
+            snap("pt-short-pdf")
+            with page.expect_navigation(timeout=30000):
+                page.locator('input[type="file"]').first.set_input_files(pdf)
+            page.goto(base + "/admin")
+            page.locator(".client-row").filter(has_text="(주)대한해운물류").get_by_role(
+                "link", name="파일 1개", exact=True).click()
+            assert "총 2쪽에서 8명의" in page.locator(".reading-grid").inner_text()
+            page.get_by_role("link", name="파일 상세", exact=True).click()
+            page.locator("tr").filter(has_text="박은빈").get_by_role("link", name="검토·수정").click()
+            page.locator('.vals a[data-item^="건강보험"]').click()
+            assert "p2 8행" in page.locator("#cell-note").inner_text()
+            chosen = page.locator(".orig td.current .cv")
+            assert len(chosen.inner_text().splitlines()) == 2
+            assert chosen.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+            assert "김병철" not in page.locator(".orig").inner_text()
+            snap("pt-second-pdf")
         page.goto(base + "/admin")
         name = "봄/가을 #1 & 공방"
         pair = [{"name": f"본점{m}.csv", "mimeType": "text/csv",

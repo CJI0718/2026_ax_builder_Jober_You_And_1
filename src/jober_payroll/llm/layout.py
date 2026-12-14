@@ -506,6 +506,9 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
                                             proof or "AI 배치표 · 원본의 직원과 열 연결을 대조해 주세요."))
             out.skipped.extend(f"{vid}: {s}" for s in res.skipped)
             out.errors.extend(f"{vid}: {e}" for e in res.errors)
+    if not rule and source.kind == "pdf" and out.records:
+        from ..pdf_blocks import check_model
+        check_model(out, views)
     if not rule and source.kind in sheets.EXCEL and len(views) > 1 and out.records:
         missing = []
         for vid, g in views.items():

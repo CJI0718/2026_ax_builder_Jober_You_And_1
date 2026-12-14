@@ -25,11 +25,13 @@ from flask import Blueprint, abort, redirect, render_template, request, url_for
 
 from jober_payroll import assistant as AS
 from jober_payroll import delivery
+from jober_payroll.context import missing_workplace
 from jober_payroll import offices as OF
 from jober_payroll.schema import Status
 
 import gmailconn as GC
 import mailconn as MC
+from worklist import pdf_issue
 
 bp = Blueprint("mobile", __name__)
 R = None                      # run 모듈 (register에서 받음)
@@ -168,9 +170,9 @@ def _after_saved(mst, name, sender):
     key = R._key("upload", name)
     res = R.STATE["results"].get(key)
     recs = res.records if res and not res.errors else []
-    pairs = {(r.workplace if r.workplace_source else None, r.period) for r in recs}
+    pairs = {(r.workplace if r.workplace_source and not missing_workplace(r.workplace) else None, r.period) for r in recs}
     wp, period = next(iter(pairs)) if len(pairs) == 1 else (None, None)
-    if not wp or not period or period == "미상":
+    if not wp or not period or period == "미상" or pdf_issue(res):
         wp, period = None, None
     # 같은 회사·같은 달 급여대장이 이미 있으면 '수정본': 이전 판을 기억해 두고(값·원본 줄) 목록에서 뺀 뒤 비교한다
     olds = [x["file"] for x in mst.data["mails"] if x["company"] == wp and x["period"] == period and x["file"] != name
@@ -1487,7 +1489,9 @@ def _upload_found(mst, wp, period, name):
     if not wp:
         if mst.data["mails"] and mst.data["mails"][-1].get("file") == name:
             mst.data["mails"].pop()
-        mst.say(f"‘{name}’에서 직원과 회사·귀속월을 함께 확인하지 못했어요. 회사와 귀속월이 한 가지인 급여대장을 올려 주세요.",
+        why = pdf_issue(R.STATE["results"].get(R._key("upload", name)))
+        mst.say(f"‘{name}’ {why}" if why else
+                f"‘{name}’에서 직원과 회사·귀속월을 함께 확인하지 못했어요. 회사와 귀속월이 한 가지인 급여대장을 올려 주세요.",
                 [chip("시연 파일로 해 보기", "upload_demo"), chip("메일 연결로 바꿀래요", "way_mail")], kind="upload")
         return
     P["company"] = wp
@@ -2032,11 +2036,13 @@ def upload():
             mst.say(f"‘{name}’은 이미 받은 파일이에요. 한 번만 반영했어요.")
             continue
         wp, period, _ = _after_saved(mst, name, "직접 올림")
-        why = misplaced(mst, wp, period)
+        reason = pdf_issue(R.STATE["results"].get(R._key("upload", name)))
+        why = reason or misplaced(mst, wp, period)
         if why:
             _drop_mail(mst, name)
             mst.data.pop("last_rev", None)
-            mst.say(f"‘{name}’: {why}. PC 화면에서 원본과 나란히 확인해 주세요 — 회사·귀속월을 짐작해서 넣지 않아요.",
+            mst.say(f"‘{name}’ {reason}" if reason else
+                    f"‘{name}’: {why}. PC 화면에서 원본과 나란히 확인해 주세요 — 회사·귀속월을 짐작해서 넣지 않아요.",
                     link={"href": url_for("home_root", pick=1), "label": "PC 화면에서 보기"})
         else:
             rev = mst.data.pop("last_rev", None)

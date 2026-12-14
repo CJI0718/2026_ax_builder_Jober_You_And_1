@@ -105,6 +105,62 @@ def test_02_offline_recovery_with_shared_cells(monkeypatch):
     assert "정산 -12,000 포함" in amount.source.raw_text
 
 
+def test_07_offline_all_pages_without_neighbouring_employees(monkeypatch):
+    from jober_payroll import pipeline, review
+    monkeypatch.setenv("JOBER_LLM", "0")
+    res = pipeline.process_file(path("07"))
+    pipeline.finish([res])
+    assert len(res.records) == 8 and not res.skipped and not res.errors
+    want = truth()["07"]
+    assert [t.n_records for t in res.tables] == [5, 3]
+    for r in res.records:
+        assert r.layout == "PDF 항목별 금액" and r.status == Status.REVIEW
+        assert (r.workplace, r.period, r.pay_date) == ("(주)대한해운물류", "2026-11", "2026-12-10")
+        assert (r.employee.name, (r.gross.value, r.deduction_total.value, r.net.value)) == want[r.employee.emp_no]
+        assert len(r.checks) == 3 and all(c.ok for c in r.checks)
+        win = review.original_window(path("07"), r, res.tables)
+        assert [row["r"] for row in win["rows"]] == [1, r.row_source.row]
+        assert len(win["shared"]) == 6 and len(r.items) == 12
+        assert all(i.amount.source in win["positions"] for i in r.items)
+        assert all(f"{i.amount.value:,}" in i.amount.source.raw_text for i in r.items)
+
+
+@pytest.mark.parametrize("mode", ["react", "cascade"])
+def test_07_model_reversal_preserves_sums_but_must_restore_every_label(tmp_path, mode):
+    from jober_payroll.extract import FileResult
+    from jober_payroll.llm.config import Config
+    from jober_payroll.random_ledgers import _script
+    s = spec("07")
+    for f in s["fields"]:
+        if f["role"] in ("pay", "ded"):
+            f["part"] = 1 - f["part"]
+    transport = _script(s, "정상")
+    transport["decisions"] = lambda body: {"answers": [], "usage": {}}
+    res = FileResult("test.pdf", "pdf")
+    result = A.assist(path("07"), res, transport=transport, cfg=Config(mode=mode, cache=False, trust=True),
+                      log_dir=str(tmp_path))
+    assert result["solved_by"] == "react" and result["added"] == 8
+    verify_all(res.records)
+    want = truth()["07"]
+    for r in res.records:
+        assert r.status == Status.REVIEW and all(check.ok for check in r.checks)
+        assert any("순서를 바로잡음" in note for note in r.notes)
+        assert r.employee.name == want[r.employee.emp_no][0] and len(r.items) == 12
+        for item in r.items:
+            assert f"{item.name_raw} {item.amount.value:,}" in item.amount.source.raw_text.splitlines()
+    assert next(i.amount.value for i in res.records[0].items if i.name_std == "기본급") == 5200000
+
+
+def test_07_missing_page_never_scores_as_complete_or_saves_to_cache():
+    s, v = spec("07"), V.views(path("07"))
+    first = s["views"][0]
+    s["views"] = [first]
+    s["start_rows"] = {first: s["start_rows"][first]}
+    a, ev = L.apply(s, v), L.evaluate(s, v)
+    assert len(a.records) == 5 and all(any("3명의 원본 행이 빠짐" in q for q in r.questions) for r in a.records)
+    assert ev["sums_ok"] == ev["n"] and ev["unread_money_rows"] and not A._ok(ev) and not A._good(ev)
+
+
 def test_08_income_types_and_hidden_row():
     ap = L.apply(spec("08"), V.views(path("08")))
     kinds = {r.employee.emp_no: r.income_type for r in ap.records}

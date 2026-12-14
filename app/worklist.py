@@ -6,6 +6,16 @@ from jober_payroll import delivery, review
 from jober_payroll.schema import Status
 
 
+def pdf_issue(result):
+    """급여 표를 찾았지만 누락 가능성이 있는 경우 PC와 모바일에 같은 복구 방법을 표시한다."""
+    if not result or result.kind != "pdf":
+        return ""
+    for note in result.skipped:
+        if note.startswith(("PDF 급여 표 확인 필요 — ", "PDF 급여 표의 원본 범위 확인 필요 — ")):
+            return note.split(" — ", 1)[1] + ". 모든 쪽을 포함한 PDF나 원본 엑셀을 올려 주세요."
+    return ""
+
+
 def reading(result):
     """화면에는 채택한 배치와 확인할 것만 보인다. 모델 응답·오류 전문은 노출하지 않는다."""
     info = result.llm or {}
@@ -17,11 +27,14 @@ def reading(result):
             name = "Cascade · " + name
         return name, "AI가 연결한 열을 사용했어요. 금액은 원본에서 읽고 프로그램이 검산했어요."
     if not result.records:
-        return "인식 보류", "직원 표를 찾지 못했어요. 형식과 원본을 확인해 주세요."
+        return "인식 보류", pdf_issue(result) or "직원 표를 찾지 못했어요. 형식과 원본을 확인해 주세요."
     if info:
         return "기본 규칙 유지", "AI가 제안한 배치표를 채택하지 않았어요. 원본에서 직원 수를 확인해 주세요."
     for table in result.tables:
-        if table.layout in ("코드 범례", "세로 명세", "다단 급여대장"):
+        if table.layout == "PDF 항목별 금액":
+            return "규칙 · PDF 항목별 금액", (f"총 {len(result.tables)}쪽에서 {len(result.records)}명의 금액 앞에 적힌 "
+                                         "항목명을 읽었어요. 각 쪽의 사번과 금액을 확인해 주세요.")
+        if table.layout in ("코드 범례", "세로 명세", "다단 급여대장", "한 칸 여러 금액"):
             return "규칙 · " + table.layout, table.note
     return "기본 규칙", "원본의 표 제목과 항목명을 기준으로 직원별 칸을 찾았어요."
 

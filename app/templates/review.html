@@ -35,7 +35,7 @@
   {% if win %}
   <div class="legend small"><span class="cellmark hit">읽은 칸</span> <span class="cellmark unread">같은 행인데 읽지 않은 숫자 칸</span>
     {% if win.transposed %} · 직원이 열로 놓인 표{% endif %} · 표를 좌우로 움직여 원본을 확인하세요.</div>
-  <div class="origwrap" tabindex="0" role="region" aria-label="급여대장 원본 칸"><table class="orig">
+  <div class="origwrap" tabindex="0" role="region" aria-label="급여대장 원본 칸"><table class="orig{% if win.kind == 'pdf' %} pdf-source{% endif %}">
     <thead><tr><th></th>{% for c in win.cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
     <tbody>{% for row in win.rows %}<tr class="{{ 'recrow' if row.is_rec else 'hdrrow' }}"><th>{{ row.r }}</th>
       {% for c in row.cells %}<td id="{{ c.id }}" class="{{ c.state }}" title="{{ c.label or c.v }}"><span class="cv">{{ c.v }}</span></td>{% endfor %}</tr>{% endfor %}</tbody>
