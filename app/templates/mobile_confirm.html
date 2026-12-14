@@ -34,7 +34,7 @@
       {% for p in people %}
       <div class="mconf-r{{ ' sent-receipt' if p.sent else '' }}">
         <b>{{ p.r.employee.name }}{% if p.r.employee.emp_no %} <span class="small muted">{{ p.r.employee.emp_no }}</span>{% endif %}</b>
-        <span>{{ p.net }}원</span>
+        <span>{{ p.net ~ '원' if p.net != '—' else '금액 확인' }}</span>
         <span class="small {{ '' if p.phone else 'warn' }}">{{ '번호 ✓ ' ~ p.phone if p.phone else '번호 확인 필요' }}</span>
         <span class="small muted">{% if repeated(p.r) %}중복 확인{% elif not p.ok %}확인 필요{% elif p.sent %}{{ p.sent.kind or '명세서' }} 보냄 {{ p.sent.at[5:10] }}{% elif history_issue %}발송 보류{% else %}보낼 예정{% endif %}</span>
         {% for c in p.changed %}<span class="small mconf-ch">{{ c.label }} {{ won(c.old) }} → {{ won(c.new) }}</span>{% endfor %}

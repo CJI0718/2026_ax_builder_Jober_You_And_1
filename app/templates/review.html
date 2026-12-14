@@ -41,6 +41,16 @@
       {% for c in row.cells %}<td id="{{ c.id }}" class="{{ c.state }}" title="{{ c.label or c.v }}"><span class="cv">{{ c.v }}</span></td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
   <div id="cell-note" aria-live="polite" class="cell-note" hidden><span></span><button type="button" class="btn small ghost">읽은 값으로 돌아가기</button></div>
+  {% if rec.formula_refs %}
+  <div class="flash hold formula-note">
+    <b>수식은 있지만 계산 결과가 저장되지 않았어요.</b>
+    <div>{% for label, refs in rec.formula_refs.items() %}{% for ref in refs %}
+      {% if ref in win.positions %}<a class="cell-link" href="#{{ win.positions[ref] }}">{{ label }} {{ ref.short() }}</a>
+      {% else %}<span>{{ label }} {{ ref.short() }}</span>{% endif %}
+    {% endfor %}{% endfor %}</div>
+    엑셀에서 금액이 보이는지 확인한 뒤 저장한 파일로 교체해 주세요.
+  </div>
+  {% endif %}
   <details class="context-proof" {% if rec.context_refs %}open{% endif %}>
     <summary>사업장·귀속월·지급일 근거</summary>
     {% for k, label, value, source in [('사업장명', '사업장', rec.workplace, rec.workplace_source), ('귀속기간', '귀속월', rec.period, rec.period_source), ('지급일', '지급일', rec.pay_date, rec.pay_date_source)] %}

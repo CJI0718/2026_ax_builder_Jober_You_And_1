@@ -79,6 +79,8 @@ def _item(rec, std):
 def _sum_check(rec, kind, total, label):
     items = [i for i in rec.items if i.kind == kind and i.amount.value is not None]
     if total is None or total.value is None:
+        if ("지급총액" if kind == ItemKind.PAY else "공제총액") in rec.formula_refs:
+            return Check(label, None, "원본 합계 수식의 계산 결과가 저장되지 않음"), None
         return Check(label, None, "원본에 합계 열 없음"), None
     s = sum((i.amount.value for i in items), Decimal(0))
     diff = total.value - s
@@ -88,7 +90,7 @@ def _sum_check(rec, kind, total, label):
 
 def sums_passed(rec: PayrollRecord) -> bool:
     """지급 항목합과 실지급액을 비교했고, 비교 가능한 모든 검산이 맞았을 때만 집계."""
-    if len(rec.checks) != 3 or rec.checks[0].ok is not True or rec.checks[2].ok is not True:
+    if rec.formula_refs or len(rec.checks) != 3 or rec.checks[0].ok is not True or rec.checks[2].ok is not True:
         return False
     # 공제총액이 비면 세 번째 검산에서 공제 항목합을 사용한다.
     return rec.checks[1].ok is True or (rec.checks[1].ok is None and
@@ -109,7 +111,9 @@ def run_checks(rec: PayrollRecord):
                                 f"{won(rec.gross.value)} − {won(ded)} = {won(rec.gross.value - ded)} / 원본 {won(rec.net.value)}"
                                 + ("" if ok else f" → 차이 {won(diff)}")))
     else:
-        rec.checks.append(Check("지급총액 − 공제총액 = 실지급액", None, "실지급액 또는 지급총액 열 없음"))
+        why = ("실지급액 또는 지급총액 수식의 계산 결과가 저장되지 않음"
+               if {"실지급액", "지급총액"} & rec.formula_refs.keys() else "실지급액 또는 지급총액 열 없음")
+        rec.checks.append(Check("지급총액 − 공제총액 = 실지급액", None, why))
 
     # 불일치 사유를 질문으로
     if c1.ok is False:
@@ -122,10 +126,10 @@ def run_checks(rec: PayrollRecord):
         rec.questions.append(f"공제 항목합과 공제총액이 {won(d2)}원 다름 — 원본 합계 수식이 일부 항목을 빠뜨렸는지 확인")
     if rec.checks[2].ok is False:
         rec.questions.append("지급총액 − 공제총액이 실지급액과 다름")
-    if c1.ok is None and rec.income_type != IncomeType.BUSINESS:
+    if c1.ok is None and rec.income_type != IncomeType.BUSINESS and "지급총액" not in rec.formula_refs:
         rec.questions.append("지급총액 열이 없어 임금총액을 확정할 수 없음")
     # 실지급액을 못 읽었으면(공제표가 따로 있거나 열을 놓침) 공제가 빠진 명세서가 나갈 수 있다 — 확정하지 않는다
-    if c1.ok is not None and (rec.net is None or rec.net.value is None):
+    if c1.ok is not None and (rec.net is None or rec.net.value is None) and "실지급액" not in rec.formula_refs:
         rec.questions.append("실지급액을 원본에서 읽지 못함 — 공제 내역(별도 공제표 등)이 빠졌는지 확인")
 
 

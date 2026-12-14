@@ -13,7 +13,7 @@
     <h1>급여 내역 대조 필요</h1>
     <div>이름과 지급일, 항목별 금액이 겹치는 {{ s.repeated }}건은 발송을 보류했어요.</div>
     {% else %}
-    <div class="eyebrow">실지급액 {{ '부분 합계' if s.missing else '합계' }} · 명세서 대상 {{ s.n - s.ex|length }}명</div>
+    <div class="eyebrow">실지급액 {{ '부분 합계' if 0 < s.missing < s.n - s.ex|length else '합계' }} · 명세서 대상 {{ s.n - s.ex|length }}명</div>
     <h1>{{ s.net|won if s.missing < s.n - s.ex|length else '—' }}{% if s.missing < s.n - s.ex|length %}<small>원</small>{% endif %}</h1>
     <div>지급일 {{ s.dates|join(', ') or '확인 필요' }}{% if s.missing %} · 금액 미확인 {{ s.missing }}명 제외{% elif s.hold %} · 확인 중인 금액 포함{% endif %}</div>
     {% endif %}

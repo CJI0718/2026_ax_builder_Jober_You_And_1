@@ -139,6 +139,7 @@ class PayrollRecord:
     # docs/20 검증 층 (audit.py) — 판정(status)을 바꾸지 않는 확인 결과
     audits: list = field(default_factory=list)            # [audit.Audit] 공제검산·유형신호·달력·시점
     context_refs: dict[str, list[SourceRef]] = field(default_factory=dict)  # 원본 직원행의 사업장·월·지급일 칸
+    formula_refs: dict[str, list[SourceRef]] = field(default_factory=dict)  # 금액 대신 계산식만 저장된 칸
 
     def pay_items(self):
         return [i for i in self.items if i.kind == ItemKind.PAY]

@@ -43,6 +43,10 @@ def evidence(path, rec, tables, marks=()):
 
     # 성명과 사번·부서가 한 칸에 들어 있는 양식이 있어 성명 부분만 쓴다.
     add("성명", rec.employee.name, _address(rec.row_source))
+    for label, refs in rec.formula_refs.items():
+        for ref in refs:
+            if ref in positions:
+                add(label, "수식 결과 없음", _address(ref), warning=True)
     for label, value, addr in _manual_checks(rec):
         add(label, value, addr.split("!")[-1], warning=True)
     source_amounts = [rec.gross, rec.deduction_total, rec.net, *(i.amount for i in rec.items), *rec.attendance.values()]

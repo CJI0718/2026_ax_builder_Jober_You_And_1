@@ -9,6 +9,7 @@ from jober_payroll.schema import Status
 _OFFICE = {"total_row", "scale", "fraction", "ocr_scan", "color_mark", "hidden_col"}
 _GROUP = dict.fromkeys(("pay_sum", "ded_sum", "net", "total_row", "no_gross"), "sum")
 _TOPICS = {
+    "no_formula_result": ("수식 결과가 없는 칸", "엑셀에서 금액이 표시되는지 확인하고 계산 결과가 저장된 파일을 다시 부탁드립니다."),
     "sum": ("합계가 맞지 않는 곳", "누락된 행과 합계 수식을 확인하고 올바른 금액을 반영한 수정본을 부탁드립니다."),
     "nonnumeric": ("숫자로 필요한 금액", "아래 칸을 최종 금액으로 기재한 파일을 부탁드립니다."),
     "hours": ("수당별 근로시간", "임금명세서에 계산방법을 적을 수 있도록 직원별 근로시간을 알려 주세요."),
@@ -51,6 +52,9 @@ def _detail(rec, code, label, q):
         return ("표 합계", m[2] if m else label, m[1] if m else _loc(rec.row_source))
     title = rec.employee.name or "성명 확인"
     src = _loc(rec.row_source)
+    if code == "no_formula_result" and rec.formula_refs:
+        keys = [(name, _loc(ref)) for name, refs in rec.formula_refs.items() for ref in refs]
+        return title, "·".join(name for name, _ in keys), "·".join(loc for _, loc in keys)
     if code in {"pay_sum", "ded_sum", "net"}:
         name, amount = {"pay_sum": ("지급총액", rec.gross), "ded_sum": ("공제총액", rec.deduction_total),
                         "net": ("실지급액", rec.net)}[code]

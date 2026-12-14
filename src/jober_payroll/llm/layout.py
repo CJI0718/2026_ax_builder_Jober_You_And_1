@@ -320,6 +320,7 @@ def flatten(g: Grid, spec: dict, vid: str | None = None) -> Grid:
                     out.cells[(r, i)] = Cell(None, g.empty_ref(top, f["c"]))
                 if (top + f["dr"], f["c"]) in g.uncached:
                     out.uncached[(r, i)] = g.uncached[(top + f["dr"], f["c"])]
+                    out.uncached_refs[(r, i)] = g.empty_ref(top + f["dr"], f["c"])
     out.nrows, out.ncols = r, len(fields)
     return out
 

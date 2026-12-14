@@ -798,6 +798,9 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
     for k, a in rec.attendance.items():
         want.setdefault(a.source, f"근태 · {k}")
     metadata = {ref: k for k, locations in rec.context_refs.items() for ref in locations}
+    formulas = {ref: k for k, locations in rec.formula_refs.items() for ref in locations}
+    for ref, key in formulas.items():
+        want[ref] = key + " · 수식 결과 없음"
     for ref, key in metadata.items():
         want.setdefault(ref, "귀속월" if key == "귀속기간" else key)
     want.setdefault(rec.row_source, "성명")
@@ -817,7 +820,7 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
                 continue
             cell = g.cell(ref.row, ref.col)
             if not cell:
-                if ref in metadata and ref == g.empty_ref(ref.row, ref.col):
+                if (ref in metadata or (ref in formulas and (ref.row, ref.col) in g.uncached)) and ref == g.empty_ref(ref.row, ref.col):
                     matches[ref] = ref.row, ref.col
                     found[ref.row, ref.col] = label
                 continue
@@ -881,6 +884,7 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
         cset = [c for c in range(min(cols), max(cols) + 1) if c not in grid.hidden_cols or c in cols]
     rec_rows = {r for (r, _), lab in hits.items()}
     out_rows = []
+    blank = {pos for ref, pos in refs.items() if ref in formulas}
     unread = 0
     for r in rset:
         cells = []
@@ -888,6 +892,8 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
             v = grid.get(r, c)
             lab = hits.get((r, c))
             state = "hit" if lab else ""
+            if (r, c) in blank:
+                v, state = "결과 없음", "formula"
             if (r, c) in masked and v is not None and not lab:
                 v, lab = "가림", "금액 대조에 필요하지 않은 개인 정보"
             if not lab and r in rec_rows and not transposed and isinstance(v, (int, float, Decimal)) and v:

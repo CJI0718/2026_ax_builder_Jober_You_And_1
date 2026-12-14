@@ -119,9 +119,9 @@
     <section class="mhero tone-{{ hero.tone }}" id="hero" data-tour="hero">
       <a class="mhero-top" href="{{ url_for('mobile.month', period=hero.period) }}">
         <span class="mhero-k">{% if hero.period != '미상' %}{{ hero.year }}년 {% endif %}{{ hero.label }} 급여 · {{ hero.n }}{{ '건' if hero.repeated else '명' }} <span>직원별 보기 ›</span></span>
-        <span class="mhero-caption">{{ '확인된 실지급액' if hero.missing else '실지급 합계' }}</span>
+        <span class="mhero-caption">{{ '실지급액 부분 합계' if 0 < hero.missing < hero.n else '실지급 합계' }}</span>
         <span class="mhero-v">{{ hero.amount }}</span>
-        {% if hero.missing %}<span class="mhero-s">금액이 누락된 {{ hero.missing }}명은 합계에서 빠져 있어요.</span>{% endif %}
+        {% if hero.missing %}<span class="mhero-s">{% if hero.missing == hero.n %}{{ hero.n }}명 모두 실지급액을 확인할 수 없어요.{% else %}금액이 누락된 {{ hero.missing }}명은 합계에서 빠져 있어요.{% endif %}</span>{% endif %}
         <span class="mhero-s">{{ hero.state }}</span>
       </a>
       {% if hero.buttons or hero.link %}

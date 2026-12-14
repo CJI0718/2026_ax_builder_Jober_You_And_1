@@ -199,6 +199,9 @@
 .demo-strip b { font-size: 17px; }
 .demo-strip .btn { font-size: 14px; }
 .demo-strip .inline { flex-wrap: wrap; }
+.orig .recrow td.formula { background: var(--hold-soft); color: var(--hold); font-weight: 600; }
+.formula-note > div { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0; }
+.formula-note a { font-weight: 600; color: var(--hold); padding: 5px 0; }
 .pay-summary { border-radius: 28px; padding: 28px 36px; background: var(--lime); }
 .pay-summary.needs-review { background: var(--hr-soft); }
 .pay-summary.complete { background: var(--ok-soft); }

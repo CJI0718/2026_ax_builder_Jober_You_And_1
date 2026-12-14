@@ -11,11 +11,12 @@ if (cellNote) {
       document.querySelectorAll('.rv .current').forEach(el => el.classList.remove('current'));
       previousLink = link;
       cell.classList.add('current');
-      link.closest('tr, .att-item').classList.add('current');
+      link.closest('tr, .att-item')?.classList.add('current');
       cell.closest('.origwrap').after(cellNote);
       const origin = link.textContent + ' · ' + (cell.textContent || '빈칸');
       cellNote.querySelector('span').textContent = link.dataset.item
         ? link.dataset.item + '  |  원본 한 칸에 여러 항목이 있어요. ' + origin
+        : cell.classList.contains('formula') ? link.textContent + ' · 수식의 계산 결과가 저장되지 않았어요.'
         : cell.title + ' · ' + origin;
       cellNote.hidden = false;
       cell.scrollIntoView({block: 'center', inline: 'center'});

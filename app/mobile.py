@@ -269,10 +269,10 @@ def _cross_check(main_recs, path):
         return {"file": name, "same": None, "detail": f"{name}의 전체 인원을 읽지 못해 대조하지 못했어요."}
     pair = compare(main_recs, other)
 
-    def net(rows):
-        return sum((r.net.value for r in rows if r.net and r.net.value is not None), Decimal(0))
-
-    total, other_total = net(main_recs), net(other)
+    total, other_total = _complete_net(main_recs), _complete_net(other)
+    if total is None or other_total is None:
+        return {"file": name, "same": None,
+                "detail": f"{name} 대조 중 실지급액이 비어 있거나 중복된 행이 있어 합계를 비교하지 않았어요."}
     if pair.same and not pair.unverified:
         return {"file": name, "same": True,
                 "detail": f"함께 온 {name}의 직원 {len(main_recs)}명과 지급일, 직원별 지급·공제가 같아요. 실지급 합계 {AS.won(total)}원이에요."}
@@ -656,9 +656,18 @@ def company_recs(wp, period):
     return R._co_records(wp, period) if wp else []
 
 
+def _complete_net(rows):
+    from jober_payroll.comparison import repeated_rows
+    if not rows or any(not r.net or r.net.value is None for r in rows) or repeated_rows(rows):
+        return None
+    return sum((r.net.value for r in rows), Decimal(0))
+
+
 def _period_amount(s):
     if s["repeated"]:
         return "중복 확인 필요"
+    if not s["ok"] and not s["hold"]:
+        return "대상 없음"
     return "금액 확인" if s["missing"] else AS.won(s["net"]) + "원"
 
 
@@ -716,7 +725,12 @@ def review_period(mst, wp, period, fresh_mail=True):
                 kind="schedule", link={"href": f"/m/confirm/{period}", "label": "발송 대상 확인"})
         return
     mst.data["scheduled"].pop(period, None)
-    mst.say(f"{ml} 급여 대상 {len(ok) + len(hold)}명 중 {len(ok)}명은 확정했고, {len(hold)}명은 확인이 필요해요.")
+    if not ok and s["missing"] == len(hold):
+        mst.say(f"{ml} 실지급액이 들어 있는 원본을 먼저 확인해 주세요. 금액이 비어 있어 명세서 발송을 보류했어요.")
+    elif not ok:
+        mst.say(f"{ml} 급여 대상 {len(hold)}명 모두 확인할 내용이 있어요.")
+    else:
+        mst.say(f"{ml} 급여 대상 {len(ok) + len(hold)}명 중 {len(ok)}명은 확정했고, {len(hold)}명은 확인이 필요해요.")
     groups = _office_groups(mst, period, hold)
     if groups:
         mst.say(f"작성처에 확인할 내용은 {len(groups)}가지로 묶었어요.",
@@ -1066,7 +1080,8 @@ def hero(mst, focus=None):
     sent_n = sum(delivery.version(r) in finished for r in s["ok"])
     sent, sch = mst.data["sent"].get(p), mst.data["scheduled"].get(p)
     locked = R._locked_files(R._co_files(wp, p))
-    h = {"period": p, "year": p[:4], "label": month_label(p), "n": n, "amount": AS.won(s["net"]) + "원", "pay": pay,
+    amount = AS.won(s["net"]) + "원" if s["missing"] < n else "금액 확인 필요" if n else "대상 없음"
+    h = {"period": p, "year": p[:4], "label": month_label(p), "n": n, "amount": amount, "pay": pay,
          "wp": wp, "buttons": [], "focus": p != cur, "missing": s["missing"], "sent_n": sent_n}
     if s["repeated"]:
         h.update(tone="orange", repeated=True, amount=_period_amount(s), missing=0,
@@ -1234,11 +1249,18 @@ def is_yearend(recs, files=()):
         or any("연말정산" in (f or "") for f in files)
 
 
+def _previous_month(period):
+    if not AS.valid_period(period):
+        return None
+    first = dt.date.fromisoformat(period + "-01")
+    return (first - dt.timedelta(days=1)).isoformat()[:7]
+
+
 def detect_alerts(mst, wp, p):
     """이번 달 급여대장에서 지난달과 다른 점. 각 항목은 근거(사람·항목·금액)를 함께 단다."""
     cur = [r for _, r in company_recs(wp, p) if r.status != Status.EXCLUDED]
     ps = R._companies().get(wp, {}).get("periods", [])
-    before = [x for x in ps if x < p]
+    before = _previous_month(p)
     out = []
     files = [x["file"] for x in mst.data["mails"] if x["period"] == p]
     for x in mst.data["mails"]:
@@ -1261,9 +1283,9 @@ def detect_alerts(mst, wp, p):
             out.append({"code": f"noid:{r.employee.name}", "kind": "noid", "rid": r.record_id, "pkey": f"{r.employee.name}|",
                         "title": f"‘{r.employee.name}’ 행을 직원 명세서에 포함해야 할지 확인이 필요해요",
                         "detail": "급여대장에는 이름이 있지만 사번과 생년월일이 모두 비어 있어요."})
-    if not before:
+    if not before or before not in ps:
         return out
-    prev = [r for _, r in company_recs(wp, before[-1]) if r.status != Status.EXCLUDED]
+    prev = [r for _, r in company_recs(wp, before) if r.status != Status.EXCLUDED]
     pk = {_pkey_person(r.employee) for r in prev}
     ck = {_pkey_person(r.employee) for r in cur}
     roster = {(x["name"], x.get("birth") or "") for x in mst.profile.get("roster", [])}
@@ -1284,15 +1306,22 @@ def detect_alerts(mst, wp, p):
                         "detail": "퇴사했거나 빠진 건지 확인해 주세요."})
     fm = lambda per: {os.path.splitext(x["file"])[1].lower().lstrip(".") for x in mst.data["mails"]
                       if x["period"] == per and x["company"] == wp and x.get("file") in mst.data.get("uploads", [])}
-    f1, f0 = fm(p), fm(before[-1])
+    f1, f0 = fm(p), fm(before)
     if f1 and f0 and not (f1 & f0):
         out.append({"code": f"fmt:{'/'.join(sorted(f1))}", "title": "파일 형식이 평소와 달라요",
                     "detail": f"지난달 {'·'.join(sorted(f0)).upper()} → 이번 달 {'·'.join(sorted(f1)).upper()}. 칸 위치가 달라 잘못 읽힐 수 있어서 금액을 한 번 더 봐 주세요."})
     sd = lambda per: {x["from"] for x in mst.data["mails"] if x["period"] == per and x["company"] == wp and x.get("from")}
-    s1, s0 = sd(p), sd(before[-1])
+    s1, s0 = sd(p), sd(before)
     if s1 and s0 and not (s1 & s0):
         out.append({"code": f"from:{'/'.join(sorted(s1))}", "title": "보낸 곳이 평소와 달라요",
                     "detail": f"지난달 {', '.join(sorted(s0))} → 이번 달 {', '.join(sorted(s1))}."})
+    d1 = sorted({r.pay_date for r in cur if r.pay_date})
+    d0 = sorted({r.pay_date for r in prev if r.pay_date})
+    if len(d1) == len(d0) == 1 and d1[0][8:10] != d0[0][8:10]:
+        out.append({"code": "paydate", "title": "지급일이 바뀌었어요", "detail": f"지난달 {d0[0][8:10]}일 → 이번 달 {d1[0][8:10]}일."})
+    n1, n0 = _complete_net(cur), _complete_net(prev)
+    if n1 is None or n0 is None:
+        return out
     sn, sp = _std_sum(cur), _std_sum(prev)
     for name in sorted(set(sn) - set(sp)):
         who = [r.employee.name for r in cur for i in r.pay_items() if i.name_std == name and i.amount.value]
@@ -1310,18 +1339,12 @@ def detect_alerts(mst, wp, p):
         who = [r.employee.name for r in cur for i in r.deduction_items() if i.name_std == name and i.amount.value]
         out.append({"code": f"ded:{name}", "title": f"새 공제 항목 ‘{name}’",
                     "detail": f"지난달엔 없던 공제예요 · {', '.join(who[:3])}{' 외' if len(who) > 3 else ''} · 합계 {AS.won(dn[name])}원."})
-    net = lambda rs: sum((r.net.value for r in rs if r.net and r.net.value is not None), Decimal(0))
-    n1, n0 = net(cur), net(prev)
     pct = mst.profile.get("alert_pct", ALERT_PCT_DEFAULT)
     if n0 and abs(n1 - n0) * 100 / n0 >= pct:
         diffs = sorted(((sn.get(k, 0) - sp.get(k, 0), k) for k in set(sn) | set(sp)), key=lambda x: -abs(x[0]))
         where = [f"{k} {'+' if d > 0 else ''}{AS.won(d)}원" for d, k in diffs[:2] if d]
         out.append({"code": "net", "title": f"실지급 합계가 지난달보다 {'+' if n1 > n0 else '−'}{abs(n1 - n0) * 100 / n0:.0f}%",
                     "detail": f"{AS.won(n0)}원 → {AS.won(n1)}원 (기준 {pct}%)" + (" · 바뀐 곳: " + ", ".join(where) if where else "")})
-    d1 = sorted({r.pay_date for r in cur if r.pay_date})
-    d0 = sorted({r.pay_date for r in prev if r.pay_date})
-    if d1 and d0 and d1[0][8:10] != d0[0][8:10]:
-        out.append({"code": "paydate", "title": "지급일이 바뀌었어요", "detail": f"지난달 {d0[0][8:10]}일 → 이번 달 {d1[0][8:10]}일."})
     return out
 
 
@@ -2122,8 +2145,7 @@ def _prev_same_person(rec, wp, period):
     ps = R._companies().get(wp, {}).get("periods", [])
     if not AS.valid_period(period):
         return None, "귀속월 확인 필요"
-    first = dt.date.fromisoformat(period + "-01")
-    prev = (first - dt.timedelta(days=1)).isoformat()[:7]
+    prev = _previous_month(period)
     if prev not in ps:
         return None, "지난달 자료 없음"
     matches = [r for _, r in company_recs(wp, prev) if r.employee.name == rec.employee.name and identity(rec, r) == "same"]

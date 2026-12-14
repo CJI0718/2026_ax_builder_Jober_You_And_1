@@ -15,6 +15,7 @@
     <section class="mhero {{ 'tone-orange' if s.repeated else 'tone-lavender' if s.hold else 'tone-mint' if b and not b.dashed else 'tone-gray' }}">
       <span class="mhero-k">실지급 합계 · {{ s.ok|length + s.hold|length }}{{ '건' if s.repeated else '명' }}</span>
       <span class="mhero-v">{{ amount }}</span>
+      {% if s.missing and not s.repeated %}<span class="mhero-s">{{ s.missing }}명의 실지급액이 없어 전체 합계를 표시하지 않았어요.</span>{% endif %}
       <span class="mhero-s">{{ b.state if b else '' }}{% if s.dates %} · 지급일 {{ s.dates|join(' / ') }}{% endif %}</span>
       {% if s.hold and not s.repeated and not s.missing %}<span class="small">확인 중인 {{ s.hold|length }}명의 금액도 포함했어요.</span>{% endif %}
       {% if action %}<div class="mchips"><a class="chip dark" href="{{ action.href }}">{{ action.label }}</a></div>{% endif %}

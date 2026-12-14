@@ -1422,11 +1422,14 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
             if p.value is not None and p.value != 0:
                 rec.questions.append(f"분류 못 한 열 '{raw}' = {v} ({cell.ref.label()}) — 지급/공제 어느 쪽인지 확인 필요")
     # 수식만 있고 계산 결과가 저장되지 않은 칸 (프로그램이 만든 뒤 엑셀에서 저장한 적 없는 파일) — 빈칸으로 조용히 넘기지 않는다
-    blank = [(raw, g.uncached[(r, c)]) for c, (role, std, raw) in cols.items()
-             if role in _MONEY_ROLES and (r, c) in getattr(g, "uncached", {})]
-    if blank:
-        rec.questions.insert(0, f"수식의 계산 결과가 파일에 저장되어 있지 않은 칸: {', '.join(repr(x) for x, _ in blank)} "
-                                f"({blank[0][1]}) — 엑셀에서 열어 저장한 뒤 다시 올려 주세요")
+    for c, (role, std, raw) in cols.items():
+        if role in _MONEY_ROLES and (r, c) in g.uncached:
+            ref = g.uncached_refs.get((r, c)) or g.empty_ref(r, c)
+            rec.formula_refs.setdefault(std or raw, []).append(ref)
+    if rec.formula_refs:
+        labels = [f"{name} {ref.short()}" for name, refs in rec.formula_refs.items() for ref in refs]
+        rec.questions.insert(0, "수식의 계산 결과가 파일에 저장되어 있지 않은 칸: " + ", ".join(labels)
+                                + " — 엑셀에서 열어 저장한 뒤 다시 올려 주세요")
     # 헤더가 없는 칸의 숫자 → 빠진 지급·공제 항목일 수 있으니 확정하지 않는다
     for c, v in g.row_values(r):
         if c in cols or c == name_col:

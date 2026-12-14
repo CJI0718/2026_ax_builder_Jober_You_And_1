@@ -21,7 +21,7 @@ from werkzeug.serving import make_server
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(browser, base, shots, pt=False, story=False, history=None, backup=None, corrections=False):
+def check(browser, base, shots, pt=False, story=False, history=None, backup=None, corrections=False, formula=False):
     errors = []
     context = browser.new_context(viewport={"width": 1366, "height": 768}, locale="ko-KR")
     context.set_default_timeout(8000)
@@ -68,6 +68,46 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
 
     page.goto(base + "/")
     demo = sorted((ROOT / "data" / "demo").glob("*.csv"))
+    if formula:
+        team = ROOT / "data" / "test_ledgers_20261214" / "엔진입력_8종"
+        page.set_viewport_size({"width": 320, "height": 720})
+        page.goto(base + "/m")
+        click("직접 설정")
+        click("파일을 직접 올릴게요")
+        with page.expect_navigation(timeout=30000):
+            page.locator('.mupload input[type="file"]').set_input_files(next(team.glob("05_*.xlsx")))
+        click("시연용 연락처로 채우기")
+        click("시연용 번호로 채우기")
+        click("좋아요")
+        page.locator("#tskip0").click()
+        snap("formula-home")
+        assert page.locator("#hero .mhero-v").inner_text() == "금액 확인 필요"
+        page.locator("#hero .mhero-top").click()
+        assert "5명의 실지급액" in page.locator(".mhero").inner_text()
+        assert page.locator(".mperson-net").filter(has_text="금액 확인").count() == 5
+        snap("formula-person")
+        page.go_back()
+        card = page.locator(".moffice")
+        card.locator("summary").filter(has_text="수식 결과가 없는 칸").click()
+        example = card.locator(".source-item").filter(has_text="J6·Q6·R6")
+        snap("formula-office", target=example)
+        example.click()
+        page.locator(".formula-note a").filter(has_text="실지급액 R6").click()
+        assert "결과 없음" in page.locator(".orig .formula.current").inner_text()
+        assert "R6" in page.locator("#cell-note").inner_text()
+        snap("formula-small", target=page.locator("#cell-note"))
+        page.set_viewport_size({"width": 1366, "height": 768})
+        page.locator(".formula-note a").filter(has_text="지급총액 J6").click()
+        snap("formula-desk", target=page.locator(".formula-note"))
+        page.goto(base + "/m")
+        page.locator(".moffice").get_by_role("link", name="메일 초안 보기").click()
+        message = page.locator("#mbody").input_value()
+        assert "J6·Q6·R6" in message and "계산 결과가 저장된 파일" in message and "=SUM" not in message
+        snap("formula-message")
+        assert not history.exists() or not history.read_bytes()
+        if errors:
+            raise AssertionError(errors)
+        return
     if corrections:
         def upload(name, adjustments, moved=False):
             rows = list(csv.reader(io.StringIO(demo[0].read_text(encoding="utf-8-sig"))))
@@ -744,11 +784,12 @@ def main():
     parser.add_argument("--story", action="store_true", help="발표 문서의 순서대로 PT 모드 검사")
     parser.add_argument("--backup", action="store_true", help="실제 화면으로 오프라인 시연 HTML 만들기")
     parser.add_argument("--corrections", action="store_true", help="연속 세 번의 수정본과 오래 열린 정정 확인 화면 검사")
+    parser.add_argument("--formula", action="store_true", help="계산 결과가 없는 한영 혼용 대장과 사무소 문의 확인")
     args = parser.parse_args()
     args.story = args.story or args.backup
-    if args.story and args.corrections:
-        parser.error("정정본 시험은 발표 시연과 따로 실행하세요.")
-    args.pt = args.pt or args.story or args.corrections
+    if sum((args.story, args.corrections, args.formula)) > 1:
+        parser.error("발표 시연, 정정본, 수식 시험은 따로 실행하세요.")
+    args.pt = args.pt or args.story or args.corrections or args.formula
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -769,7 +810,7 @@ def main():
             assert history.resolve() == Path(run.SEND_LOG).resolve()
             backup = ROOT / "outputs" / "final" / "PT_오프라인_시연.html" if args.backup else None
             check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story, history, backup,
-                  corrections=args.corrections)
+                  corrections=args.corrections, formula=args.formula)
         finally:
             browser.close()
             server.shutdown()
