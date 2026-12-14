@@ -13,10 +13,14 @@ def group_key(rec):
 
 def identity(left, right):
     """같은 회사·귀속월·성명 안에서만 호출. 식별 근거가 없으면 동일인으로 단정하지 않는다."""
-    a, b = left.employee, right.employee
+    return identity_fields(left.employee, right.employee, left.period, right.period)
+
+
+def identity_fields(a, b, period, other_period=None):
+    """파일 비교와 이전 판의 직원 비교에서 같은 식별 기준을 사용한다."""
     checks = []
     if a.birth and b.birth:
-        if not valid_birth(a.birth, left.period) or not valid_birth(b.birth, right.period):
+        if not valid_birth(a.birth, period) or not valid_birth(b.birth, other_period or period):
             return "conflict"
         checks.append(a.birth == b.birth)
     if a.emp_no and b.emp_no:

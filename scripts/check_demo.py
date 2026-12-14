@@ -4,6 +4,8 @@ Playwright에 이미 설치된 Chrome 또는 Edge를 사용한다. 메일·모�
 임시 저장소와 임의 포트를 사용한다. --shots outputs/final/screens 로 화면을 보관한다.
 """
 import argparse
+import csv
+import io
 import logging
 import os
 import re
@@ -19,7 +21,7 @@ from werkzeug.serving import make_server
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(browser, base, shots, pt=False, story=False, history=None, backup=None):
+def check(browser, base, shots, pt=False, story=False, history=None, backup=None, corrections=False):
     errors = []
     context = browser.new_context(viewport={"width": 1366, "height": 768}, locale="ko-KR")
     context.set_default_timeout(8000)
@@ -66,6 +68,60 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
 
     page.goto(base + "/")
     demo = sorted((ROOT / "data" / "demo").glob("*.csv"))
+    if corrections:
+        def upload(name, adjustments, moved=False):
+            rows = list(csv.reader(io.StringIO(demo[0].read_text(encoding="utf-8-sig"))))
+            for i, delta in adjustments:
+                for column in ("식대", "세전 급여", "세후 지급액"):
+                    col = rows[1].index(column)
+                    for row in (rows[2+i], rows[-1]):
+                        row[col] = f"{int(row[col].replace(',', '')) + delta:,}"
+            if moved:
+                rows[0][0] = rows[0][0].replace("2026-07-25", "2026-07-24")
+                rows[2:-1] = reversed(rows[2:-1])
+            buf = io.StringIO()
+            csv.writer(buf).writerows(rows)
+            page.locator(".mmenu > summary").click()
+            with page.expect_navigation():
+                page.locator('.mmenu input[name="file"]').set_input_files({
+                    "name": name + ".csv", "mimeType": "text/csv", "buffer": buf.getvalue().encode("utf-8-sig")})
+
+        page.set_viewport_size({"width": 320, "height": 720})
+        page.goto(base + "/m")
+        click("데모카페로 바로 체험하기")
+        page.locator("#hero").get_by_text("발송 대상 확인").click()
+        click("지금 보내기")
+        assert len(history.read_bytes().splitlines()) == 5
+        upload("첫 수정", [(0, 10000)])
+        old = context.new_page()
+        old.goto(base + "/m/confirm/2026-07")
+        assert old.locator(".mconf-r").count() == 1
+        upload("두 번째 수정", [(0, 10000), (1, 5000)])
+        old.get_by_role("button", name="정정본 보내기").click()
+        assert "이전 화면" in old.locator('[role="alert"]').inner_text()
+        assert len(history.read_bytes().splitlines()) == 5
+        old.close()
+        page.locator("#hero").get_by_text("정정본 보낼 사람 확인").click()
+        assert page.locator(".mconf-r").count() == 2
+        assert "직전 파일과 같지만" in page.locator(".mconf").inner_text()
+        snap("two-corrections")
+        page.locator(".mback").click()
+        upload("지급일 수정", [(0, 10000), (1, 5000)], moved=True)
+        page.locator('a[href="/m/diff/2026-07"]').first.click()
+        assert "2026-07-24" in page.locator("body").inner_text()
+        snap("pay-date")
+        page.locator(".mback").click()
+        page.locator("#hero").get_by_text("정정본 보낼 사람 확인").click()
+        assert page.locator(".mconf-r").count() == 5
+        snap("reordered-pay-date")
+        click("정정본 보내기")
+        assert len(history.read_bytes().splitlines()) == 10
+        assert "5명 발송 완료" in page.locator("#hero").inner_text()
+        assert page.locator(".mtodo.rev").count() == 0
+        snap("corrected")
+        if errors:
+            raise AssertionError(errors)
+        return
     if story:
         # docs/28의 발표 순서. 메뉴·링크로 이동하고 업무 시작 탭을 유지한다.
         snap("start", "사업주는 휴대폰에서 이번 달 급여를 확인합니다.", page.locator(".owner-link"), "모바일 급여 비서")
@@ -653,9 +709,12 @@ def main():
     parser.add_argument("--pt", action="store_true", help="PT 전용 실행기와 가상 거래처까지 확인")
     parser.add_argument("--story", action="store_true", help="발표 문서의 순서대로 PT 모드 검사")
     parser.add_argument("--backup", action="store_true", help="실제 화면으로 오프라인 시연 HTML 만들기")
+    parser.add_argument("--corrections", action="store_true", help="연속 세 번의 수정본과 오래 열린 정정 확인 화면 검사")
     args = parser.parse_args()
     args.story = args.story or args.backup
-    args.pt = args.pt or args.story
+    if args.story and args.corrections:
+        parser.error("정정본 시험은 발표 시연과 따로 실행하세요.")
+    args.pt = args.pt or args.story or args.corrections
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -675,7 +734,8 @@ def main():
             history = Path(tmp) / "send_log.jsonl"
             assert history.resolve() == Path(run.SEND_LOG).resolve()
             backup = ROOT / "outputs" / "final" / "PT_오프라인_시연.html" if args.backup else None
-            check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story, history, backup)
+            check(browser, f"http://127.0.0.1:{server.server_port}", args.shots, args.pt, args.story, history, backup,
+                  corrections=args.corrections)
         finally:
             browser.close()
             server.shutdown()

@@ -13,7 +13,7 @@
   <main class="mhome">
     {% if request.args.get('changed') %}<p role="alert" class="mnote merr">이전 화면에서 누른 요청은 처리하지 않았어요. 현재 대상과 금액, 보낼 시각을 다시 확인해 주세요.</p>{% endif %}
     {% if corr %}
-    <div class="mnote">이미 보낸 {{ month }} 명세서 중 수정본에서 바뀐 {{ people|length }}명만 정정본을 보내요. 바뀌지 않은 직원에게는 다시 보내지 않아요.</div>
+    <div class="mnote">{{ month }} 정정본 중 발송이 남은 직원은 {{ pending_n }}명이에요. 아래 변경 내역은 직전 파일과 비교한 결과예요.</div>
     {% else %}
     <section class="mhero {{ 'tone-orange' if reason else 'tone-lime' }}">
       {% if can and pending_n < people|length %}
@@ -33,11 +33,13 @@
     <div class="mconf">
       {% for p in people %}
       <div class="mconf-r{{ ' sent-receipt' if p.sent else '' }}">
-        <b>{{ p.r.employee.name }}</b>
+        <b>{{ p.r.employee.name }}{% if p.r.employee.emp_no %} <span class="small muted">{{ p.r.employee.emp_no }}</span>{% endif %}</b>
         <span>{{ p.net }}원</span>
         <span class="small {{ '' if p.phone else 'warn' }}">{{ '번호 ✓ ' ~ p.phone if p.phone else '번호 확인 필요' }}</span>
         <span class="small muted">{% if repeated(p.r) %}중복 확인{% elif not p.ok %}확인 필요{% elif p.sent %}{{ p.sent.kind or '명세서' }} 보냄 {{ p.sent.at[5:10] }}{% elif history_issue %}발송 보류{% else %}보낼 예정{% endif %}</span>
         {% for c in p.changed %}<span class="small mconf-ch">{{ c.label }} {{ won(c.old) }} → {{ won(c.new) }}</span>{% endfor %}
+        {% for c in p.detail %}<span class="small mconf-ch">{{ c.label }} {{ c.old }} → {{ c.new }}</span>{% endfor %}
+        {% if corr and not p.sent and not p.changed and not p.detail %}<span class="small mconf-ch">직전 파일과 같지만 현재 명세서가 발송 이력에 없어요.</span>{% endif %}
       </div>
       {% endfor %}
     </div>

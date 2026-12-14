@@ -32,6 +32,7 @@ from jober_payroll.schema import Status
 import gmailconn as GC
 import mailconn as MC
 import monthly_inquiry as MI
+import revision_match as RM
 from worklist import pdf_issue
 
 bp = Blueprint("mobile", __name__)
@@ -475,29 +476,12 @@ def _vals(rec):
 def snapshot(wp, period, key):
     res = R.STATE["results"].get(key)
     out = {}
-    for r in (res.records if res else []):
-        if r.workplace != wp or R._pkey(r) != period:
-            continue
-        k = "|".join(_pkey_person(r.employee))
+    current = (r for r in (res.records if res else []) if r.workplace == wp and R._pkey(r) == period)
+    for k, r in RM.index(current).items():
         out[k] = {"name": r.employee.name, "birth": r.employee.birth or "", "identity": list(r.employee.key(wp)),
-                  "vals": _vals(r), "status": r.status.value,
+                  "vals": _vals(r), "status": r.status.value, "details": RM.details(r),
                   "slice": row_slice(r, key), "file": r.file, "rid": r.record_id}
     return out
-
-
-def _soft_pairs(old, new):
-    """생년월일·사번이 한쪽 판에만 있어 키가 어긋난 사람: 그 이름이 양쪽 '안 맞은 행'에 딱 한 명씩일 때만 짝으로 본다.
-    이름만으로 맞춘 것이라 확정이 아니라 '같은 사람인지 확인' 표시를 단다 (명세서는 엔진 보류가 그대로 막음)."""
-    lo = [k for k in old if k not in new]
-    ln = [k for k in new if k not in old]
-    pairs = {}
-    for kn in ln:
-        nm, idn = kn.split("|", 1)
-        cand_o = [k for k in lo if k.split("|", 1)[0] == nm]
-        cand_n = [k for k in ln if k.split("|", 1)[0] == nm]
-        if len(cand_o) == 1 and len(cand_n) == 1 and (not idn or not cand_o[0].split("|", 1)[1]):
-            pairs[cand_o[0]] = kn
-    return pairs
 
 
 def _person_table(ov, nv):
@@ -515,18 +499,15 @@ def _person_table(ov, nv):
 def compare_versions(mst, wp, period, old, old_file, new_file):
     """이전 판(old 스냅숏)과 지금 판을 사람(이름+생년월일/사번)으로 맞춰 비교한다. 행 순서·열 순서·파일 형식은 보지 않는다
     (항목은 표준 이름으로, 금액은 엔진이 원본 칸에서 읽은 값으로 비교)."""
-    new = {}
-    for _, r in company_recs(wp, period):
-        new["|".join(_pkey_person(r.employee))] = r
-    soft = _soft_pairs(old, new)
-    if soft:                                   # 한쪽에만 생년월일이 있는 사람: 수정본 키로 옮겨 같은 사람으로 비교 (표시는 '확인 필요')
-        old = {soft.get(k, k): (dict(v, soft=True) if k in soft else v) for k, v in old.items()}
+    new = RM.index(r for _, r in company_recs(wp, period) if r.file == new_file)
+    old, soft = RM.align(old, new, wp, period)
     removed = [dict(v, key=k) for k, v in old.items() if k not in new]
     added = [{"key": k, "name": r.employee.name, "rid": r.record_id} for k, r in new.items() if k not in old]
-    changed = []
+    changed, detail_changes = [], []
     for k, r in new.items():
         if k not in old:
             continue
+        detail_changes.extend(RM.changes(k, old, r))
         nv, ov = _vals(r), old[k]["vals"]
         for lab in sorted(set(nv) | set(ov)):
             a, b = ov.get(lab, [None, ""])[0], nv.get(lab, [None, ""])[0]
@@ -551,7 +532,12 @@ def compare_versions(mst, wp, period, old, old_file, new_file):
     for ak, a in list(mst.data.get("asked", {}).items()):
         if a["period"] != period:
             continue
-        pk = f"{a['name']}|{a['birth']}"
+        pk = next((k for k, row in old.items()
+                   if row["name"] == a["name"] and row["identity"][2:] == [a.get("birth") or "", a.get("emp_no") or ""]),
+                  f"{a['name']}|{a.get('birth') or a.get('emp_no') or ''}")
+        if pk in soft:
+            asked_res.append(f"{a['name']} 님은 식별 정보가 부족해 문의 답변을 연결하지 않았어요.")
+            continue
         asked_keys.add(pk)
         r = new.get(pk)
         if r is None:
@@ -598,12 +584,13 @@ def compare_versions(mst, wp, period, old, old_file, new_file):
         mst.say(f"{month_label(period)} 수정본이 와서 예약해 둔 발송을 풀었어요. 바뀐 내용을 보고 다시 눌러 주세요.")
     sent_aff = []
     if period in mst.data["sent"]:
-        sent_aff = sorted({c["key"] for c in changed} | {a["key"] for a in added})
+        sent_aff = RM.targets(new, old, delivery.completed(R.read_log()))
+        mst.data.get("corrections", {}).pop(period, None)
         if sent_aff:
-            mst.data.setdefault("corrections", {})[period] = [f"{period}|{k}" for k in sent_aff]
+            mst.data.setdefault("corrections", {})[period] = [_vkey(period, new[k].employee) for k in sent_aff]
     if soft:
-        asked_res.append(f"수정본에 생년월일·사번이 없는 직원 {len(soft)}명은 이름으로만 맞춰 비교했어요 "
-                         f"({', '.join(sorted(k.split('|')[0] for k in soft.values()))}) — 같은 사람인지 확인해 주세요.")
+        asked_res.append(f"식별 정보가 부족한 직원 {len(soft)}명은 이름으로만 맞춰 비교했어요 "
+                         f"({', '.join(sorted(new[k].employee.name for k in soft))}) — 같은 사람인지 확인해 주세요.")
     people = {}                                # 바뀐 사람(이의제기 포함)마다 이전 판 ↔ 수정본 전체 항목표
     for k in sorted({c["key"] for c in changed}):
         people[k] = {"name": new[k].employee.name, "rid": new[k].record_id, "soft": bool(old[k].get("soft")),
@@ -611,7 +598,7 @@ def compare_versions(mst, wp, period, old, old_file, new_file):
     rev = {"at": AS._now(), "wp": wp, "period": period, "old_file": old_file, "new_file": new_file, "removed": removed, "added": added,
            "sources": {r.record_id: r.file_sha for r in new.values() if r.file == new_file},
            "changed": changed, "asked": asked_res, "disputed": disputed, "unasked": unasked, "unasked_add": unasked_add, "unasked_rm": unasked_rm,
-           "sent_affected": sent_aff, "people": people, "soft": sorted(soft.values()),
+           "sent_affected": sent_aff, "people": people, "soft": sorted(soft), "detail_changes": detail_changes,
            "formats": [os.path.splitext(old_file)[1].lower().lstrip("."), os.path.splitext(new_file)[1].lower().lstrip(".")]}
     mst.data.setdefault("revisions", {}).setdefault(period, []).append(rev)
     R.STORE.log({"event": "수정본 비교", "by": "모바일 비서", "workplace": wp, "period": period, "old_file": old_file,
@@ -620,6 +607,13 @@ def compare_versions(mst, wp, period, old, old_file, new_file):
 
 
 def revision_card(mst, rev):
+    records = mst.data.get("revisions", {}).get(rev["period"], [])
+    by_message = {r["card_id"]: i for i, r in enumerate(records, 1) if r.get("card_id")}
+    for message in mst.data["messages"]:
+        index = by_message.get(message["id"])
+        if index and index < len(records):
+            message["used"] = True
+            message["link"]["href"] = f"/m/diff/{rev['period']}?v={index}"
     ml = month_label(rev["period"])
     lines = [f"{ml} 수정본이 왔어요."] + rev["asked"]
     labs = sorted({c["label"] for c in rev["unasked"] if c["label"] not in ("지급 계", "공제 계", "실지급액")})
@@ -634,13 +628,17 @@ def revision_card(mst, rev):
         lines.append(f"{x['name']} 님 행이 수정본에서 빠졌어요.")
     for x in rev["unasked_add"]:
         lines.append(f"수정본에 {x['name']} 님 행이 새로 생겼어요.")
-    if not (rev["asked"] or rev["unasked"] or rev["unasked_rm"] or rev["unasked_add"]):
+    if rev.get("detail_changes"):
+        fields = set(x["label"] for x in rev["detail_changes"])
+        lines.append("명세서에서 바뀐 내용이 있어요. " + ", ".join(sorted(fields)))
+    if not (rev["asked"] or rev["unasked"] or rev["unasked_rm"] or rev["unasked_add"] or rev.get("detail_changes")):
         lines.append("이전 판과 금액·직원이 모두 같아요.")
     if rev["sent_affected"]:
-        lines.append(f"이미 보낸 명세서 중 {len(rev['sent_affected'])}명이 바뀌어서 정정본을 준비해 뒀어요.")
+        lines.append(f"수정본을 받을 때 발송 이력과 대조해 {len(rev['sent_affected'])}명의 정정본을 준비했어요.")
     btn = f"바뀐 {labs[0]}와 원본 보기" if len(labs) == 1 else "바뀐 내용과 원본 보기"
-    mst.say("\n".join(lines), [chip("확인했어요", "revision_ok", period=rev["period"])], kind="revision",
-            link={"href": f"/m/diff/{rev['period']}", "label": btn})
+    message = mst.say("\n".join(lines), [chip("확인했어요", "revision_ok", period=rev["period"])], kind="revision",
+                      link={"href": f"/m/diff/{rev['period']}", "label": btn})
+    rev["card_id"] = message["id"]
 
 
 def row_slice(rec, key=None, marks=()):
@@ -858,6 +856,8 @@ def chip(label, action, dark=False, **args):
 
 
 def _vkey(period, e):
+    if e.birth and e.emp_no:
+        return f"{period}|{e.name}|{e.birth}|{e.emp_no}"
     return f"{period}|{e.name}|{e.birth or e.emp_no or ''}"
 
 
@@ -1152,6 +1152,16 @@ def _merged_live(mst, al):
 
 
 def _live_q(mst, x):
+    if x.get("kind") == "revision":
+        period = _msg_period(x)
+        history = mst.data.get("revisions", {}).get(period) or []
+        if not history:
+            return False
+        last = history[-1]
+        if last.get("card_id", x["id"]) != x["id"]:
+            return False
+        return bool(last.get("added") or last.get("removed") or last.get("soft") or not last.get("sent_affected")
+                    or mst.data.get("corrections", {}).get(period))
     if x.get("kind") == "lock":
         args = x["chips"][0].get("args", {})
         key, wp, period = args.get("key"), args.get("wp"), args.get("period")
@@ -2411,12 +2421,16 @@ def diff(period):
     R._ensure()
     mst = M()
     revs = mst.data.get("revisions", {}).get(period) or abort(404)
-    rev = revs[-1]
+    v = request.args.get("v", str(len(revs)))
+    if not re.fullmatch(r"[1-9][0-9]{0,6}", v) or int(v) > len(revs):
+        abort(404)
+    rev = revs[int(v) - 1]
     wp = mst.profile.get("company")
     if not wp or (rev.get("wp") and rev["wp"] != wp):
         abort(404)
     current = {r.record_id for _, r in company_recs(wp, period)
-               if r.file == rev["new_file"] and r.file_sha and rev.get("sources", {}).get(r.record_id) == r.file_sha}
+               if r.file == rev["new_file"] and r.file_sha and rev.get("sources", {}).get(r.record_id) == r.file_sha
+               and int(v) == len(revs)}
 
     def sl(rid, labs):
         rec = R.STATE["index"][rid][1]
@@ -2429,6 +2443,7 @@ def diff(period):
                 (drows if kind == "d" else rows)[rid] = sl(rid, {c["label"] for c in rev["changed"] if c["rid"] == rid})
     people = rev.get("people") or {}
     return render_template("mobile_diff.html", rev=rev, rows=rows, drows=drows, people=people, current=current, month=month_label(period),
+                           historic=int(v) != len(revs), pending=mst.data.get("corrections", {}).get(period) if current else None,
                            title=f"{month_label(period)} 수정본 비교",
                            won=lambda v: AS.won(Decimal(v)) if v not in (None, "") else "없음")
 
@@ -2504,10 +2519,12 @@ def confirm(period):
         vk = _vkey(period, r.employee)
         if corr and vk not in corr:
             continue
-        ch = [c for c in (rev or {}).get("changed", []) if c["key"] == "|".join(_pkey_person(r.employee))] if corr else []
+        def differences(field):
+            return [c for c in (rev or {}).get(field, []) if c.get("rid") == r.record_id] if corr else []
         people.append({"r": r, "net": AS.won(r.net.value) if r.net and r.net.value is not None else "—",
                        "phone": delivery.roster_phone(r, mst.profile["roster"]), "ok": r.status == Status.CONFIRMED,
-                       "sent": done.get(delivery.version(r)), "changed": ch})
+                       "sent": done.get(delivery.version(r)), "changed": differences("changed"),
+                       "detail": differences("detail_changes")})
     rules = sorted({d.split(":", 1)[1].strip() for r in recs for d in r.delegated})
     files = sorted({r.file for r in recs})
     pending_net = sum((r.net.value for r in pending if r.net and r.net.value is not None), Decimal(0))
@@ -2896,7 +2913,8 @@ def handle(mst, a, g):
             return
         to, _ = OF.recipient(R.STORE, rec.workplace, R.STATE["results"][key].origin)
         mst.data.setdefault("asked", {})[ticket] = {
-            "period": R._pkey(rec), "name": rec.employee.name, "birth": rec.employee.birth or "", "q": q,
+            "period": R._pkey(rec), "name": rec.employee.name, "birth": rec.employee.birth or "",
+            "emp_no": rec.employee.emp_no or "", "q": q,
             "raw": g.get("raw") or "", "at": AS._now(), "to": to["name"] if to else "", "file": rec.file}
         for x in mst.data.get("alerts", {}).get(R._pkey(rec), {}).get("items", []):
             if x.get("merged") == rid and x["state"] == "new":
