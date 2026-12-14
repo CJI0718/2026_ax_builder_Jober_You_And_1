@@ -578,6 +578,9 @@ def _coldef(raw, group):
 def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozenset()):
     cols, start, layout, cont = _columns(g, h)
     name_col = next((c for c, d in cols.items() if d[1] == "성명"), None)
+    names = [c for c, d in cols.items() if d[1] == "성명" or H.lookup(d[2]) == (H.ID, "성명")]
+    if name_col is None and names:
+        name_col = names[0]
     name_by_content = None
     if name_col is None and not g.transposed:
         name_col = _name_col_by_content(g, h)
@@ -662,6 +665,8 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
                 continue
             rec = _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
                                 workplace, wp_src, period, period_src, period_assumed, pay_date, pay_src, year)
+            if len(names) > 1 and len({str(g.get(r, c)).strip() for c in names if g.get(r, c)}) > 1:
+                rec.questions.append("직원 성명 후보가 여러 열에 서로 다르게 적혀 있음 — 급여 대상자 열을 확인하고 원본 수정 필요")
             if provisional:
                 rec.questions.append(f"원본 각주가 임시값이라고 밝힘: '{provisional[0][:40]}'")
             out.append((r, rec))

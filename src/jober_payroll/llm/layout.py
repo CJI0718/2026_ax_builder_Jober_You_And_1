@@ -114,6 +114,7 @@ def validate(spec: dict, views: dict) -> list[str]:
     if not fields or not isinstance(fields, list):
         return errs + ["fields: 비어 있지 않은 칸 목록이 필요"]
     names = 0
+    occupied = {}
     for i, f in enumerate(fields):
         if not isinstance(f, dict):
             errs.append(f"fields[{i}]: 객체여야 함"); continue
@@ -129,6 +130,14 @@ def validate(spec: dict, views: dict) -> list[str]:
             errs.append(f"fields[{i}]: dr은 0~block_height-1")
         if type(f.get("c")) is not int or f["c"] < 1:
             errs.append(f"fields[{i}]: c는 1 이상 열 번호")
+        elif all(vid in views and f["c"] > views[vid].ncols for vid in vs):
+            errs.append(f"fields[{i}]: 모든 보기에서 표 범위를 벗어난 열")
+        elif role in MONEY and type(f.get("dr")) is int:
+            key, part = (f["dr"], f["c"]), f.get("part")
+            seen = occupied.setdefault(key, [])
+            if seen and (part is None or None in seen or part in seen):
+                errs.append(f"fields[{i}]: 같은 원본 칸의 금액을 두 번 사용함. 한 칸에 금액이 여럿이면 part를 구분")
+            seen.append(part)
         std = f.get("std")
         if std is not None and not isinstance(std, str):
             errs.append(f"fields[{i}]: std는 표준명 또는 null")
@@ -143,6 +152,21 @@ def validate(spec: dict, views: dict) -> list[str]:
             errs.append(f"fields[{i}]: id 열의 std는 {sorted(ID_STD)} 중 하나")
         if role == "id" and std == "성명":
             names += 1
+            if H.other_person(f.get("label")):
+                errs.append(f"fields[{i}]: 검토자·예금주 등 다른 사람을 직원으로 지정할 수 없음")
+            top = spec.get("first_data_row")
+            if type(top) is int and h == 1 and top > 1 and type(f.get("c")) is int and not sr:
+                for vid in vs:
+                    g = views.get(vid)
+                    if not g or g.kind not in ("xlsx", "xls", "csv"):
+                        continue
+                    if H.other_person(g.get(top - 1, f["c"])):
+                        errs.append(f"fields[{i}]: 원본 {top - 1}행 {f['c']}열은 직원이 아닌 다른 사람의 열")
+                    actual = [c for c, label in g.row_values(top - 1) if H.lookup(label) == (H.ID, "성명")]
+                    if actual and f["c"] not in actual:
+                        errs.append(f"fields[{i}]: 원본의 성명 열 {actual}과 맞지 않음")
+                    elif len(actual) > 1:
+                        errs.append(f"fields[{i}]: 원본의 직원 성명 열이 여러 개임")
         lab = str(f.get("label") or "").strip()
         if not lab:
             errs.append(f"fields[{i}]: label(원본 헤더 글자)이 필요")
@@ -370,6 +394,26 @@ def _ctx_ref(g, text):
     return SourceRef(g.file, sheet=g.sheet, raw_text=str(text)[:80])
 
 
+def _unverified_codes(g, spec):
+    """모델이 적은 label과 무관하게 실제 헤더 행에서 범례가 없는 지급·공제 코드를 찾는다."""
+    top = spec.get("first_data_row")
+    if (g.kind not in ("xlsx", "csv", "xls") or spec["block_height"] != 1
+            or spec.get("start_rows") or not top or top < 2):
+        return []
+    codes = []
+    for f in spec["fields"]:
+        if f["role"] not in ("pay", "ded"):
+            continue
+        raw = str(g.get(top - 1, f["c"]) or "").strip()
+        if re.fullmatch(r"[a-zA-Z]+[\w.-]*\d[\w.-]*", raw) and not H.lookup(raw):
+            codes.append(raw)
+    if not codes:
+        return []
+    from ..patterns import legend
+    meanings = legend(g)
+    return [code for code in codes if code not in meanings]
+
+
 def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
     """배치표를 적용해 레코드를 만든다 (판정 전). 형식 오류면 SpecError."""
     errs = validate(spec, views)
@@ -384,8 +428,14 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
             if errs:
                 raise SpecError("; ".join(errs))
     spec = {**spec, "fields": [dict(f) for f in spec["fields"]]}
+    # 세로 명세서는 AI가 '지급 합계' 라벨과 오른쪽 숫자를 모두 총액으로 보는 경우가 있다.
+    # 원본의 반복 라벨을 대조한 뒤에도 총액 후보가 둘 이상 남으면 어느 쪽도 임의로 채택하지 않는다.
+    for role, label in TOTAL_STD.items():
+        if sum(f["role"] == role for f in spec["fields"]) > 1:
+            raise SpecError(f"{label}은 한 칸만 선택")
     _unique_labels(spec["fields"])
     out = Applied()
+    codes = {v: _unverified_codes(views[v], spec) if not rule else [] for v in spec["views"]}
     with header_overrides(_overrides(spec["fields"])):
         for vid in spec["views"]:
             flat = flatten(views[vid], spec, vid)
@@ -408,6 +458,9 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
                     rec.questions.append(f"금액이 있는데 직원으로 읽지 않은 줄이 있음 ({', '.join(map(str, seen[:5]))}행) — 빠진 직원인지 확인")
                 if proof:
                     rec.notes.append(proof)
+                if codes[vid]:
+                    rec.questions.append("원본 코드에 항목명 범례가 없음 (" + ", ".join(codes[vid][:8])
+                                         + ") — 합계가 일치해도 코드별 지급·공제 항목명을 작성처와 대조 필요")
                 if not rule:
                     rec.notes.append(f"LLM 배치표로 읽음 (보기 {vid}, 블록 {spec['block_height']}행) — 금액은 원본 셀 그대로")
                 rec.layout = rule or f"LLM배치 {rec.layout}"

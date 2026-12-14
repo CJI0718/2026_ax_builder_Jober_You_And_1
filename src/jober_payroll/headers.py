@@ -118,11 +118,27 @@ from .std_items import ORDINARY_ALLOWANCES as FIXED_ALLOWANCES  # noqa: E402
 _OVERRIDE: dict[str, tuple[str, str]] = {}
 
 
+def other_person(text) -> bool:
+    """급여 표에 직원과 함께 표시되는 결재자·계좌 소유자 등은 성명 추론 후보에서도 제외한다."""
+    if not isinstance(text, str):
+        return False
+    if len(text) > 80:
+        return False
+    raw = re.sub(r"[\s·:：_()（）./\u200b\u2060\ufeff-]", "", text).lower()
+    if re.fullmatch(r"(?:성명|이름|성함)?(?:검토자?|검토책임자|결재자?|승인자?|작성자?|담당자?|확인자|"
+                    r"관리자|피부양자|부양가족|보호자|대표자?|사업주|예금주|계좌주|수취인|팀장)(?:한글)?(?:성명|이름|성함|명)?", raw):
+        return True
+    return raw in {"reviewer", "reviewername", "approver", "approvername", "managername",
+                   "accountowner", "accountholder", "accountholdername", "supervisorname"}
+
+
 def lookup(text) -> tuple[str, str] | None:
     if _OVERRIDE:
         hit = _OVERRIDE.get(str(text or "").strip())
         if hit:
             return hit
+    if isinstance(text, str) and "(" in text and other_person(text):
+        return INFO, "참고인"
     hit = _SYN.get(norm(text))
     return hit if hit else rule_lookup(text)
 
@@ -150,14 +166,14 @@ def how(text) -> str | None:
 _KO_PREFIX = ("근로", "당월", "월", "개인")
 _KO_SUFFIX = ("료", "금")
 _NAME_WORDS = ("성명", "이름", "성함")
-_NAME_PERSON = ("근로자", "직원", "사원", "종업원", "피고용인", "수급자")
+_NAME_PERSON = ("근로자", "직원", "사원", "종업원", "피고용인", "수급자", "근무자", "급여대상자", "종사자")
 
 
 def _ko_rule(s: str):
     # 성명: '근로자명', '직원', '사원 성명', '직원 이름'
     if len(s) <= 8 and any(w in s for w in _NAME_WORDS) and not any(x in s for x in ("부서", "회사", "사업장", "상호")):
         return (ID, "성명")
-    if s in _NAME_PERSON or (s.endswith("명") and s[:-1] in _NAME_PERSON):
+    if s in _NAME_PERSON or (s.endswith("명") and s[:-1].removesuffix("한글") in _NAME_PERSON):
         return (ID, "성명")
     # 합계류 (두 낱말)
     if re.fullmatch(r"(세전|총)(급여|지급액|임금|지급금액)|(지급|급여|임금)(액)?(계|합계|합계액|총액|총계)", s):
@@ -219,6 +235,8 @@ def rule_lookup(text) -> tuple[str, str] | None:
     raw = str(text or "")
     if not raw.strip() or len(raw) > 40:
         return None
+    if other_person(raw):
+        return INFO, "참고인"
     if re.search(r"[가-힣]", raw):
         return _ko_rule(norm(raw))
     words = _en_words(raw)

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 from . import headers as H
@@ -174,6 +175,35 @@ def identify(g, vid):
     return _codes(g, vid) or _cards(g, vid)
 
 
+def _printed_headers(g, spec):
+    """검산으로는 구분할 수 없는 지급끼리·공제끼리의 뒤바뀜을 원본 헤더로 대조한다."""
+    first = spec.get("first_data_row")
+    if spec.get("start_rows") or spec["block_height"] != 1 or not first or first <= 1:
+        return spec, None
+    raw = {c: v for c, v in g.row_values(first - 1) if isinstance(v, str)}
+    known = {c: H.lookup(v) for c, v in raw.items()}
+    # 실제 제목 행이 명확한 가로표에만 적용한다. 방향이 다른 열·중복 항목은 임의로 고치지 않는다.
+    headers = {f["role"] for f in spec["fields"] if f["role"] in _TOTALS
+               and known.get(f["c"]) and known[f["c"]][0] == f["role"]}
+    if len(headers) < 2:
+        return spec, None
+    occurrences = Counter(known.values())
+    fields, changes = [], []
+    for f in spec["fields"]:
+        c, role = f["c"], f["role"]
+        actual = known.get(c)
+        if (role in (H.PAY, H.DED) and actual and actual[0] == role and occurrences[actual] == 1
+                and H.how(raw[c]) == "사전" and H.norm(raw[c]) == H.norm(actual[1])
+                and not any(mark in raw[c] for mark in ("(", ")", "정산", "소급", "누계"))
+                and (f.get("std") != actual[1] or f["label"] != raw[c])):
+            changes.append(f"{c}열 {actual[1]}")
+            f = {**f, "label": raw[c], "std": actual[1]}
+        fields.append(f)
+    if not changes:
+        return spec, None
+    return {**spec, "fields": fields}, f"원본 '{g.sheet}' {first - 1}행에서 확인한 항목명 · " + ", ".join(changes)
+
+
 def refine(spec, views):
     """구조가 일치할 때 표 자체에서 찾은 뜻과 카드 시작 행으로 모델의 누락을 보완한다."""
     if len(spec["views"]) != 1:
@@ -188,7 +218,7 @@ def refine(spec, views):
         return spec, None
     pat = identify(g, vid)
     if not pat or pat.starts[0] != spec.get("first_data_row"):
-        return spec, None
+        return _printed_headers(g, spec)
     actual = next(f for f in pat.spec["fields"] if f.get("std") == "성명")
     if proposal["c"] != actual["c"]:
         return spec, None
