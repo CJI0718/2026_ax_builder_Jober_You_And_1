@@ -52,6 +52,21 @@ if (search) {
   search.addEventListener('input', update);
   update();
 }
+document.querySelectorAll('form[data-save]').forEach(form => {
+  const button = form.querySelector('button');
+  const label = button.textContent;
+  form.addEventListener('submit', event => {
+    if (button.disabled) return event.preventDefault();
+    form.setAttribute('aria-busy', 'true');
+    button.disabled = true;
+    button.textContent = '명세서와 엑셀을 묶는 중…';
+  });
+  window.addEventListener('pageshow', () => {
+    form.removeAttribute('aria-busy');
+    button.disabled = false;
+    button.textContent = label;
+  });
+});
 const upload = document.querySelector('[data-upload]');
 if (upload) {
   const input = upload.elements.file;

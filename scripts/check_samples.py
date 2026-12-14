@@ -6,14 +6,57 @@ python scripts/check_samples.py
 from __future__ import annotations
 
 from collections import Counter
-from pathlib import Path
+from io import BytesIO
+import json
+from pathlib import Path, PurePosixPath
 import tempfile
 from time import perf_counter
 from urllib.parse import quote
+from zipfile import ZipFile
 
+import openpyxl
 import pymupdf
 
 from pt import prepare, require
+
+
+def check_archive(c, index):
+    save = c.post("/save")
+    require(save.status_code == 303 and c.get(save.location).status_code == 200, "저장 결과 보기")
+    response = c.get(save.location + "/download")
+    require(response.status_code == 200 and response.mimetype == "application/zip", "급여 ZIP 다운로드")
+    with ZipFile(BytesIO(response.data)) as z:
+        names = z.namelist()
+        require(z.testzip() is None and len({x.casefold() for x in names}) == len(names), "압축 무결성과 파일명")
+        seen, expected = set(), set()
+        for name in (x for x in names if x.endswith(".json")):
+            report = json.loads(z.read(name))
+            path = PurePosixPath(name)
+            xlsx = path.with_suffix(".xlsx").as_posix()
+            expected.update([name, xlsx])
+            book = openpyxl.load_workbook(BytesIO(z.read(xlsx)), read_only=True)
+            try:
+                rows = list(book["요약"].values)[1:]
+                require(len(rows) == len(report["records"]), "엑셀과 JSON 행 수")
+                for row, r in zip(rows, report["records"]):
+                    rid = r["record_id"]
+                    require(rid not in seen and rid in index, "저장본 직원 ID")
+                    seen.add(rid)
+                    rec = index[rid][1]
+                    require(row[0] == rec.status.value and row[2] == rec.employee.name, "상태·이름")
+                    require(report["workplace"] == rec.workplace and row[7] == rec.period, "회사와 귀속월")
+                    require(row[11] == (rec.net.value if rec.net else None), "실지급액")
+                    ref = r["statement_file"]
+                    require((row[14] or None) == ref, "엑셀과 JSON의 PDF 참조 일치")
+                    require(bool(ref) == (r["status"] == "확정"), "명세서 발급 대상")
+                    if ref:
+                        pdf = (path.parent / ref).as_posix()
+                        require(pdf not in expected and z.read(pdf).startswith(b"%PDF"), "직원별 PDF 파일")
+                        expected.add(pdf)
+            finally:
+                book.close()
+        require(seen == set(index) and set(names) == expected, "누락·중복·다른 파일 없음")
+        print("내려받은 ZIP", dict(Counter(PurePosixPath(n).suffix for n in names)), "대조", len(seen), "건")
 
 
 def check_samples(run):
@@ -73,6 +116,7 @@ def check_samples(run):
                     failures.append(f"{rid} PDF {label} 미일치")
     print("가상 파일", len(results), "개 · 사업장", len(run._companies()), "곳 ·", dict(stats))
     print("응답 시간 상위 3건", [(round(t, 3), url) for t, url in sorted(times, reverse=True)[:3]])
+    check_archive(c, index)
     require(not run.read_log(), "발송 이력 없음")
     require(not failures, f"{len(failures)}건 오류 / " + ", ".join(failures[:8]))
 

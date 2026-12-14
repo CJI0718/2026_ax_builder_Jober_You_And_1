@@ -72,10 +72,10 @@ document.addEventListener('DOMContentLoaded', () => {
 </div>
 </form>
 {% if s.ex %}<p class="small muted">임금명세서 대상이 아닌 지급 {{ s.ex|length }}명은 이 목록에 넣지 않았어요.</p>{% endif %}
-<form action="{{ url_for('save') }}" method="post" class="card actions">
+<form action="{{ url_for('save') }}" method="post" class="card actions" data-save>
   <b>보관</b>
   <input type="hidden" name="wp" value="{{ wp }}"><input type="hidden" name="period" value="{{ period }}">
-  <span class="small muted">확정 직원 명세서 PDF와 급여 데이터(xlsx·json)를 <code>outputs/결과/{{ wp }}/{{ period }}/</code>에 저장해요.</span>
+  <span class="small muted">{{ wp }}의 {{ period }} 명세서 PDF와 급여 내역(엑셀·JSON)을 저장하고 ZIP으로 내려받아요.</span>
   <button class="btn ghost">결과 저장</button>
 </form>
 {% endblock %}

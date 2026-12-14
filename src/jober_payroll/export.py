@@ -11,11 +11,15 @@ outputs/결과/<사업장>/<YYYY-MM>/
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import io
 import json
 import os
 import re
+import secrets
+import zipfile
 from collections import defaultdict
+from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
@@ -53,9 +57,24 @@ def _font():
     return None
 
 
-def _safe(name: str) -> str:
-    s = re.sub(r'[\\/:*?"<>|]+', "_", str(name)).strip(" .")
-    return s or "이름없음"
+def _safe(name: str, limit=42) -> str:
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", str(name)).strip(" .") or "이름없음"
+    if re.fullmatch(r"CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]", s.split(".")[0].strip(), re.I):
+        s = "_" + s
+    if len(s) > limit:
+        s = s[:limit - 9] + "_" + hashlib.sha256(s.encode()).hexdigest()[:8]
+    return s
+
+
+def _unique(used, name):
+    """Windows의 대소문자 구분과 관계없이 같은 저장본 안에서는 덮어쓰지 않는다."""
+    candidate = name
+    n = 1
+    while candidate.casefold() in used:
+        n += 1
+        candidate = f"{name}__{n}"
+    used.add(candidate.casefold())
+    return candidate
 
 
 def statement_html(rec: PayrollRecord, cfg: dict | None = None, logo: str | None = None) -> str:
@@ -117,11 +136,17 @@ def write_xlsx(recs: list[PayrollRecord], res, path: str, pdf_names: dict):
     fill = PatternFill("solid", fgColor="EEF1F6")
 
     def sheet(ws, header, rows, widths):
+        from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
         ws.append(header)
         for c in ws[1]:
             c.font, c.fill = head, fill
-        for r in rows:
-            ws.append(r)
+        for row_index, r in enumerate(rows, 2):
+            # 대장에 기재된 문자열(수식 원문, 사번, 메모 등)은 엑셀에서도 그대로 표시한다.
+            values = [ILLEGAL_CHARACTERS_RE.sub(" ", v) if isinstance(v, str) else v for v in r]
+            ws.append(values)
+            for c, v in enumerate(values, 1):
+                if isinstance(v, str):
+                    ws.cell(row_index, c).data_type = "s"
         for i, w in enumerate(widths, 1):
             ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
         ws.freeze_panes = "A2"
@@ -152,7 +177,7 @@ def write_xlsx(recs: list[PayrollRecord], res, path: str, pdf_names: dict):
              if i.amount.edit else "")] for r in recs for i in r.items]
           + [[r.employee.name, r.employee.birth, t, "", t, num(a), a.source.label() if a else "", a.note if a else "", ""]
              for r in recs for t, a in (("지급총액", r.gross), ("공제총액", r.deduction_total), ("실지급액", r.net)) if a],
-          [10, 12, 7, 16, 14, 12, 26, 26, 60, 45])
+          [10, 12, 7, 16, 14, 12, 26, 26, 60, 45, 45])
     for row in ws.iter_rows(min_row=2):
         row[5].number_format = "#,##0"
 
@@ -187,39 +212,44 @@ def write_xlsx(recs: list[PayrollRecord], res, path: str, pdf_names: dict):
             ("원칙", "금액은 코드가 원본 셀에서 읽음. 계산방법은 산식으로 원본 금액을 재현한 경우만 기재. 명세서는 확정 건만 발급.")]
     sheet(ws, ["항목", "내용"], info, [16, 90])
     wb.save(path)
+    wb.close()
 
 
 def save_results(results, out_root: str, settings_for=None) -> dict:
     """results: FileResult 목록. settings_for(workplace) → (cfg, logo_path). 반환: 저장 요약."""
-    base = os.path.join(out_root, "결과")
+    return _write_results(results, os.path.join(out_root, "결과"), settings_for)
+
+
+def _write_results(results, base, settings_for):
     groups = defaultdict(list)
-    for res in results:
+    for n, res in enumerate(results):
         for r in res.records:
-            groups[(r.workplace, r.period or "귀속월미상", res.file)].append(r)
-    by_file = {res.file: res for res in results}
+            groups[(r.workplace, r.period or "귀속월미상", res.file, n)].append(r)
     summary = {"root": base, "folders": [], "pdf": 0, "xlsx": 0, "json": 0, "html_fallback": 0}
-    used = set()
-    for (wp, period, fname), recs in sorted(groups.items()):
-        folder = os.path.join(base, _safe(wp), period)
+    company_names, companies = set(), {}
+    stems, employees = defaultdict(set), defaultdict(set)
+    for (wp, period, fname, n), recs in sorted(groups.items()):
+        if wp not in companies:
+            companies[wp] = _unique(company_names, _safe(wp, 32))
+        folder = os.path.join(base, companies[wp], _safe(period, 16))
         os.makedirs(os.path.join(folder, "명세서"), exist_ok=True)
-        stem = _safe(os.path.splitext(fname)[0])
+        stem = _unique(stems[folder], _safe(os.path.splitext(fname)[0]))
         pdf_names = {}
         for r in recs:
             if r.status != Status.CONFIRMED:
                 continue
             name = _who(r)
+            if name.casefold() in employees[folder]:
+                name = _safe(f"{name}__{stem}", 48)
+            name = _unique(employees[folder], name)
             rel = os.path.join(folder, "명세서", name)
-            if rel in used:
-                name = f"{name}__{stem}"
-                rel = os.path.join(folder, "명세서", name)
-            used.add(rel)
             cfg, logo = settings_for(r.workplace) if settings_for else (None, None)
             ok = write_statement_pdf(r, rel + ".pdf", cfg, logo)
             pdf_names[r.record_id] = f"명세서/{name}.{'pdf' if ok else 'html'}"
             summary["pdf" if ok else "html_fallback"] += 1
-        res = by_file[fname]
-        write_xlsx(recs, res, os.path.join(folder, f"급여데이터__{stem}.xlsx"), pdf_names)
-        with open(os.path.join(folder, f"급여데이터__{stem}.json"), "w", encoding="utf-8") as f:
+        xlsx, report = f"급여데이터__{stem}.xlsx", f"급여데이터__{stem}.json"
+        write_xlsx(recs, results[n], os.path.join(folder, xlsx), pdf_names)
+        with open(os.path.join(folder, report), "w", encoding="utf-8") as f:
             json.dump({"source_file": fname, "workplace": wp, "period": period,
                        "saved_at": dt.datetime.now().isoformat(timespec="seconds"),
                        "records": [dict(record_to_dict(r), statement_file=pdf_names.get(r.record_id)) for r in recs]},
@@ -227,5 +257,33 @@ def save_results(results, out_root: str, settings_for=None) -> dict:
         summary["xlsx"] += 1
         summary["json"] += 1
         summary["folders"].append({"path": folder, "workplace": wp, "period": period, "file": fname,
+                                   "files": [xlsx, report], "statements": list(pdf_names.values()),
                                    "n": len(recs), "pdf": len(pdf_names)})
     return summary
+
+
+def save_batch(results, out_root, settings_for=None):
+    """웹 저장본. 이 요청에서 만든 파일만 묶고, 모두 성공했을 때 내려받을 수 있게 한다."""
+    import tempfile
+    parent = Path(out_root).resolve() / "결과"
+    parent.mkdir(parents=True, exist_ok=True)
+    now = dt.datetime.now()
+    batch = now.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(12)
+    with tempfile.TemporaryDirectory(dir=parent) as tmp:
+        root = Path(tmp) / "new"
+        summary = _write_results(results, str(root), settings_for)
+        summary.pop("root")
+        summary["at"] = now.strftime("%Y-%m-%d %H:%M:%S")
+        with zipfile.ZipFile(root / "결과.zip", "x", zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
+            for source in summary["folders"]:
+                folder = Path(source.pop("path"))
+                source["rel"] = folder.relative_to(root).as_posix()
+                for name in source["files"] + source["statements"]:
+                    path = folder / name
+                    archive.write(path, path.relative_to(root).as_posix())
+        summary["groups"] = len({f["rel"] for f in summary["folders"]})
+        summary["count"] = sum(f["n"] for f in summary["folders"])
+        summary["size"] = (root / "결과.zip").stat().st_size
+        (root / "저장내역.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+        root.rename(parent / batch)
+    return batch

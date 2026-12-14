@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+from zipfile import ZipFile
 
 from playwright.sync_api import sync_playwright
 from werkzeug.serving import make_server
@@ -121,6 +122,19 @@ def check(browser, base, shots, pt=False, story=False):
     click("고른 직원 발송")
     assert "모의 발송 1건 완료" in page.locator("body").inner_text()
     snap("sent")
+    with page.expect_navigation(timeout=30000):
+        click("결과 저장")
+    snap("saved")
+    page.set_viewport_size({"width": 320, "height": 768})
+    page.locator(".bundle-path summary").click()
+    snap("saved-small")
+    with page.expect_download() as download:
+        page.get_by_role("link", name="ZIP 내려받기").click()
+    with ZipFile(download.value.path()) as z:
+        assert z.testzip() is None and len(z.namelist()) == 7
+        assert all(n.startswith("데모카페/2026-07/") for n in z.namelist())
+        assert sum(n.endswith(".pdf") for n in z.namelist()) == 5
+    page.set_viewport_size({"width": 1366, "height": 768})
     page.goto(base + "/sent")
     page.locator('a[href^="/statement/"]').first.click()
     snap("statement")

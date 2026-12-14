@@ -22,11 +22,11 @@
 {% if stale_n %}<div class="flash hold">이 파일의 이전 버전에 했던 담당자 조치 {{ stale_n }}건은 파일 내용이 바뀌어 적용하지 않았어요. 필요하면 검토 화면에서 다시 해 주세요 (이력은 승인 이력에 남아 있어요).</div>{% endif %}
 <p class="muted">{{ s.workplaces|join(', ') }} · {{ s.kind }} · {{ s.layouts|join(', ') }} · 레코드 {{ s.n }} (확정 {{ s['확정'] }} / 보류 {{ s['보류'] }} / 제외 {{ s['제외'] }})
  · <a href="{{ url_for('export', key=key) }}">표준 데이터 JSON 보기</a></p>
-<form action="{{ url_for('save') }}" method="post" class="inline">
+{% if s.n %}<form action="{{ url_for('save') }}" method="post" class="inline" data-save>
   <input type="hidden" name="key" value="{{ key }}">
   <button class="btn">이 파일 결과 저장</button>
-  <span class="muted small">확정 건 명세서 PDF + 급여데이터 xlsx·json → outputs/결과/</span>
-</form>
+  <span class="muted small">이 파일의 확정 명세서와 전체 급여 내역을 ZIP으로 묶어요.</span>
+</form>{% endif %}
 {% for wp in s.workplaces %}<a class="btn ghost" href="{{ url_for('settings', workplace=wp, back=request.path) }}">{{ wp }} 명세서 설정</a> {% endfor %}
 {% if inquiry.n %}<a class="btn ghost" href="{{ url_for('inquiry', key=key) }}">사무소 확인 요청문 ({{ inquiry.n }}건)</a>{% endif %}
 <details class="card filever"><summary>고친 급여대장을 받았나요? — 새 버전으로 교체 · 이 파일 빼기</summary>

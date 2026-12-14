@@ -14,7 +14,7 @@ ver1 추가: 검토·수정 화면(원본 나란히 보기) → 다시 검산 �
 - 업로드 파일은 outputs/uploads/ 에만 저장한다 (git 제외).
 - "처음 상태로" → 업로드·발송 이력·저장 결과를 지우고 빈 화면으로.
 - 발송은 모의(실제 전송 없음). 이력은 outputs/send_log.jsonl.
-- "결과 저장" → outputs/결과/<사업장>/<귀속월>/ 에 명세서 PDF(확정 건) · 급여데이터 xlsx · json.
+- "결과 저장" → outputs/결과/<저장본>/<사업장>/<귀속월>/ 에 명세서 PDF(확정 건) · 급여데이터 xlsx · json.
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ from jober_payroll import suggest as SG  # noqa: E402
 from jober_payroll.headers import norm as hnorm  # noqa: E402
 from jober_payroll.normalize import calendar_date, valid_birth  # noqa: E402
 from jober_payroll.std_items import BY_CODE as STD_ITEMS  # noqa: E402
-from jober_payroll.export import save_results, write_statement_pdf  # noqa: E402
+from jober_payroll.export import save_batch, write_statement_pdf  # noqa: E402
 from jober_payroll.pipeline import (SUPPORTED, finish, process_file,  # noqa: E402
                                     record_to_dict, summarize)
 from jober_payroll.schema import ItemKind, Status  # noqa: E402
@@ -936,25 +936,63 @@ def send():
 
 @app.post("/save")
 def save():
-    """선택한 파일(key) 또는 전체를 outputs/결과/<사업장>/<귀속월>/ 에 보관."""
+    """파일·회사·월을 먼저 제한한 뒤 이 저장본에서 만든 결과만 내려받게 한다."""
     _ensure()
     key = request.form.get("key")
-    if not STATE["results"]:
-        return redirect(url_for("dashboard"))
+    if key and key not in STATE["results"]:
+        abort(404)
     targets = [STATE["results"][key]] if key else list(STATE["results"].values())
     wp, period = request.form.get("wp"), request.form.get("period")
-    if wp:   # 회사 화면에서 저장: 이 회사·이 귀속월 직원만
+    if "wp" in request.form or "period" in request.form:
+        if not wp or not period:
+            abort(404)
         from dataclasses import replace
         targets = [replace(res, records=[r for r in res.records if r.workplace == wp and _pkey(r) == period])
                    for res in targets]
-        targets = [t for t in targets if t.records]
-    s = save_results(targets, OUT, _settings_for)
-    s["root"] = os.path.abspath(s["root"])
-    for f in s["folders"]:
-        f["rel"] = os.path.relpath(f["path"], ROOT)
-        f["files"] = sorted(os.listdir(f["path"]))
-        f["pdfs"] = sorted(os.listdir(os.path.join(f["path"], "명세서")))
-    return render_template("saved.html", s=s, key=key)
+        if not any(t.records for t in targets):
+            abort(404)
+    if not any(t.records for t in targets):
+        return render_template("message.html", title="저장할 급여 내역이 없어요",
+                               body="파일별 인식 결과에서 직원 명단과 귀속월을 확인해 주세요."), 422
+    try:
+        batch = save_batch(targets, OUT, _settings_for)
+    except (OSError, ValueError, RuntimeError):
+        app.logger.exception("급여 결과 보관 실패")
+        return render_template("message.html", title="결과를 저장하지 못했어요",
+                               body="기존 저장본은 유지돼요. 저장 공간과 폴더 권한을 확인하고 다시 시도해 주세요."), 503
+    return redirect(url_for("saved", batch=batch), code=303)
+
+
+def _saved_batch(batch):
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{24}", batch):
+        abort(404)
+    folder = os.path.join(os.path.abspath(OUT), "결과", batch)
+    try:
+        with open(os.path.join(folder, "저장내역.json"), encoding="utf-8") as f:
+            s = json.load(f)
+        if (not isinstance(s, dict) or not isinstance(s.get("folders"), list) or
+                os.path.getsize(os.path.join(folder, "결과.zip")) != s.get("size")):
+            abort(404)
+    except (OSError, ValueError):
+        abort(404)
+    return folder, s
+
+
+@app.get("/saved/<batch>")
+def saved(batch):
+    folder, s = _saved_batch(batch)
+    return Response(render_template("saved.html", s=s, batch=batch, path=folder),
+                    headers={"Cache-Control": "private, no-store"})
+
+
+@app.get("/saved/<batch>/download")
+def saved_zip(batch):
+    from flask import send_from_directory
+    folder, _ = _saved_batch(batch)
+    response = send_from_directory(folder, "결과.zip", as_attachment=True,
+                                   download_name=f"자버_급여_{batch[:15]}.zip", mimetype="application/zip")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @app.route("/sent")

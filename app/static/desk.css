@@ -1,4 +1,16 @@
 /* 업무 시작, 사업장 홈, 대리인용 거래처 목록 */
+.bundle-head, .bundle-item, .bundle-path { overflow-wrap: anywhere; }
+.bundle-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 22px; background: var(--hr-soft); padding: clamp(17px, 3vw, 36px); border-radius: 24px; }
+.bundle-head h1 { margin: 0; font-size: clamp(22px, 3vw, 32px); }
+.bundle-head p { margin: 10px 0; }
+.bundle-head .btn { padding: 16px 22px; }
+.bundle-head .btn span { margin-left: 8px; font-size: 13px; color: var(--lime); }
+.bundle-path { font-size: 14px; margin-bottom: 28px; }
+.bundle-item { border-top: 1px solid #e1e3e9; padding: 16px 0; }
+.bundle-item summary, .bundle-path summary { cursor: pointer; }
+.bundle-item[open] summary { margin-bottom: 12px; }
+.bundle-item span { display: inline-block; margin-left: 12px; color: var(--muted); font-size: 14px; }
+.bundle-item ul { padding-left: 20px; font-size: 14px; line-height: 1.7; }
 .review-title .muted { font-weight: 500; letter-spacing: normal; font-size: 14px; }
 #act .choose-item { padding: clamp(12px, 2vw, 24px); background: var(--gray); border: none; }
 .choose-item .reason-more { margin: 6px 0; color: var(--muted); font-size: 14px; }
