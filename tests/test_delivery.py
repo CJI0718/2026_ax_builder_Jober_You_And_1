@@ -1,5 +1,6 @@
 """PC와 모바일이 공유하는 발송 상태. 임시 폴더와 가상 파일만 쓴다."""
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import io
 from pathlib import Path
 import sys
@@ -44,6 +45,28 @@ def payload(r):
     return {"rid": [r.record_id, r.record_id], "version_" + r.record_id: D.version(r),
             "wp": r.workplace, "period": r.period, "channel": "이메일",
             "contact_" + r.record_id: "person@example.test"}
+
+
+def test_concurrent_pc_and_mobile_use_one_completed_delivery_per_version(company):
+    run, mobile, _, recs = company
+
+    def pc_submit(r):
+        return run.app.test_client().post("/send", data=payload(r)).status_code
+
+    def phone_submit():
+        with mobile.LOCK, run.app.test_request_context("/m"):
+            mst = mobile.M()
+            mobile.mock_send(mst, recs[0].workplace, recs[0].period)
+            mst.save()
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        first = pool.submit(pc_submit, recs[0])
+        phone = pool.submit(phone_submit)
+        statuses = list(pool.map(pc_submit, recs * 2))
+        phone.result()
+        assert [first.result(), *statuses] == [302] * 11
+    done = [x for x in run.read_log() if x["result"].startswith("모의 발송 완료")]
+    assert len(done) == 5 and {x["version"] for x in done} == {D.version(r) for r in recs}
 
 
 def test_mobile_reset_keeps_pc_files_actions_and_sent_history(company):

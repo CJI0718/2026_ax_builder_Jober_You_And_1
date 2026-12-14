@@ -58,6 +58,7 @@ OPEN_GAP_MIN = 10                         # 앱을 열 때: 마지막 확인이 
 @bp.before_app_request
 def _hold():
     LOCK.acquire()
+    request.environ["jober.locked"] = True
     if R.app.config.get("PT_MODE") and request.endpoint in (
             "mobile.mail_connect", "mobile.mail_google", "mobile.mail_google_cb"):
         return redirect(url_for("mobile.home"))
@@ -65,10 +66,10 @@ def _hold():
 
 @bp.teardown_app_request
 def _release(exc=None):
-    try:
+    # 자동 확인의 test_request_context는 before_app_request 없이 teardown만 실행한다.
+    # 이 요청이 직접 획득한 잠금만 한 번 해제한다.
+    if request.environ.pop("jober.locked", False):
         LOCK.release()
-    except RuntimeError:
-        pass
 
 
 def _poll_min():

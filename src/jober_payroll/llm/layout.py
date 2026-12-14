@@ -203,14 +203,11 @@ def _overrides(fields) -> dict:
 @contextlib.contextmanager
 def header_overrides(mapping: dict):
     """이 블록 안에서만 헤더 사전 앞에 배치표의 '원문 → 역할' 을 끼운다. 끝나면 원래대로 (탈부착)."""
-    saved = dict(H._OVERRIDE)
-    H._OVERRIDE.clear()
-    H._OVERRIDE.update(mapping)
+    token = H._OVERRIDE.set(dict(mapping))
     try:
         yield
     finally:
-        H._OVERRIDE.clear()
-        H._OVERRIDE.update(saved)
+        H._OVERRIDE.reset(token)
 
 
 def _unique_labels(fields):

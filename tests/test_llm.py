@@ -9,6 +9,8 @@
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 
@@ -25,6 +27,32 @@ need_a = pytest.mark.skipif(not os.path.isfile(CASE_A), reason="회사A 없음")
 
 def _spec():
     return json.load(open(SPEC_A, encoding="utf-8"))
+
+
+def test_parallel_layouts_and_nested_failure_do_not_change_other_headers():
+    entered, release = Event(), Event()
+
+    def parse():
+        with L.header_overrides({"Z31": (H.DED, "소득세")}):
+            entered.set()
+            assert release.wait(5)
+            return H.lookup("Z31")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with L.header_overrides({"Z31": (H.PAY, "식대")}):
+            other = pool.submit(parse)
+            try:
+                assert entered.wait(5)
+                before = H.lookup("Z31")
+                with pytest.raises(ValueError), L.header_overrides({"Z31": (H.PAY, "기본급")}):
+                    assert H.lookup("Z31") == (H.PAY, "기본급")
+                    raise ValueError
+                after = H.lookup("Z31")
+            finally:
+                release.set()
+            assert other.result() == (H.DED, "소득세")
+    assert before == after == (H.PAY, "식대")
+    assert H.lookup("Z31") is None
 
 
 def _sig(results):
@@ -69,7 +97,7 @@ def test_layout_spec_reads_case_a_from_source_cells():
     verify_all(ap.records)
     assert len(ap.records) == 9
     assert all(r.checks and all(c.ok for c in r.checks) for r in ap.records)
-    assert H._OVERRIDE == {}                       # 덮어쓰기는 블록 밖으로 새지 않는다
+    assert H._OVERRIDE.get() is None              # 덮어쓰기는 블록 밖으로 새지 않는다
     for r in ap.records:
         for it in r.items:
             src = it.amount.source
@@ -155,7 +183,7 @@ def test_header_override_context_restores():
     assert H.lookup("Retention") is None
     with L.header_overrides({"Retention": (H.PAY, "기타지급")}):
         assert H.lookup("Retention") == (H.PAY, "기타지급") and H.how("Retention") == "배치표"
-    assert H.lookup("Retention") is None and H._OVERRIDE == {}
+    assert H.lookup("Retention") is None and H._OVERRIDE.get() is None
 
 
 def test_three_row_block_is_held_not_wrongly_confirmed(tmp_path):
