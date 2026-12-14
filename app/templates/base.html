@@ -18,8 +18,8 @@
     <b>{{ co.wp }}</b>
     <form action="{{ url_for('home_root') }}" method="get" class="inline" onsubmit="return false">
       <label class="sr-only" for="period">귀속월</label>
-      <select id="period" onchange="location.href='{{ url_for('home_root') }}c/{{ co.wp|urlencode }}/' + this.value + '/'">
-        {% for p in co.periods %}<option value="{{ p }}" {% if p == co.period %}selected{% endif %}>{{ p[:4] }}년 {{ p[5:]|int if p != '미상' else '' }}{{ '월' if p != '미상' else '귀속월 미상' }}</option>{% endfor %}
+      <select id="period" onchange="location.href=this.selectedOptions[0].dataset.url">
+        {% for p in co.periods %}<option value="{{ p }}" data-url="{{ url_for('co_home', wp=co.wp, period=p) }}" {% if p == co.period %}selected{% endif %}>{% if p == '미상' %}귀속월 미상{% else %}{{ p[:4] }}년 {{ p[5:]|int }}월{% endif %}</option>{% endfor %}
       </select>
     </form>
     <a class="small" href="{{ url_for('home_root', pick=1) }}">회사 바꾸기</a>

@@ -1,5 +1,6 @@
 """가상 파일로 업무 시작 → 검토, 다중 거래처와 세션 이동 확인."""
 import io
+from html import unescape
 from pathlib import Path
 import sys
 
@@ -259,3 +260,41 @@ def test_acknowledge_one_specific_question_only(desk):
                          "시연자", "원본 대조")
     run.RV.apply_post([rec], run.STORE)
     assert rec.questions == ["원본의 메모 B 확인"] and rec.status.value == "보류"
+
+
+def _office_csv(wp, month=7, note=""):
+    text = DEMO[month - 7].read_text(encoding="utf-8-sig")
+    text = text.replace("데모카페 급여대장 (귀속", f"회사명: {wp} 귀속")
+    return io.BytesIO((text + "\n" + note + "\n").encode("utf-8-sig"))
+
+
+@pytest.mark.parametrize("name", ["커피/공방", "아침//오후", "카페 + 책", "봄&여름 #1", "A'B?", "제과%2F제빵", "원\\투", "~w-2f"])
+def test_office_names_survive_switches_and_settings(desk, name):
+    import mobile
+    run, c = desk
+    upload(c, DEMO[0])
+    data = {"file": [(_office_csv(name, m), f"본점{m}.csv") for m in (7, 8)]}
+    assert c.post("/upload", data=data, follow_redirects=True).status_code == 200
+    assert run._companies()[name]["periods"] == ["2026-07", "2026-08"]
+    with run.app.test_request_context():
+        urls = [run.url_for("co_" + tab, wp=name, period="2026-07")
+                for tab in ("home", "files", "check", "insurance", "send", "settings")]
+        august = run.url_for("co_home", wp=name, period="2026-08")
+        settings = run.url_for("settings", workplace=name)
+    assert august in unescape(c.get("/?pick=1").text)
+    assert urls[0] in unescape(c.get("/admin").text)
+    for url in urls:
+        resp = c.get(url)
+        assert resp.status_code == 200 and f"<b>{name}</b>" in unescape(resp.text)
+        assert f'data-url="{august}"' in unescape(resp.text)
+    assert c.get("/").location == urls[0]
+    c.get("/c/데모카페/2026-07/")
+    assert f"<b>{name}</b>" in unescape(c.get(settings).text)
+    assert c.post(settings, data={"display_name": "본점"}).status_code == 302
+    assert run.STORE.settings(name)["display_name"] == "본점"
+    assert not run.STORE.settings("데모카페")["display_name"]
+    mst = mobile.M()
+    mst.profile["company"] = name
+    mst.set_stage("ready")
+    mst.save()
+    assert urls[4] in unescape(c.get("/m/month/2026-07").text)

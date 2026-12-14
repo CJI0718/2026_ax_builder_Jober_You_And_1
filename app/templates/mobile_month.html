@@ -35,7 +35,7 @@
       {% for at, what in events %}<li><span class="muted">{{ at[5:10]|replace('-', '/') }} {{ at[11:16] }}</span> {{ what }}</li>
       {% else %}<li class="muted">기록이 없어요.</li>{% endfor %}
     </ol>
-    <a class="chip" href="/c/{{ wp|urlencode }}/{{ period }}/send">PC에서 명세서 목록 보기</a>
+    <a class="chip" href="{{ url_for('co_send', wp=wp, period=period) }}">PC에서 명세서 목록 보기</a>
   </main>
 </div>
 </body>

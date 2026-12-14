@@ -2666,11 +2666,11 @@ def handle(mst, a, g):
         R.load_all()
         mst.say(f"{to['name'] if to else '사무소'}에 확인 요청을 보냈어요 (모의). 답이 오면 이어서 할게요. 그동안 이 직원은 보내지 않아요.")
     elif a == "final_ok":
-        _internal(f"/c/{quote(g['wp'])}/{g['period']}/final", {"key": g["key"], "do": "confirm", "reason": "모바일 비서에서 확인"})
+        _internal(url_for("co_final", wp=g["wp"], period=g["period"]), {"key": g["key"], "do": "confirm", "reason": "모바일 비서에서 확인"})
         R.load_all()
         review_period(mst, g["wp"], g["period"], fresh_mail=False)
     elif a == "final_ask":
-        _internal(f"/c/{quote(g['wp'])}/{g['period']}/final", {"key": g["key"], "do": "ask"})
+        _internal(url_for("co_final", wp=g["wp"], period=g["period"]), {"key": g["key"], "do": "ask"})
         mst.say("사무소에 확정본인지 물어봤어요 (모의). 답이 오면 ‘확정본 맞아요’를 눌러 주세요.",
                 [chip("세무사 확정본 맞아요", "final_ok", key=g["key"], wp=g["wp"], period=g["period"], dark=True)])
     elif a == "show_month":
@@ -2687,7 +2687,7 @@ def handle(mst, a, g):
         mst.say(f"{p[:4]}년 {month_label(p)} — 실지급 {AS.won(s['net'])}원 · 직원 {s['n'] - len(s['ex'])}명\n"
                 + (f"발송 {sent['at'][:16].replace('T', ' ')} · {sent['n']}명" if sent else "아직 안 보냈어요")
                 + (f"\n이의제기 {len(disp)}건" if disp else ""),
-                link={"href": f"/c/{wp}/{p}/send", "label": "이 달 명세서 목록"})
+                link={"href": url_for("co_send", wp=wp, period=p), "label": "이 달 명세서 목록"})
     elif a == "dispute_status":
         d = mst.dispute(int(g["no"]))
         if d:

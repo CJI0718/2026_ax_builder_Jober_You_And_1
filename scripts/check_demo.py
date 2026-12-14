@@ -318,6 +318,25 @@ def check(browser, base, shots, pt=False, story=False, history=None):
         page.set_viewport_size({"width": 1366, "height": 900})
         hours.click()
         snap("pt-hours")
+        page.goto(base + "/admin")
+        name = "봄/가을 #1 & 공방"
+        pair = [{"name": f"본점{m}.csv", "mimeType": "text/csv",
+                 "buffer": path.read_text(encoding="utf-8-sig").replace("데모카페 급여대장 (귀속", f"회사명: {name} 귀속").encode("utf-8-sig")}
+                for m, path in enumerate(demo[:2], 7)]
+        with page.expect_navigation(timeout=30000):
+            page.locator('input[type="file"]').first.set_input_files(pair)
+        page.goto(base + "/admin")
+        office_rows = page.locator(".client-row").filter(has_text=name)
+        assert office_rows.count() == 2
+        office_rows.filter(has_text="2026-08").get_by_role("link", name=name, exact=True).click()
+        assert page.locator("#period").input_value() == "2026-08"
+        with page.expect_navigation():
+            page.locator("#period").select_option("2026-07")
+        assert page.locator(".co b").inner_text() == name
+        assert page.locator("#period").input_value() == "2026-07"
+        page.get_by_role("link", name="명세서·발송", exact=True).click()
+        assert page.locator(".pick:enabled").count() == 5
+        snap("pt-switch-company")
     if errors:
         raise AssertionError(errors)
 

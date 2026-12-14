@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 from flask import (Flask, Response, abort, has_request_context, redirect, render_template, request,  # noqa: E402
                    url_for)
 from werkzeug.utils import secure_filename  # noqa: E402
+from werkzeug.routing import BaseConverter, ValidationError  # noqa: E402
 import worklist  # noqa: E402
 
 from jober_payroll import offices as OF  # noqa: E402
@@ -58,7 +59,28 @@ SEND_LOG = os.path.join(OUT, "send_log.jsonl")
 REVIEW_DIR = os.path.join(OUT, "review")
 CHANNELS = ["카카오 알림톡", "이메일", "문자(SMS/LMS)"]
 
+class CompanyName(BaseConverter):
+    """사업장명 하나를 URL 한 구간으로 유지한다. '/'는 서버에서 라우팅 전에 풀린다."""
+
+    def to_url(self, value):
+        if "/" in value or "\\" in value or value in (".", "..") or value.startswith("~w-"):
+            return "~w-" + value.encode("utf-8").hex()
+        return super().to_url(value)
+
+    def to_python(self, value):
+        if not value.startswith("~w-"):
+            return value
+        try:
+            decoded = bytes.fromhex(value[3:]).decode("utf-8")
+        except ValueError:
+            raise ValidationError() from None
+        if not decoded or self.to_url(decoded) != value:
+            raise ValidationError()
+        return decoded
+
+
 app = Flask(__name__)
+app.url_map.converters["company"] = CompanyName
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.jinja_env.filters["won"] = won
 app.jinja_env.filters["hours"] = hours_text
@@ -160,6 +182,11 @@ def _inject():
     if "rid" in va and va["rid"] in STATE["index"]:      # 검토·명세서 화면: 그 직원의 회사·귀속월
         _r = STATE["index"][va["rid"]][1]
         wp, period = _r.workplace, _pkey(_r)
+    if request.endpoint == "settings" and "workplace" in va:
+        wp = va["workplace"]
+        periods = _companies().get(wp, {}).get("periods", [])
+        if period not in periods:
+            period = periods[-1] if periods else None
     if request.endpoint in ("dashboard", "home_root", "file_view", "sent", "approval_log"):
         wp = None
     if wp and STATE["results"]:
@@ -325,7 +352,7 @@ def home_root():
                            lost=last if last and not STATE["results"] else None)
 
 
-@app.route("/c/<wp>/<period>/")
+@app.route("/c/<company:wp>/<period>/")
 def co_home(wp, period):
     recs = _co_or_404(wp, period)
     if not isinstance(recs, list):
@@ -363,7 +390,7 @@ def co_home(wp, period):
                       msg=request.args.get("msg"))
 
 
-@app.post("/c/<wp>/<period>/final")
+@app.post("/c/<company:wp>/<period>/final")
 def co_final(wp, period):
     """검토 요청본 문구가 있는 파일: '세무사 확정본 맞음' 확인 또는 '사무소에 확정본 요청'."""
     _ensure()
@@ -385,7 +412,7 @@ def co_final(wp, period):
     return redirect(url_for("co_home", wp=wp, period=period, msg=msg))
 
 
-@app.route("/c/<wp>/<period>/files")
+@app.route("/c/<company:wp>/<period>/files")
 def co_files(wp, period):
     recs = _co_or_404(wp, period)
     if not isinstance(recs, list):
@@ -414,7 +441,7 @@ def co_files(wp, period):
                       locked=bool(locked), msg=request.args.get("msg"))
 
 
-@app.route("/c/<wp>/<period>/check")
+@app.route("/c/<company:wp>/<period>/check")
 def co_check(wp, period):
     recs = _co_or_404(wp, period)
     if not isinstance(recs, list):
@@ -444,7 +471,7 @@ def _notice_lines(wp, period, recs):
     return lines, notes, len(nr), saved, rows
 
 
-@app.route("/c/<wp>/<period>/insurance", methods=["GET", "POST"])
+@app.route("/c/<company:wp>/<period>/insurance", methods=["GET", "POST"])
 def co_insurance(wp, period):
     """docs/20: 4대보험 맞춰보기 — 공제 검산(요율표 재계산) + 공단 고지내역 대조 + 이번 달 일정."""
     from jober_payroll import notice as NT
@@ -508,7 +535,7 @@ def co_insurance(wp, period):
                       nrows=nrows, saved=os.path.basename(saved) if saved else None, cal=cal, nxt=nxt, msg=msg)
 
 
-@app.route("/c/<wp>/<period>/send")
+@app.route("/c/<company:wp>/<period>/send")
 def co_send(wp, period):
     recs = _co_or_404(wp, period)
     if not isinstance(recs, list):
@@ -529,7 +556,7 @@ def co_send(wp, period):
                       channels=CHANNELS, sent=list(reversed(sent)), msg=request.args.get("msg"))
 
 
-@app.route("/c/<wp>/<period>/settings")
+@app.route("/c/<company:wp>/<period>/settings")
 def co_settings(wp, period):
     recs = _co_or_404(wp, period)
     if not isinstance(recs, list):
@@ -552,7 +579,7 @@ def co_settings(wp, period):
                       roles=OF.ROLES, kinds=OF.KINDS, default_roles=OF.DEFAULT_ROLES)
 
 
-@app.post("/c/<wp>/<period>/offices")
+@app.post("/c/<company:wp>/<period>/offices")
 def co_offices(wp, period):
     """회사별 세무·노무 사무소 등록·역할 변경·삭제."""
     _ensure()
@@ -1385,7 +1412,7 @@ def inquiry_send(key):
     return redirect(url_for("inquiry", key=key))
 
 
-@app.route("/settings/<path:workplace>", methods=["GET", "POST"])
+@app.route("/settings/<company:workplace>", methods=["GET", "POST"])
 def settings(workplace):
     _ensure()
     if request.method == "POST":
