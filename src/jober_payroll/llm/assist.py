@@ -140,7 +140,51 @@ def _blocked(cfg) -> str | None:
 def _file_key(path, cfg, year):
     with open(path, "rb") as f:
         return (os.path.abspath(path), hashlib.file_digest(f, "sha256").digest(), year, cfg.mode,
-                cfg.model, cfg.decision_model, cfg.effort, cfg.dec_tries, cfg.replay)
+                cfg.model, cfg.decision_model, cfg.effort, cfg.dec_tries, cfg.replay, _review_enabled(cfg))
+
+
+def _review_enabled(cfg):
+    return cfg.review_labels and cfg.mode == "cascade" and not cfg.trust
+
+
+def _needs_labels(run):
+    """코드의 뜻을 추측하지 않는다. 검산이 끝난 한 줄 표의 자연어 제목만 추가 검토한다."""
+    if (not _ok(run.final_eval) or not run.final_spec or run.recovered
+            or not any(t.get("tool") == "구조 확인" for t in run.trace)):
+        return False
+    gaps = [f for f in run.final_spec["fields"] if f["role"] in ("pay", "ded") and not f.get("std")]
+    return bool(gaps) and all(re.search(r"[가-힣]{2,}|[A-Za-z]{2,}\s+[A-Za-z]{2,}", f.get("label", ""))
+                              and not re.search(r"정산|소급|증감|누계|전월", f["label"]) for f in gaps)
+
+
+def _complete_labels(original, proposal):
+    """두 배치가 같은 사람과 같은 원본 열을 가리킬 때만 빈 표준명을 보충한다."""
+    if (not proposal or len(original["views"]) != 1 or original["block_height"] != 1
+            or any(original.get(k) != proposal.get(k) for k in ("views", "block_height", "first_data_row"))):
+        return
+    for layout in (original, proposal):
+        if (layout.get("start_rows") or any(f.get("part") is not None or f["dr"] != 0 for f in layout["fields"])):
+            return
+        if len({f["c"] for f in layout["fields"]}) != len(layout["fields"]):
+            return
+    def relevant(spec):
+        return {f["c"]: f for f in spec["fields"] if f["role"] in ("id", "pay", "ded", "gross", "dedtot", "net")}
+    left, right = relevant(original), relevant(proposal)
+    if left.keys() != right.keys():
+        return
+    for col, f in left.items():
+        g = right[col]
+        if f["role"] != g["role"]:
+            return
+        if f["role"] in ("id", "pay", "ded") and (
+                not g.get("std") or (f.get("std") and f["std"] != g["std"])):
+            return
+    # 모든 좌표와 원문, 맥락 정보는 첫 배치를 유지한다. 두 번째 응답에서 표준명만 받는다.
+    fields = [{**f, "std": right[f["c"]]["std"]} if f["role"] in ("pay", "ded") and not f.get("std")
+              else f for f in original["fields"]]
+    keys = [(f["role"], f["std"]) for f in fields if f["role"] in ("pay","ded")]
+    if len(keys) == len(set(keys)):
+        return {**original, "fields": fields}
 
 
 def _ok(ev):
@@ -170,7 +214,8 @@ def _solve(path, year, transport, cfg, summary):
         from .decide import run_decisions
         run = run_decisions(path, year, transport=tr.get("decisions"), cfg=cfg)
         parts.append(("decisions", run))
-    if mode == "react" or (mode == "cascade" and not _good(run.final_eval)):
+    checking = _review_enabled(cfg) and _needs_labels(run)
+    if mode == "react" or (mode == "cascade" and (checking or not _good(run.final_eval))):
         from .agent import run_agent
         run = run_agent(path, year, transport=tr.get("responses"), cfg=cfg)
         parts.append(("react", run))
@@ -184,6 +229,19 @@ def _solve(path, year, transport, cfg, summary):
     # 마지막에 명시적으로 직원 표가 없다고 제출하면 앞선 미완성 후보도 채택하지 않는다.
     opt_out = parts[-1][0] == "react" and run.stop == "제출" and run.final_spec is None
     best = parts[-1] if opt_out else max(parts, key=lambda x: rank(x[1].final_eval))
+    if checking:
+        # 추가 확인만 요청한 경우, 대조 실패나 응답 장애가 이미 읽은 직원을 지우지 않게 한다.
+        best = parts[0]
+        prior, other = parts[0][1], parts[1][1]
+        summary["label_review"] = "원래 배치 유지"
+        if _ok(other.final_eval) and not other.recovered:
+            completed = _complete_labels(prior.final_spec, other.final_spec)
+            if completed:
+                ev = L.evaluate(completed, V.views(path), year)
+                if _ok(ev) and ev["n"] == prior.final_eval["n"]:
+                    other.final_spec, other.final_eval = completed, ev
+                    best = parts[1]
+                    summary["label_review"] = "같은 원본 열의 빈 항목명 보완"
     run = best[1]
     last = run.summary()
     summary.update(source="모델", **agg, stop=" → ".join(f"{n}: {r.stop}" for n, r in parts), reason=last.get("reason", ""),
@@ -206,6 +264,8 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
     if not views:
         return None
     fp = fingerprint(path)
+    if _review_enabled(cfg):
+        fp += "-label-review"
     t0 = time.time()
     summary = {"file": os.path.basename(path), "fingerprint": fp, "model": cfg.model, "trigger": why,
                "rule_n": len(res.records), "at": time.strftime("%Y-%m-%d %H:%M:%S")}
@@ -252,6 +312,8 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
     added = 0
     if spec and ev and ev.get("ok") and ev.get("n"):
         ap = L.apply(spec, views, year)
+        summary["unclassified"] = sum(f["role"] in ("pay", "ded") and not f.get("std")
+                                      for f in spec["fields"])
         if why == "구조 의심" and not _better(res.records, ev, ap.records):
             res.skipped.append("LLM 보조: 배치표 결과가 규칙 엔진보다 낫지 않아 규칙 결과 유지")
             summary["adopted"] = False

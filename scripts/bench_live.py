@@ -186,15 +186,19 @@ class Meter:
         return measured
 
 
-def run_case(folder, meter, path, data, mode, name, turns=7, *, backend=None):
+def run_case(folder, meter, path, data, mode, name, turns=7, *, backend=None, probe=None):
     if os.environ.get("JOBER_AI_HEADERS") == "1":
         raise RuntimeError("헤더 전송은 별도 과금 경로이므로 비활성화 필요")
     res = W.extract_file(str(path), join_attendance=False)
     patterns.recover(str(path), res)
     trigger = assist.trigger(res)
     info = {}
-    if mode != "rule" and trigger:
-        cfg = config.Config(mode=mode, cache=False, trust=False, max_images=0, max_turns=turns,
+    if probe is not None and trigger:
+        info = probe(path, res, mode, meter, name)
+    elif mode != "rule" and trigger:
+        review = mode == "cascade_review"
+        cfg = config.Config(mode="cascade" if review else mode, review_labels=review,
+                            cache=False, trust=False, max_images=0, max_turns=turns,
                             max_output_tokens=3500, max_tokens=105000)
         if backend is None:
             tr = {ep: meter.bind(config.transport(cfg, ep), ep, name) for ep in ("decisions", "responses")}
@@ -216,7 +220,8 @@ def run_case(folder, meter, path, data, mode, name, turns=7, *, backend=None):
     return dict(mode=mode, turn_limit=turns, target=len(data.rows), read=len(res.records), exact=correct, wrong_confirmed=bad,
                 confirmed=sum(r.status == Status.CONFIRMED for r in res.records), errors=dict(errors),
                 trigger=trigger, selected=info.get("solved_by", "rule"), layout=info.get("log"),
-                turns=info.get("turns", 0), reason=info.get("stop", ""), style=data.style)
+                turns=info.get("turns", 0), reason=info.get("stop", ""), label_review=info.get("label_review"),
+                style=data.style)
 
 
 def main():
@@ -224,7 +229,8 @@ def main():
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--index", type=int, default=0, choices=range(len(W.STYLES)))
     p.add_argument("--kinds", nargs="+", choices=TYPES, default=["sentence"])
-    p.add_argument("--modes", nargs="+", choices=("rule", "cascade", "react", "decisions"), default=["rule"])
+    p.add_argument("--modes", nargs="+", choices=("rule", "cascade", "cascade_review", "react", "decisions"),
+                   default=["rule"])
     p.add_argument("--live", action="store_true")
     p.add_argument("--usd", type=Decimal, help="기존 장부를 포함한 이번 실험 누적 상한(USD)")
     p.add_argument("--requests", type=int, default=160)

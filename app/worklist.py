@@ -60,11 +60,16 @@ def reading(result):
     """화면에는 채택한 배치와 확인할 것만 보인다. 모델 응답·오류 전문은 노출하지 않는다."""
     info = result.llm or {}
     if info.get("adopted"):
+        if info.get("unclassified"):
+            return ("항목명 확인", f"표준 항목을 정하지 못한 지급·공제 칸이 {info['unclassified']}개 있어요. "
+                    "합계가 맞아도 각 항목이 원본의 어느 열인지 확인해 주세요.")
         if info.get("source") in ("캐시", "앞선 시도"):
             return "저장된 배치표", "이전에 읽은 양식과 대조하고 이번 파일의 원본 칸을 다시 읽었어요."
         name = {"decisions": "Decisions", "react": "ReAct"}.get(info.get("solved_by"), "AI")
         if info.get("mode") == "cascade":
             name = "Cascade · " + name
+        if info.get("label_review") == "같은 원본 열의 빈 항목명 보완":
+            return name, "같은 원본 열을 두 번 확인해 미분류 항목명을 제안했어요. 원본 제목과 대조해 주세요."
         return name, "AI가 연결한 열을 사용했어요. 금액은 원본에서 읽고 프로그램이 검산했어요."
     if not result.records:
         return "인식 보류", upload_issue(result) or "직원 표를 찾지 못했어요. 형식과 원본을 확인해 주세요."

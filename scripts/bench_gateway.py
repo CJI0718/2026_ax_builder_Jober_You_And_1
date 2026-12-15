@@ -250,7 +250,8 @@ def main():
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--index", type=int, choices=range(len(B.W.STYLES)), default=0)
     p.add_argument("--kinds", nargs="+", choices=B.TYPES, default=["sentence"])
-    p.add_argument("--modes", nargs="+", choices=["decisions", "cascade", "react"], required=True)
+    p.add_argument("--modes", nargs="+", choices=["decisions", "cascade", "react", "titles", "title_choices"],
+                   required=True)
     p.add_argument("--decision", choices=DECISIONS, default="decider")
     p.add_argument("--response", choices=RESPONSES, default="eco")
     p.add_argument("--turns", type=int, choices=range(1, 13), default=7)
@@ -272,7 +273,12 @@ def main():
                     if meter.stopped or (OUT/"STOP").exists():
                         raise SystemExit("비용 또는 중단 조건 확인")
                     group = f"{args.label}.{args.decision}.{args.response}.{args.seed}.{args.index}.{kind}.{mode}.{uuid4().hex[:10]}"
-                    result = B.run_case(OUT, meter, path, data, mode, group, args.turns, backend=meter.backend)
+                    probe = None
+                    if mode in ("titles", "title_choices"):
+                        from scripts.title_probe import solve
+                        probe = solve
+                    result = B.run_case(OUT, meter, path, data, mode, group, args.turns,
+                                        backend=meter.backend, probe=probe)
                     B.append_line(OUT/"results.jsonl", group=group, seed=args.seed, kind=kind, index=args.index,
                                   label=args.label, stopped=meter.stopped, models=meter.ids, **result)
                     print(kind, result, flush=True)

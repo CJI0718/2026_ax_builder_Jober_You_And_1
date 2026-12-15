@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from statistics import median
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -15,6 +16,66 @@ FIELDS = ("tokens_in", "cached", "written", "tokens_out", "reasoning")
 
 def dollars(n):
     return f"{Decimal(n)/10**9:.9f}"
+
+
+def matched(folder, labels, mode, model, expected):
+    """동일 시드·종류·표현별로 한 번만 비교한다. 호출 실패·중복·표본 누락을 숨기지 않는다."""
+    _, groups = audit(folder)
+    selected = {}
+    for r in read_rows(folder/"results.jsonl"):
+        if r["label"] not in labels or r["mode"] != mode:
+            continue
+        which = "decisions" if mode == "title_choices" else "responses"
+        if r.get("models", {}).get(which, "OpenAI") != model:
+            continue
+        key = r["seed"], r["index"], r["kind"]
+        if key not in expected:
+            continue
+        if key in selected:
+            raise ValueError("같은 파일을 중복 실험한 묶음입니다. 라벨을 분리해 주세요.")
+        selected[key] = (r, groups.get(r["group"], Counter()))
+    if set(selected) != set(expected):
+        return None
+    out = Counter()
+    waits = []
+    for r, usage in selected.values():
+        for k in ("target", "read", "exact", "confirmed", "wrong_confirmed"):
+            out[k] += r[k]
+        out["exact_files"] += r["exact"] == r["read"] == r["target"]
+        out["files"] += 1
+        out["skip"] += not usage["requests"]
+        out.update(usage)
+        if usage["requests"]:
+            waits.append(usage["seconds"])
+    out["median"] = median(waits) if waits else 0
+    return out
+
+
+def comparisons(root):
+    from scripts.bench_gateway import RESPONSES, DECISIONS
+    seeds = ((6121510,1), (6121521,6), (6121522,13), (6121523,11))
+    cases = {(s,i,k) for s,i in seeds for k in ("english", "korean", "parallel", "mixed", "partial")}
+    gateway, openai = root/"gateway", root/"live"
+    rows = [("OpenAI", openai, ["match1c","matchO"], mode) for mode in ("react","cascade")]
+    rows.append(("OpenAI", openai, ["reviewO"], "cascade_review"))
+    rows.extend((m, gateway, ["match1","match2"], "react") for m in RESPONSES.values())
+    rows.extend((m, gateway, ["headers"], "titles") for m in RESPONSES.values())
+    rows.extend((m, gateway, ["headers"], "title_choices") for m in DECISIONS.values())
+    lines = ["## 같은 20개 파일에서의 비교", "",
+             "합성 제목 4종과 범례가 일부 없는 대조군 1종을 네 가지 시드로 만들었습니다. "
+             "각 묶음이 모두 끝난 행만 표시합니다. 이전 503 중단 시도는 총비용에는 포함하고 비교에서는 분리했습니다. "
+             "호출을 생략한 파일도 전체 일치율 분모에 남기고, 대기 시간은 요청한 파일별 추론 HTTP 대기 합계의 중앙값입니다.",
+             "", "| 모델 | 모드 | 일치 파일 | 원본 일치 인원 | 읽은 인원 | 오확정 | 무호출 파일 | 요청 | 대기(초) | USD |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for model, folder, labels, mode in rows:
+        c = matched(folder, labels, mode, model, cases)
+        if c is not None:
+            lines.append(f"| {model} | {mode} | {c['exact_files']}/{c['files']} | {c['exact']}/{c['target']} | "
+                         f"{c['read']} | {c['wrong_confirmed']} | {c['skip']} | {c['requests']} | "
+                         f"{c['median']:.1f} | {dollars(c['nano'])} |")
+    return lines + ["", "titles는 열 제목만 보내는 단일 응답, title_choices는 같은 입력의 객관식입니다. "
+                    "금액·직원 정보를 보내는 ReAct와 비용 및 입력 내용이 다릅니다. "
+                    "무호출은 사전 검사에서 제외하거나 규칙으로 끝낸 경우입니다.", ""]
 
 
 def audit(folder):
@@ -88,7 +149,8 @@ def section(provider, folder):
         models = r.get("models", {})
         path = r.get("selected") or "미선택"
         if models:
-            path = {"decisions":models["decisions"], "react":models["responses"]}.get(path, path)
+            path = {"decisions":models["decisions"], "react":models["responses"],
+                    "responses":models["responses"]}.get(path, path)
         lines.append(f"| {r['label']}{status} | {r['seed']} / {r['style']} | {r['kind']} | {r['mode']} | {path} "
                      f"| {r['exact']} / {r['read']} / {r['target']} | {r['wrong_confirmed']} | {g['requests']} "
                      f"| {g['seconds']:.2f} | {dollars(g['nano'])} |")
@@ -102,6 +164,7 @@ def report(root=OUT.parent):
              "", "이번 실험의 추정치입니다. 결제 명세·구독료·개인 Codex 사용량·Render 비용을 포함하지 않습니다. "
              "캐시 읽기와 쓰기는 총 입력에, 추론은 출력에 포함됩니다. 외부 요청은 분할 전송을 포함합니다. "
              "대기 시간은 추론 HTTP 요청의 합계입니다. 카탈로그 조회와 로컬 검산 시간은 제외합니다.", ""]
+    lines.extend(comparisons(root))
     for title, subdir in (("OpenAI", "live"), ("OpenGateway", "gateway")):
         section_lines, sums = section(title, root/subdir)
         lines.extend(section_lines)
