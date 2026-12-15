@@ -129,6 +129,16 @@ KINDS = [
 ]
 _OTHER = Kind("other", "", OWNER_STAFF, "ack", "기타", "내용을 확인한 뒤 '확인 처리'로 닫을 수 있어요.")
 ACKABLE = {k.code for k in KINDS if k.form == "ack"} | {"other"}
+# 금액은 맞지만 법정 기재사항 5(계산방법·시간 수)만 원본에 없어 보류한 사유. 사장님이 '그냥 보내기'로 닫을 수 있다
+# (2026-12-15 팀 결정, docs/05) — 금액 검산·합계·식별 사유는 여기 넣지 않는다 (그건 고쳐야 풀린다)
+WAIVABLE = {"hours", "reproduce", "prorate", "weekly_hours"}
+WAIVED_BY = "사장님 결정 (계산방법 미기재로 발송)"
+WAIVED_NOTE = ("계산방법(근로시간 수)이 원본에 없어 적지 못한 채 발송 — 사장님이 경고를 보고 결정. "
+               "법정 기재사항 5 누락이라 과태료 대상이 될 수 있음 (근로기준법 시행령 제27조의2 제5호)")
+
+
+def waived(rec) -> bool:
+    return any(a.get("op") == "ack" and a.get("args", {}).get("code") in WAIVABLE for a in rec.actions)
 
 
 def classify(question: str) -> Kind:
@@ -605,7 +615,7 @@ def apply_post(records: list[PayrollRecord], store: Store | None):
             keep, closed = [], False
             for q in rec.questions:
                 k = classify(q)
-                if k.code == code and k.code in ACKABLE:
+                if k.code == code and (k.code in ACKABLE or k.code in WAIVABLE):
                     rec.resolved.append({"question": q, "reason": a["reason"], "by": a["by"], "at": a["at"],
                                          "action_id": a["id"]})
                     closed = True
@@ -621,14 +631,17 @@ def finalize(rec: PayrollRecord):
     if rec.income_type == IncomeType.BUSINESS:
         rec.status, rec.confirmed_by = Status.EXCLUDED, None
         return
-    legal_ok = all(st == "ok" for _, _, st, _ in legal_checklist(rec))
+    w = waived(rec)
+    legal_ok = all(st == "ok" or (n == 5 and w) for n, _, st, _ in legal_checklist(rec))
+    if w and WAIVED_NOTE not in rec.notes:
+        rec.notes.append(WAIVED_NOTE)
     if not rec.questions and not legal_ok:
         rec.questions.append("법정 기재사항 6/6 미충족 — 비어 있는 칸을 채워야 확정")
     if rec.questions:
         rec.status, rec.confirmed_by = Status.REVIEW, None
     else:
         rec.status = Status.CONFIRMED
-        rec.confirmed_by = "담당자 확인" if rec.actions or rec.rule_origin else ("위임 규칙" if rec.delegated else "자동")
+        rec.confirmed_by = (WAIVED_BY if w else "담당자 확인") if rec.actions or rec.rule_origin else ("위임 규칙" if rec.delegated else "자동")
 
 
 # ───────────────────────── 사무소 확인 요청 (메시지 초안만 — 자동 발송하지 않음)
@@ -664,6 +677,9 @@ def office_inquiry(res) -> dict:
     for n, it in enumerate(items, 1):
         lines.append(f"{n}. [{it['label']}] {it['who']}")
         lines.append(f"   - {it['question']}" + (f" (원본 {it['locs']})" if it["locs"] else ""))
+    if any(classify(it["question"]).code in WAIVABLE for it in items):
+        lines += ["", "※ 시간에 따라 달라지는 수당은 임금명세서에 계산방법(근로시간 수)을 적어야 해서 여쭙니다 (근로기준법 시행령 제27조의2 제5호).",
+                  "   번거로우시겠지만 다음 달부터 급여대장에 연장·야간·휴일 근로시간 열을 함께 넣어 주시면 따로 여쭙지 않겠습니다."]
     lines += ["", "회신 주시면 반영한 뒤 직원들에게 명세서를 보내겠습니다. 감사합니다."]
     return {"n": len(items), "items": items, "text": "\n".join(lines)}
 

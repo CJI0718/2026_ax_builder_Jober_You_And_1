@@ -101,3 +101,36 @@ def test_scanned_split_tables_are_held():
     finish([res])
     assert len(res.records) == 7
     assert all(r.status != Status.CONFIRMED for r in res.records)      # OCR은 사람이 원본과 대조
+
+
+def _held_by(res, code):
+    from jober_payroll.review import classify
+    return [r for r in res.records if r.questions and all(classify(q).code == code for q in r.questions)]
+
+
+def test_send_anyway_closes_only_calc_basis_holds(tmp_path):
+    """'그냥 보내기'(2026-12-15): 계산방법(시간)만 빠진 보류는 사장님 결정으로 닫고, 금액은 그대로·메모는 남긴다."""
+    from jober_payroll.review import WAIVED_BY, WAIVED_NOTE, Store
+    f = glob.glob(os.path.join(DIR, "메일첨부용", "03_*"))[0]
+    store = Store(str(tmp_path / "review"))
+    res = process_file(f, store)
+    finish([res], store)
+    held = _held_by(res, "hours")
+    assert held                                              # 연장수당 시간 근거만 없는 직원
+    before = {r.employee.emp_no: (v(r.gross), v(r.deduction_total), v(r.net)) for r in held}
+    for r in held:
+        store.add_action("ack", {"rid": r.record_id},
+                         {"code": "hours"}, "사장님", "그냥 보내기", {})
+    res = process_file(f, store)
+    finish([res], store)
+    after = {r.employee.emp_no: r for r in res.records}
+    for sid, money in before.items():
+        r = after[sid]
+        assert r.status == Status.CONFIRMED and r.confirmed_by == WAIVED_BY
+        assert (v(r.gross), v(r.deduction_total), v(r.net)) == money and WAIVED_NOTE in r.notes
+
+
+def test_money_holds_are_not_waivable():
+    from jober_payroll.review import WAIVABLE, classify
+    for q in ["지급총액 − 공제총액이 실지급액과 다름", "지급 항목합과 지급총액이 다름", "스캔본(OCR)으로 읽은 금액 — 원본 이미지와 대조 확인 필요"]:
+        assert classify(q).code not in WAIVABLE
