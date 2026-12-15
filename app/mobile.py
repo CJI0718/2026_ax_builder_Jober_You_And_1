@@ -1029,10 +1029,22 @@ def calc_card(mst, wp, period, recs, carded=(), asked=None):
                     for q in r.questions if q.startswith(f"{i.name_raw} ")})
     names = ", ".join(r.employee.name for r in group[:5]) + (f" 외 {len(group) - 5}명" if len(group) > 5 else "")
     rids = [r.record_id for r in group]
-    mst.say(f"{names} — {len(group)}명은 금액은 다 맞게 읽었는데, {'·'.join(items) or '시간 수당'}의 근로시간이 급여대장에 없어요.\n"
-            f"⚖️ {CALC_WHY}\n⚠️ {CALC_WARN}",
-            [chip("세무사에게 묻기", "ask_office_many", rids=rids, code="hours", wp=wp, period=period, dark=True),
-             chip("그냥 보내기", "send_anyway", rids=rids, wp=wp, period=period)], kind="question")
+    what = "·".join(items) or "시간 수당"
+    lines = []                                    # 누가 얼마 (원본 위치) — 사장님이 원본과 대조할 수 있게
+    for r in group:
+        for i in r.pay_items():
+            if i.amount.value and any(q.startswith(f"{i.name_raw} ") for q in r.questions):
+                loc = MI._loc(i.amount.source)
+                lines.append(f"· {r.employee.name}{f'({r.employee.emp_no})' if r.employee.emp_no else ''} "
+                             f"{i.name_raw} {AS.won(i.amount.value)}원" + (f" — {loc}" if loc else ""))
+    m = mst.say(f"{names} — {len(group)}명은 금액은 다 맞게 읽었는데, {what}을 몇 시간 일해서 받았는지가 급여대장에 없어요.\n"
+                f"세무사에게 물으면 직원별 시간을 받아 계산방법까지 적은 명세서로 보낼 수 있어요. "
+                f"다음 달부터 급여대장에 시간 열을 넣어 달라는 부탁도 같이 해요.\n"
+                + "\n".join(lines[:12]) + (f"\n· 외 {len(lines) - 12}건" if len(lines) > 12 else "")
+                + f"\n⚠️ {CALC_WARN}",
+                [chip("세무사에게 묻기", "ask_office_many", rids=rids, code="hours", wp=wp, period=period, dark=True),
+                 chip("그냥 보내기", "send_anyway", rids=rids, wp=wp, period=period)], kind="question")
+    m["why"] = CALC_WHY
     return True
 
 
@@ -1789,7 +1801,9 @@ def _office_groups(mst, period, records):
     if not AS.valid_period(period):
         return []
     asked = mst.data.get("asked", {})
-    return MI.topics(records, lambda r, q: _asked_key(period, r, q) in asked)
+    # 계산방법(시간)만 빠진 직원은 '세무사에게 묻기 / 그냥 보내기' 카드(calc_card) 하나로 묻는다 — 여기서는 빼서 두 번 묻지 않음
+    return MI.topics(records, lambda r, q: _asked_key(period, r, q) in asked
+                     or (_calc_only(r) and R.RV.classify(q).code in R.RV.WAIVABLE))
 
 
 def _net_card(cards, rid):
