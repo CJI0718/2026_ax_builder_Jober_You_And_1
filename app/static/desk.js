@@ -52,10 +52,10 @@ if (search) {
     const state = filters.find(b => b.getAttribute('aria-pressed') === 'true')?.dataset.state || 'all';
     const query = simplify(search.value);
     const terms = period ? search.value.trim().split(/\s+/).map(simplify) : [query];
-    let visible = 0, ready = 0, sent = 0, held = 0;
+    let visible = 0, ready = 0, sent = 0, held = 0, deferred = 0;
     clients.forEach((el, index) => {
       const status = el.dataset.status;
-      const show = prefix === 'client' && (state === 'ready' || state === 'sent')
+      const show = prefix === 'client' && ['ready','sent','deferred'].includes(state)
         ? Number(el.dataset[state]) > 0
         : state === 'all' || state === status || (state === 'todo' && ['office', 'check'].includes(status));
       el.hidden = !show || (period?.value && el.dataset.period !== period.value)
@@ -65,12 +65,14 @@ if (search) {
         ready += Number(el.dataset.ready || 0);
         sent += Number(el.dataset.sent || 0);
         held += Number(el.dataset.hold || 0);
+        deferred += Number(el.dataset.deferred || 0);
       }
     });
     const count = document.getElementById(prefix + '-count');
     count.textContent = prefix === 'check' ? (query ? '검색 결과 ' + visible + '명' : '')
       : historyList ? '발송 시도 ' + visible + '건'
-        : '회사·귀속월 ' + visible + '개 · 발송 가능 ' + ready + '건 · 보류 ' + held + '건 · 보냄 ' + sent + '건';
+        : '회사·귀속월 ' + visible + '개 · 발송 가능 ' + ready + '건 · 보류 ' + held + '건 · 보냄 ' + sent + '건'
+          + (deferred ? ' · 발송 전 확인 ' + deferred + '건' : '');
     if (reset) reset.disabled = !query && !period.value && state === 'all';
     document.getElementById(prefix + '-empty').hidden = visible > 0;
   };

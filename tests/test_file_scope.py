@@ -53,13 +53,35 @@ def test_dashboard_uses_same_pending_scope_as_delivery(current):
                     if WP in r and MONTH in r)
     before = row()
     assert 'data-ready="5"' in before and 'class="client-payday small"' in before
+    assert 'data-deferred="0"' in before
     upload(app, c)
     assert (WP, MONTH) in run.STATE["file_scope"]
     pending = row()
     assert 'data-ready="0"' in pending and 'data-status="check"' in pending
+    # 명단 대조 중인 6건은 모두 검토 상태다. 확정 후 발송 대기와 중복 집계하지 않는다.
+    assert 'data-hold="6"' in pending and 'data-deferred="0"' in pending
     assert "명단 비교" in pending and "ready-link" not in pending
     assert c.post(SCOPE, data=get_choice(c, "keep")).status_code == 302
-    assert 'data-ready="5"' in row()
+    assert 'data-ready="5"' in row() and 'data-deferred="0"' in row()
+
+
+def test_ready_deferred_and_delivered_partition_confirmed(current):
+    run, _, _ = current
+    entries = run._co_records(WP, MONTH)
+    one, two = entries[0][1], entries[1][1]
+    log = [dict(version=run.delivery.version(one), result="모의 발송")]
+    for args, expected, cause in [
+        ({}, (4, 1, 0), ""),
+        ({"history_issue":True}, (0, 1, 4), "발송 이력 확인"),
+        ({"repeated":{one.record_id,two.record_id}}, (3, 1, 1), "중복 내역 대조"),
+        ({"pending":{(WP, MONTH):True}}, (0, 1, 4), "직원 명단 비교"),
+        ({"locked":{entries[0][0]}}, (0, 1, 4), "사무소 확정본 확인"),
+    ]:
+        rows, counts = run.worklist.clients(run.STATE["results"], args.pop("locked",set()),log,**args)
+        row = next(r for r in rows if r["wp"]==WP and r["period"]==MONTH)
+        assert (row["ready"], row["sent"], row["deferred"]) == expected
+        assert row["defer_reason"] == cause
+        assert counts["with_deferred"] == int(bool(expected[2]))
 
 
 def get_choice(c, action):

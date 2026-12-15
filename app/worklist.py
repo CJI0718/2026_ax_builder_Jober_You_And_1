@@ -172,11 +172,26 @@ def clients(results, locked, log, repeated=(), *, history_issue=False, pending=N
         draft = any(key in locked for key, _ in entries)
         ready = 0 if scope or history_issue else len(versions - done.keys())
         sent = len({delivery.version(r) for _, r in confirmed} & done.keys())
+        # 판독이 확정되어도 발송 이력·자료 범위·중복·확정본 확인이 남은 내역은 따로 보여 준다.
+        deferred = len(confirmed) - ready - sent
+        reasons = []
+        if deferred:
+            if scope:
+                reasons.append("직원 명단 비교")
+            if history_issue:
+                reasons.append("발송 이력 확인")
+            if any(r.record_id in repeated for _, r in confirmed):
+                reasons.append("중복 내역 대조")
+            if any(k in locked for k, _ in confirmed):
+                reasons.append("사무소 확정본 확인")
+            if not reasons:
+                reasons.append("같은 명세서 대조")
         state = ("check" if scope else "office" if office else "check" if held or draft or overlap or (history_issue and confirmed) else "ready" if ready
                  else "sent" if sent else "excluded")
         rows.append({"wp": wp, "period": period, "files": files, "n": len(entries),
                      "scope": scope, "dates": dates, "missing_date": sum(not r.pay_date for r in active),
                      "hold": len(held), "ready": ready, "sent": sent, "locked": draft,
+                     "deferred": deferred, "defer_reason": " · ".join(reasons),
                      "office": len(office), "focus": focus, "state": state, "repeated": overlap,
                      "ins": sum(any(a.state == "확인 필요" and a.layer in ("공제검산", "유형신호", "법정하한")
                                     for a in r.audits) for _, r in entries)})
@@ -188,4 +203,5 @@ def clients(results, locked, log, repeated=(), *, history_issue=False, pending=N
     # 한 장부에 보류와 발송 가능한 명세서, 이미 보낸 명세서가 동시에 있을 수 있다.
     counts["with_ready"] = sum(bool(r["ready"]) for r in rows)
     counts["with_sent"] = sum(bool(r["sent"]) for r in rows)
+    counts["with_deferred"] = sum(bool(r["deferred"]) for r in rows)
     return rows, counts
