@@ -173,7 +173,8 @@ def _solve(path, year, transport, cfg, summary):
         from .agent import run_agent
         run = run_agent(path, year, transport=tr.get("responses"), cfg=cfg)
         parts.append(("react", run))
-    agg = {"turns": 0, "tool_calls": 0, "tokens_in": 0, "tokens_out": 0, "tokens_reasoning": 0, "images": 0, "tries": 0}
+    agg = dict(turns=0, tool_calls=0, tokens_in=0, tokens_out=0, tokens_reasoning=0,
+               cached_in=0, cache_write_in=0, images=0, tries=0)
     for _, r in parts:
         s = r.summary()
         for k in agg:
@@ -186,8 +187,7 @@ def _solve(path, year, transport, cfg, summary):
     last = run.summary()
     summary.update(source="모델", **agg, stop=" → ".join(f"{n}: {r.stop}" for n, r in parts), reason=last.get("reason", ""),
                    seconds=round(sum(r.seconds for _, r in parts), 1), solved_by=best[0],
-                   steps=[{"by": n, **{k: v for k, v in r.summary().items() if k not in ("file",)},
-                           "cached_in": getattr(r, "cached_in", 0)} for n, r in parts])
+                   steps=[{"by": n, **{k: v for k, v in r.summary().items() if k != "file"}} for n, r in parts])
     if len(parts) > 1:      # 기록에는 두 단계 모두 남긴다
         run.trace = [{"by": n, **t} for n, r in parts for t in r.trace]
         run.tries = [{"by": n, **t} for n, r in parts for t in r.tries]
