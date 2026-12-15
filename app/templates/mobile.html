@@ -48,9 +48,6 @@
         {% if stage == 'ready' %}
         <a class="mmenu-item mmenu-set" href="{{ url_for('mobile.settings') }}">⚙️ 설정 · 고치기<span>받는 방법 · 사무소 · 직원 번호 · 보내는 시각</span></a>
         <a class="mmenu-item" data-tour="archive" href="{{ url_for('mobile.archive') }}">보관함<span>몇 월에 무엇을 받고 보냈는지 · 연말정산</span></a>
-        {% if m.profile.inbox_addr %}
-        <a class="mmenu-item" href="{{ url_for('mobile.inbox_page') }}">급여대장 받는 주소<span>{{ m.profile.inbox_addr }} · 세무사님께 안내</span></a>
-        {% endif %}
         <a class="mmenu-item" data-tour="contacts" href="{{ url_for('mobile.contacts_page') }}">세무사·노무사 연락처<span>{% if calls %}{{ calls|map(attribute='role')|join(' · ') }}{% if not config.PT_MODE %} · 바로 전화{% endif %}{% else %}문제가 생기면 바로 연락하도록 저장{% endif %}</span></a>
         <a class="mmenu-item" href="{{ url_for('mobile.home', tour=1) }}">기능 소개 다시 보기<span>화면 어디에 무엇이 있는지</span></a>
         <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mmenu-item">

@@ -58,7 +58,7 @@ def _bots(mobile, n=8):
 def test_demo_2027_full_story(env):
     run, mobile, c = env
     c.get("/m")
-    for lab in ["네, 시작", "전용 주소로", "첫 메일 도착", "맞아요", "시연용 연락처", "시연용 번호", "좋아요"]:
+    for lab in ["네, 시작", "내 메일 연결", "시연 메일함", "맞아요", "시연용 연락처", "시연용 번호", "좋아요"]:
         _press(c, mobile, lab)
     st = mobile.M().data
     assert st["stage"] == "ready"

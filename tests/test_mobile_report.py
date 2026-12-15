@@ -228,7 +228,7 @@ def test_setup_by_direct_upload(boot):
     c.get("/m")
     _press(c, mobile, "네, 시작")
     ask = [m for m in mobile.M().data["messages"] if m["who"] == "bot"][-1]
-    assert [ch["label"] for ch in ask["chips"]] == ["전용 주소로 받기 (추천)", "내 메일 연결하기", "파일을 직접 올릴게요"]
+    assert [ch["label"] for ch in ask["chips"]] == ["내 메일 연결하기", "파일을 직접 올릴게요"]
     _press(c, mobile, "직접 올릴게요")
     assert mobile.M().data["stage"] == "upload"
     assert "급여대장 파일 고르기" in c.get("/m").get_data(as_text=True)       # 채팅 안에 파일 고르는 버튼
@@ -258,37 +258,42 @@ def test_setup_upload_can_switch_to_mail(boot):
     assert mobile.M().data["stage"] == "mail" and not mobile.M().profile.get("mail")
 
 
-# ───────────────────────── 5) 초기 설정: 회사 전용 받는 주소 (메일 비밀번호·2단계 인증 없이)
+# ───────────────────────── 5) 회사 전용 주소(CC)는 뺐다 — 메일 수신 서버가 없어 실제로 받을 수 없음 (2026-12-15)
 
-def test_setup_by_inbox_address(boot):
+def test_inbox_address_removed(boot):
     tmp, start = boot
     run, mobile, c = start([D07])
     c.get("/m")
     _press(c, mobile, "네, 시작")
-    _press(c, mobile, "전용 주소로")
-    mst = mobile.M()
-    addr = mst.profile["inbox_addr"]
-    assert mst.data["stage"] == "inbox" and addr.startswith("pay-") and addr.endswith("@in.jober-demo.test")
-    assert addr in mst.data["messages"][-1]["text"]
-    page = c.get("/m/inbox?setup=1").get_data(as_text=True)
-    assert addr in page and "참조(CC)" in page and "sms:" in page and "mailto:" in page
-    for lab in ["첫 메일 도착", "맞아요", "시연용 연락처로 채우기", "시연용 번호", "좋아요"]:
-        _press(c, mobile, lab)
-    mst = mobile.M()
-    assert mst.data["stage"] == "ready" and mst.profile["inbox_addr"] == addr       # 주소는 한 번 만들면 그대로
-    assert mst.profile["mail"] == "전용 주소" and "password" not in json.dumps(mst.profile)
-    assert "급여대장 받는 주소" in c.get("/m").get_data(as_text=True)               # 메뉴에서 다시 볼 수 있음
-    assert "참조(CC)" in c.get("/m/inbox").get_data(as_text=True)
-
-
-def test_naver_recommends_inbox_address(boot):
-    tmp, start = boot
-    run, mobile, c = start([D07])
-    c.get("/m")
-    for lab in ["네, 시작", "내 메일 연결", "네이버"]:
+    texts = " ".join(m["text"] + " ".join(ch["label"] for ch in m["chips"]) for m in mobile.M().data["messages"])
+    assert "전용 주소" not in texts and "참조(CC)" not in texts
+    c.post("/m/act", data={"action": "way_inbox", "args": "{}"})              # 버튼을 억지로 눌러도 열리지 않음
+    assert not mobile.M().profile.get("inbox_addr") and mobile.M().data["stage"] == "way"
+    for lab in ["내 메일 연결", "네이버"]:
         _press(c, mobile, lab)
     last = mobile.M().data["messages"][-1]
-    assert "2단계 인증" in last["text"] and last["chips"][0]["action"] == "way_inbox"
+    assert "2단계 인증" in last["text"] and all(ch["action"] != "way_inbox" for ch in last["chips"])
+    assert c.get("/m/inbox").status_code == 302
+
+
+def test_hosted_link_has_no_real_mail(boot):
+    """배포 링크(공용 화면)에서는 실제 메일함 연결을 열지 않는다 — 시연 메일함·파일 올리기만."""
+    tmp, start = boot
+    run, mobile, c = start([D07])
+    run.app.config["HOSTED"] = True
+    try:
+        c.get("/m")
+        for lab in ["네, 시작", "내 메일 연결"]:
+            _press(c, mobile, lab)
+        last = mobile.M().data["messages"][-1]
+        assert "실제 메일함을 연결하지 않아요" in last["text"]
+        assert [ch["action"] for ch in last["chips"]] == ["connect_demo", "way_upload"]
+        assert c.get("/m/mail/connect?provider=네이버 메일").status_code == 403
+        assert c.get("/m/mail/google").status_code == 403
+        _press(c, mobile, "시연 메일함")
+        assert mobile.M().data["stage"] == "office"
+    finally:
+        run.app.config.pop("HOSTED", None)
 
 
 # ───────────────────────── 6) 세무사·노무사 색 구분 + 사무소 바꾸기 / 7) 설정 · 고치기
@@ -324,9 +329,10 @@ def test_settings_fix_without_restart(boot):
     for word in ["급여대장 받는 방법", "세무사·노무사 사무소", "직원 알림톡 번호", "보내는 방식", "처음부터 다시"]:
         assert word in page
     # 받는 방법 바꾸기 → 준비 끝 상태 그대로
-    c.post("/m/settings", data={"do": "way_inbox"})
+    assert "전용 주소" not in page
+    c.post("/m/settings", data={"do": "way_upload"})
     mst = mobile.M()
-    assert mst.data["stage"] == "ready" and mst.profile["mail"] == "전용 주소" and mst.profile["inbox_addr"]
+    assert mst.data["stage"] == "ready" and mst.profile["mail"] == "직접 올리기"
     # 보내는 방식: 잘못된 값은 저장 안 함, 맞으면 저장
     assert "09:00처럼" in c.post("/m/settings", data={"do": "send", "send_time": "9시", "alert_pct": "10"}).get_data(as_text=True)
     c.post("/m/settings", data={"do": "send", "send_time": "08:30", "alert_pct": "25", "dispute_route": "always_both"})

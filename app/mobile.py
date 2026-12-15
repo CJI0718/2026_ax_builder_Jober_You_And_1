@@ -135,6 +135,18 @@ def real():
 
 # 실사용 모드에서 숨기는 버튼: 가상 메일함·가상 번호·시간 흉내, 그리고 메일 수신 서버가 있어야 하는 '전용 주소'
 DEMO_ACTIONS = {"connect_demo", "upload_demo", "inbox_demo", "way_inbox", "contacts_demo", "next_mail", "demo_reply", "reserve_due"}
+# 회사 전용 주소(세무사가 참조(CC)로 넣으면 받음)는 메일 수신 서버가 없어 실제로 받을 수 없다 → 어느 모드에서도 열지 않는다 (2026-12-15)
+NO_INBOX = {"way_inbox", "inbox_demo"}
+
+
+HOSTED_MAIL = ("이 링크에서는 실제 메일함을 연결하지 않아요. 평가자분들이 화면을 함께 써서 다른 분께 메일이 보일 수 있고, "
+               "공용 서버에 메일 비밀번호를 받지 않기 위해서예요.\n"
+               "실제 메일 연결(네이버·Gmail)은 PC에서 실사용판으로 켰을 때 돼요. 여기서는 시연 메일함(가상)이나 파일 직접 올리기로 해 보세요.")
+
+
+def hosted():
+    """배포 링크(app/server.py)로 떠 있는지 — 실제 메일함 연결 버튼·화면을 닫는다."""
+    return bool(R.app.config.get("HOSTED"))
 
 
 class _Store(AS.MobileStore):
@@ -1936,7 +1948,7 @@ def inbox_page():
     R._ensure()
     mst = M()
     P = mst.profile
-    if not P.get("inbox_addr"):
+    if True:                       # 전용 주소(CC)는 뺐다 — NO_INBOX 참고. 예전 상태 파일에 주소가 남아 있어도 열지 않음
         return redirect(url_for("mobile.home"))
     text = inbox_notice(mst)
     to = next((c.get("email") for c in contacts(mst) if c.get("email")), "")
@@ -2366,6 +2378,8 @@ def _demo_label(i):
 def mail_connect():
     """메일 로그인 정보 넣기 — 비밀번호는 여기서 사장님이 직접. 저장은 윈도우 자격 증명 관리자에만."""
     R._ensure()
+    if hosted():
+        return render_template("message.html", title="이 링크에서는 메일을 연결하지 않아요", body=HOSTED_MAIL), 403
     mst = M()
     prov = request.values.get("provider") or "네이버 메일"
     if prov not in MC.PROVIDERS:
@@ -2418,6 +2432,8 @@ def _connected(mst, prov, mails):
 def mail_google():
     """'Google로 계속하기' → 구글 허용 화면으로. 구글 앱 정보가 없으면 앱 비밀번호 화면으로 안내."""
     R._ensure()
+    if hosted():
+        return render_template("message.html", title="이 링크에서는 메일을 연결하지 않아요", body=HOSTED_MAIL), 403
     if not GC.enabled():
         return redirect(url_for("mobile.mail_connect", provider="Gmail", nogoogle=1))
     mst = M()
@@ -3250,14 +3266,14 @@ def _intent(mst, it):
 
 def handle(mst, a, g, *, draft=None):
     P = mst.profile
-    if real() and a in DEMO_ACTIONS:
+    if (real() and a in DEMO_ACTIONS) or a in NO_INBOX:
         return
     if R.app.config.get("PT_MODE"):
         if a == "start":
             mst.set_stage("way")
             mst.say("시연용 메일함으로 세무사에게 받은 급여대장을 읽어 볼게요. 가상 파일을 직접 올릴 수도 있어요.",
                     [chip("시연 메일함으로 시작", "connect_demo", provider="시연 메일함", dark=True),
-                     chip("전용 주소 예시 보기", "way_inbox"), chip("파일을 직접 올릴게요", "way_upload")])
+                     chip("파일을 직접 올릴게요", "way_upload")])
             return
         if a in ("connect", "way_mail"):
             mst.say("PT 모드에서는 시연용 메일함을 사용해요.",
@@ -3265,18 +3281,10 @@ def handle(mst, a, g, *, draft=None):
             return
     if a == "start":               # 먼저 받는 방법: 메일 연결(자동) 또는 파일 직접 올리기
         mst.set_stage("way")
-        if real():
-            mst.say("세무사·노무사에게 급여대장을 어떻게 받으세요?\n"
-                    "· 내 메일 연결: Gmail은 구글 로그인 한 번(메일 보기 권한만), 네이버 등은 IMAP 설정 후 아이디·비밀번호.\n"
-                    "· 직접 올리기: 받은 파일을 그때그때 올려요 (노트북은 창에 끌어다 놓아도 돼요).",
-                    [chip("내 메일 연결하기", "way_mail", dark=True), chip("파일을 직접 올릴게요", "way_upload")])
-            return
         mst.say("세무사·노무사에게 급여대장을 어떻게 받으세요?\n"
-                "· 전용 주소 (추천): 이 회사만의 받는 주소를 드려요. 세무사님이 참조(CC)에 넣기만 하면 제가 알아서 읽어요 — 메일 비밀번호·2단계 인증 필요 없음.\n"
-                "· 내 메일 연결: Gmail은 구글 로그인 한 번, 네이버 등은 메일 설정이 필요해요.\n"
-                "· 직접 올리기: 받은 파일을 그때그때 올려요.",
-                [chip("전용 주소로 받기 (추천)", "way_inbox", dark=True), chip("내 메일 연결하기", "way_mail"),
-                 chip("파일을 직접 올릴게요", "way_upload")])
+                "· 내 메일 연결: Gmail은 구글 로그인 한 번(메일 보기 권한만), 네이버 등은 IMAP 설정 후 아이디·비밀번호.\n"
+                "· 직접 올리기: 받은 파일을 그때그때 올려요 (노트북은 창에 끌어다 놓아도 돼요).",
+                [chip("내 메일 연결하기", "way_mail", dark=True), chip("파일을 직접 올릴게요", "way_upload")])
     elif a == "way_inbox":
         P["mail"] = INBOX_WAY
         P.setdefault("inbox_addr", inbox_address())
@@ -3313,6 +3321,12 @@ def handle(mst, a, g, *, draft=None):
         wp, period, _ = ingest(mst, fs[0], UPLOAD_SENDER)
         mst.data["demo_next"] = 1
         _upload_found(mst, wp, period, os.path.basename(fs[0]))
+    elif a == "way_mail" and hosted():
+        mst.set_stage("mail")
+        mst.say(HOSTED_MAIL, [chip("시연 메일함으로 해 보기", "connect_demo", provider="시연 메일함", dark=True),
+                              chip("파일을 직접 올릴게요", "way_upload")])
+    elif a == "connect" and hosted():
+        mst.say(HOSTED_MAIL, [chip("시연 메일함으로 해 보기", "connect_demo", provider="시연 메일함", dark=True)])
     elif a == "way_mail":
         P.pop("mail", None)
         mst.set_stage("mail")
@@ -3327,9 +3341,8 @@ def handle(mst, a, g, *, draft=None):
                     "받는 권한은 ‘메일 보기’뿐이에요 — 읽음 표시·삭제·보내기는 못 해요.",
                     demo, link={"href": url_for("mobile.mail_google"), "label": "Google로 계속하기"})
         elif prov == "네이버 메일":
-            demo = [chip("전용 주소로 받기 (더 쉬워요)", "way_inbox", dark=True)] + demo
             mst.say("네이버 메일을 직접 연결하려면 PC 웹에서 IMAP 사용 설정과 2단계 인증·애플리케이션 비밀번호가 필요할 수 있어요 — 휴대폰으로는 번거로워요.\n"
-                    "더 쉬운 방법: ‘전용 주소로 받기’ — 세무사님이 참조(CC)에 주소 하나만 넣으면 돼요.\n"
+                    "번거로우면 ‘파일 직접 올리기’도 돼요.\n"
                     "그래도 직접 연결하려면: 네이버 메일 → 환경설정 → POP3/IMAP 설정 → IMAP ‘사용함’.\n"
                     "그다음 아래 화면에 네이버 아이디·비밀번호를 넣으면 돼요 (채팅에는 쓰지 마세요). 받은편지함을 읽기만 해요.",
                     demo, link={"href": url_for("mobile.mail_connect", provider=prov), "label": "네이버 로그인"})
@@ -3844,12 +3857,6 @@ def settings():
     msg = err = None
     if request.method == "POST":
         do = request.form.get("do")
-        if do == "way_inbox":
-            P.setdefault("inbox_addr", inbox_address())
-            P["mail"] = INBOX_WAY
-            R.STORE.log({"event": "설정 변경", "by": "담당자", "workplace": P.get("company"), "reason": "받는 방법 → 전용 주소"})
-            mst.save()
-            return redirect(url_for("mobile.inbox_page"))
         if do == "way_upload":
             P["mail"] = UPLOAD_WAY
             msg = "이제 받은 파일을 메뉴 → ‘급여대장 직접 올리기’로 올려 주세요."
@@ -3867,7 +3874,7 @@ def settings():
             mst.save()
     way = WAY_LABEL.get(P.get("mail")) or (f"내 메일 연결 · {P.get('mail')}" + (f" ({P.get('mail_addr')})" if P.get("mail_addr") else "")
                                            if P.get("mail") else "아직 안 정함")
-    return render_template("mobile_settings.html", title="설정 · 고치기", P=P, way=way, offs=offices(mst), msg=msg, err=err,
+    return render_template("mobile_settings.html", title="설정 · 고치기", P=P, way=way, hosted=hosted(), offs=offices(mst), msg=msg, err=err,
                            roster=P.get("roster", []), pct=P.get("alert_pct", ALERT_PCT_DEFAULT), m=mst.data,
                            ready=mst.stage == "ready", gmail=not R.app.config.get("PT_MODE") and GC.enabled())
 

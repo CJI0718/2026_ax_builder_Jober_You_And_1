@@ -60,4 +60,5 @@ def create():
         raise RuntimeError(f"JOBER_PASSWORD를 {MIN_PASSWORD}자 이상으로 정해야 서버를 열 수 있음")
     from run import app
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD
+    app.config["HOSTED"] = True             # 공용 링크: 평가자들이 화면을 함께 쓴다 → 실제 메일함 연결은 열지 않음 (mobile.hosted)
     return Gate(app, password)
