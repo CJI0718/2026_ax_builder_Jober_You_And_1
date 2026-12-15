@@ -103,7 +103,9 @@ def topics(records, skip):
         for k, q in questions:
             code = _GROUP.get(k.code, k.code)
             # 원문을 숫자로 바꾸기 전에는 합계 차이를 확정할 수 없다.
-            if unread and k.code in {"pay_sum", "ded_sum", "net"}:
+            if k.code in review.HEADER_ASK:
+                text = ("공통 열", "", review.header_location(rec, k.code, q))
+            elif unread and k.code in {"pay_sum", "ded_sum", "net"}:
                 code = "nonnumeric"
                 text = (rec.employee.name, k.label + " 재확인", _loc(rec.row_source))
             else:
@@ -111,13 +113,18 @@ def topics(records, skip):
             ask = ("금액과 계산 결과가 저장된 엑셀 원본을 부탁드립니다." if code in _ORIGINAL
                    else "해당 항목이 이번 달 급여에 맞는지 확인해 주세요.")
             label, ask = _TOPICS.get(code, (k.label, ask))
+            ask = review.HEADER_ASK.get(code, ask)
             group = groups.setdefault(code, dict(label=label, ask=ask, entries={}))
             who, fact, loc = text
             origin = (rec.file, (rec.row_source.sheet if rec.row_source else "") or "")
             if code == "color_mark":
                 fact = ""
             key = (origin, who, fact, loc)
-            group["entries"].setdefault(key, dict(who=who, fact=fact, loc=loc, origin=origin, rid=rec.record_id))
+            entry = group["entries"].setdefault(key, dict(who=who, fact=fact, loc=loc, origin=origin, rid=rec.record_id))
+            if code in review.HEADER_ASK:
+                ids = group.setdefault("affected", {}).setdefault(key, set())
+                ids.add(rec.record_id)
+                entry["fact"] = f"검토 대상 {len(ids)}명"
     return [dict(label=g["label"], ask=g["ask"], lines=list(g["entries"].values()))
             for code in dict.fromkeys([*_TOPICS, *groups]) if (g := groups.get(code))]
 

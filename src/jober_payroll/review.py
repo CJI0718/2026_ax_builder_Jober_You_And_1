@@ -754,6 +754,33 @@ def finalize(rec: PayrollRecord):
 
 # ───────────────────────── 사무소 확인 요청 (메시지 초안만 — 자동 발송하지 않음)
 
+HEADER_ASK = {
+    "header_scope": "국세와 지방세, 공제 전과 공제 후를 구분할 수 있도록 해당 열 제목을 수정한 원본을 부탁드립니다.",
+    "header_mismatch": "항목 코드와 판독 결과가 다릅니다. 해당 열에 지급·공제 항목명을 적은 원본을 부탁드립니다.",
+    "unknown_tax": "해당 공제 열이 어떤 세금인지 알려 주세요. 제목이 잘못됐다면 수정본을 부탁드립니다.",
+}
+
+
+def header_location(rec, code, question):
+    """공통 제목 문의에는 직원 정보나 미확인 원문을 넣지 않고 원본 열 위치만 쓴다."""
+    ref = rec.row_source
+    cols = []
+    if code == "unknown_tax":
+        for item in rec.deduction_items():
+            if item.name_raw and question.startswith(f"세금 항목 구분 필요 — '{item.name_raw}'의 세목을 "):
+                ref = item.amount.source
+                if ref and ref.col:
+                    cols.append(ref.col)
+    elif code in HEADER_ASK and (m := re.search(r"\(([0-9]{1,5}(?:, [0-9]{1,5}){0,5})열\)", question)):
+        cols = [int(n) for n in m[1].split(", ")]
+    if not cols or any(not 1 <= c <= 16384 for c in cols):
+        return "열 제목"
+    if ref and ref.cell and re.fullmatch(r"[A-Z]{1,3}\d+", ref.cell):
+        from openpyxl.utils import get_column_letter
+        return "·".join(get_column_letter(c) for c in cols) + "열"
+    return "·".join(map(str, cols)) + "열"
+
+
 def office_inquiry(res) -> dict:
     """한 파일(= 한 사무소가 보낸 급여대장)에서 사무소가 답해야 할 보류 사유를 묶어 확인 요청문 초안을 만든다."""
     groups: dict[tuple, list] = {}
@@ -766,7 +793,11 @@ def office_inquiry(res) -> dict:
                 continue
             loc = rec.row_source.short() if rec.row_source else ""
             # 이름·금액이 빠진 같은 문장은 묶는다 (예: 임시값 각주 3명)
-            groups.setdefault((k.code, q), []).append((rec, loc))
+            if k.code in HEADER_ASK:
+                sheet = rec.row_source.sheet if rec.row_source else ""
+                loc = " ".join(filter(None, (sheet, header_location(rec, k.code, q))))
+                q = HEADER_ASK[k.code]
+            groups.setdefault((k.code, q, loc if k.code in HEADER_ASK else ""), []).append((rec, loc))
     if not groups:
         return {"n": 0, "items": [], "text": ""}
     first = res.records[0]
@@ -774,11 +805,13 @@ def office_inquiry(res) -> dict:
     period = first.period or ""
     pm = f"{period[:4]}년 {int(period[5:])}월 " if period else ""
     items = []
-    for (code, q), recs in groups.items():
+    for (code, q, common), recs in groups.items():
         k = next(x for x in KINDS if x.code == code)
-        who = ", ".join(f"{r.employee.name}{'(' + r.employee.birth + ')' if r.employee.birth else ''}" for r, _ in recs)
-        items.append({"label": k.label, "who": who, "question": q, "locs": ", ".join(l for _, l in recs if l),
-                      "rids": [r.record_id for r, _ in recs]})
+        rids = list(dict.fromkeys(r.record_id for r, _ in recs))
+        who = f"공통 열 · {len(rids)}명" if common else ", ".join(r.employee.name or "성명 확인" for r, _ in recs)
+        items.append({"label": k.label, "who": who, "question": q,
+                      "locs": common or ", ".join(l for _, l in recs if l), "rids": rids,
+                      "shared": bool(common), "replace": bool(common) and k.form == "none"})
     lines = [f"[임금명세서 발송 전 확인 요청] {wp} {pm}급여대장", "",
              f"안녕하세요. {wp} 급여 담당자입니다.",
              f"보내 주신 '{res.file}'로 직원별 임금명세서를 만드는 중, 아래 {len(items)}건은 원본만으로 확정할 수 없어 확인을 부탁드립니다.", ""]

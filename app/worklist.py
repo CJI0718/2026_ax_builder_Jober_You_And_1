@@ -56,9 +56,20 @@ def upload_issue(result):
     return pdf_issue(result)
 
 
-def reading(result):
+def reading(result, records=None):
     """화면에는 채택한 배치와 확인할 것만 보인다. 모델 응답·오류 전문은 노출하지 않는다."""
     info = result.llm or {}
+    blocked = set()
+    for r in result.records if records is None else records:
+        if r.status == Status.REVIEW:
+            for question in r.questions:
+                kind = review.classify(question)
+                if kind.code in review.HEADER_ASK:
+                    blocked.add(kind.code)
+    if blocked:
+        if blocked == {"unknown_tax"}:
+            return "세금 항목 확인", "공제 합계만으로는 세금 종류를 알 수 없어요. 작성처에 세목을 확인해 주세요."
+        return "열 제목 확인", "합계가 맞아도 항목 구분이 불분명해요. 사무소에 열 제목이 명확한 수정본을 요청해 주세요."
     if info.get("adopted"):
         if info.get("unclassified"):
             return ("항목명 확인", f"표준 항목을 정하지 못한 지급·공제 칸이 {info['unclassified']}개 있어요. "
@@ -87,6 +98,7 @@ def reading(result):
 def review_title(rec):
     """직원마다 다른 오류가 전체 자료에 반복되는 안내에 가려지지 않게 한다."""
     order = {"source_identity": 0, "nonnumeric": 0, "no_formula_result": 0, "pay_sum": 1, "ded_sum": 1, "net": 2,
+             "header_scope": 1, "header_mismatch": 1, "unknown_tax": 2,
              "no_gross": 2, "prorate": 3, "hours": 3, "negative": 3, "total_row": 6,
              "color_mark": 7, "block_layout": 7, "legal": 8}
     q = min(rec.questions, key=lambda item: order.get(review.classify(item).code, 4))

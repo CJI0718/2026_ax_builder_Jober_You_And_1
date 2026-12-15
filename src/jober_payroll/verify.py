@@ -11,7 +11,7 @@ from itertools import combinations
 from math import floor
 import re
 
-from .headers import FIXED_ALLOWANCES
+from .headers import FIXED_ALLOWANCES, conflict
 from .normalize import calendar_date, valid_birth
 from .context import missing_workplace
 from .schema import Check, IncomeType, ItemKind, PayrollRecord, Status
@@ -388,7 +388,8 @@ def judge(rec: PayrollRecord, same_name_count: int = 1):
                              else "사업장명 근거가 원본에 없음 — 담당자가 지정 필요")
     for i in rec.deduction_items():
         # 산술로 공제임을 알아도 어느 세금인지는 확인되지 않는다.
-        if _unknown_tax(i):
+        if _unknown_tax(i) and not (conflict(i.name_raw) and any(
+                q.startswith("원본 열 제목의 구분이 충돌함") for q in rec.questions)):
             rec.questions.append(f"세금 항목 구분 필요 — '{i.name_raw}'의 세목을 원본과 대조해 주세요.")
         if i.amount.value is not None and i.amount.value < 0:
             rec.questions.append(f"{i.name_raw}이(가) 음수({won(i.amount.value)}) — 연말정산·중도정산 환급인지 확인")
