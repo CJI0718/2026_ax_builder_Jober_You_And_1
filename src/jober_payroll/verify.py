@@ -19,6 +19,15 @@ from .schema import Check, IncomeType, ItemKind, PayrollRecord, Status
 _EVID = "코드 재현 일치 — 산식 결과가 원본 금액({src})과 같음"
 MONTHLY_HOURS = Decimal(209)   # 주 40시간 + 주휴 8시간 기준 월 소정근로시간 (통상임금 산정 관행)
 _TAX_LABEL = re.compile(r"국세|지방세|지방소득|소득세|주민세|원천|갑근세|세금|세액|tax|withhold|levy", re.I)
+_SETTLED_TAX = re.compile(r"(?:(?:중도|연말)?정산(?:지방소득세|소득세|지방세)|(?:지방소득세|소득세|지방세)(?:중도|연말)?정산)(?:분|액)?")
+
+
+def _unknown_tax(item):
+    if item.name_std or not item.amount.value:
+        return False
+    # 구체적인 정산 세목은 일반 공제와 분리해 원문대로 표시한다. 괄호와 수식어를 지우지 않는다.
+    raw = "".join(item.name_raw.split())
+    return bool(_TAX_LABEL.search(raw) and not _SETTLED_TAX.fullmatch(raw))
 
 
 def won(v) -> str:
@@ -379,7 +388,7 @@ def judge(rec: PayrollRecord, same_name_count: int = 1):
                              else "사업장명 근거가 원본에 없음 — 담당자가 지정 필요")
     for i in rec.deduction_items():
         # 산술로 공제임을 알아도 어느 세금인지는 확인되지 않는다.
-        if not i.name_std and i.amount.value and _TAX_LABEL.search("".join(i.name_raw.split())):
+        if _unknown_tax(i):
             rec.questions.append(f"세금 항목 구분 필요 — '{i.name_raw}'의 세목을 원본과 대조해 주세요.")
         if i.amount.value is not None and i.amount.value < 0:
             rec.questions.append(f"{i.name_raw}이(가) 음수({won(i.amount.value)}) — 연말정산·중도정산 환급인지 확인")

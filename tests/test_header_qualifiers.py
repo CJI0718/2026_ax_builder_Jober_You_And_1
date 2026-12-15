@@ -96,3 +96,15 @@ def test_new_phrases_are_correct_or_held(tmp_path, monkeypatch, kind):
     monkeypatch.setenv("JOBER_AI_HEADERS", "0")
     for seed,index in ((6121611,2),(6121612,4),(6121613,8),(6121614,9),(6121615,12),(6121616,14)):
         assert L.evaluate(tmp_path, seed, index, kind)["ok"]
+
+@pytest.mark.parametrize("label, ask", [
+    ("정산소득세", False), ("정산 지방세", False), ("지방소득세 연말정산액", False),
+    ("중도정산소득세", False), ("정산소득세(지방세 포함)", True), ("정산 세액", True),
+    ("정산소득세 미확인", True), ("원천징수 조정", True),
+])
+def test_separate_settlement_items_preserve_printed_tax_names(label, ask):
+    from types import SimpleNamespace
+    from jober_payroll.verify import _unknown_tax
+    item = SimpleNamespace(name_raw=label, name_std=None, amount=SimpleNamespace(value=100))
+    assert _unknown_tax(item) is ask
+    assert item.name_raw == label and item.name_std is None
