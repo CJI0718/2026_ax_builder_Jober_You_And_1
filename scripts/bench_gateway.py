@@ -10,47 +10,18 @@ import re
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import bench_live as B
 from jober_payroll.llm.usage import Usage
+from jober_payroll.llm.gateway import exchange, read_key, route, serving_model
 
 OUT = B.OUT.parent / "gateway"
-HOST = "https://apis.opengateway.ai/v1/"
 DECISIONS = {"decider": "sionic-ai/decider-4b", "jev": "sionic-ai/jev-omni"}
 RESPONSES = {"eco": "deepseek/deepseek-v4.1-flash-eco", "fast": "deepseek/deepseek-v4.1-flash-ultrafast",
              "mimo": "xiaomi/mimo-v2.6-flash-ultrafast", "ergo": "amazon/ergo-1.0-ultrafast"}
 NANO = 10**9
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-def exchange(endpoint, key=None, body=None):
-    if endpoint not in ("models", "credits", "decisions", "responses"):
-        raise ValueError("미지원 경로")
-    if (endpoint in ("decisions", "responses")) != (body is not None):
-        raise ValueError("전송 방식 불일치")
-    if endpoint != "models" and not key:
-        raise ValueError("전용 키 필요")
-    headers = {"Accept": "application/json", "Content-Type": "application/json"}
-    if key and endpoint != "models":
-        headers["Authorization"] = "Bearer " + key
-    data = json.dumps(body, ensure_ascii=False, allow_nan=False).encode() if body is not None else None
-    req = urllib.request.Request(HOST+endpoint, data=data, headers=headers)
-    try:
-        with urllib.request.build_opener(NoRedirect()).open(req, timeout=105) as res:
-            return json.load(res)
-    except urllib.error.HTTPError as e:
-        e.close()
-        raise RuntimeError(f"Gateway HTTP {e.code}") from None
-    except Exception as e:
-        raise RuntimeError(f"Gateway {type(e).__name__}") from None
 
 
 def decimal(value):
@@ -77,14 +48,7 @@ def candidate(catalog, model, ep):
     """공개 목록의 global 표기는 합성 시험만 허용한다. 정책·계약 검토를 대신하지 않는다."""
     if model not in {"decisions": DECISIONS.values(), "responses": RESPONSES.values()}[ep]:
         raise ValueError("검토하지 않은 모델")
-    matches = [m for m in catalog if m["id"] == model]
-    if len(matches) != 1 or matches[0].get("status") != "active":
-        raise ValueError("활성 모델 확인 필요")
-    m = matches[0]
-    if (ep not in m["endpoints"] or "text" not in m["modalities"]["input"]
-            or not m["providers"] or not all(p.get("id") == "sionic-ai"
-            and p.get("region") in ("global", "kr", "ap-seoul-1") for p in m["providers"])):
-        raise ValueError("단일 제공자·지역·경로 확인 필요")
+    m = serving_model(catalog, model, ep)
     p = m["pricing"]
     for kind in ("prompt", "completion"):
         if decimal(p[kind]) > decimal(p["list"][kind]):
@@ -123,22 +87,6 @@ def answers(response, request):
         result.append(dict(name=name, type="choice", choice=a["choice"], confidence=a.get("confidence"),
                            probabilities=[dict(value=k, probability=v) for k, v in probs.items()]))
     return {**response, "answers": result}
-
-
-def read_key(path):
-    s = path.read_text(encoding="utf-8-sig").strip()
-    if not re.fullmatch(r"[A-Za-z0-9_.\-]{20,}", s):
-        raise ValueError("전용 키 파일 형식 확인 필요")
-    return s
-
-
-def route(resp):
-    seq = resp.get("debug", {}).get("routing") or []
-    if (not seq or seq[-1].get("status") != "succeeded" or any(
-            r.get("provider") != "sionic-ai" or r.get("region") not in ("global", "kr", "ap-seoul-1")
-            for r in seq)):
-        raise ValueError("예상한 공급 경로인지 확인 필요")
-    return seq[-1]["region"]
 
 
 def charge(usage, pricing, actual):

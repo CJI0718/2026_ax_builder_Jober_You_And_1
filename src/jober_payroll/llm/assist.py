@@ -260,6 +260,11 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
     why = trigger(res)
     if why is None:                  # 규칙 엔진이 문제없이 읽은 파일은 손대지 않는다
         return None
+    if cfg.provider != "openai":
+        if cfg.provider in config.GATEWAY_MODELS:
+            from .titles import assist_titles
+            return assist_titles(path, res, year, cfg, why)
+        return None
     views = V.views(path)
     if not views:
         return None
@@ -297,6 +302,9 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
         if cfg.cache and key in _TRIED:
             spec, ev, interrupted = _TRIED[key]
             summary.update(source="앞선 시도", turns=0, tool_calls=0, tokens_in=0, tokens_out=0, stop="앞서 시도한 결과")
+        elif cfg.cache_only:
+            res.skipped.append("LLM 보조: 설정이 바뀌어 이전 파일의 외부 재요청을 생략했어요.")
+            return None
         else:
             stop = _blocked(cfg)
             if stop:

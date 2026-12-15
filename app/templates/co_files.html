@@ -6,6 +6,7 @@
 <div class="head-row desk-title">
     <h1>급여대장 자료함</h1>
     <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" class="inline" data-upload>
+      <input type="hidden" name="ai_at_open" value="{{ ai_choice() }}">
       <button class="btn" type="button" onclick="this.form.elements.file.click()">＋ 급여대장 올리기</button>
       <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" multiple hidden>
     </form>
@@ -89,6 +90,7 @@
     {% if not (s.scope and x.key.startswith('upload:') and x.res.file in s.scope.entry.hashes) %}
     <details class="filever"><summary>수정본으로 교체하거나 이 파일 빼기</summary>
       <form action="{{ url_for('file_replace', key=x.key) }}" method="post" enctype="multipart/form-data" class="mini">
+        <input type="hidden" name="ai_at_open" value="{{ ai_choice() }}">
         <input type="hidden" name="next" value="{{ url_for('co_files', wp=wp, period=period) }}">
         <label class="btn small">새 버전 파일 고르기 <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" hidden onchange="this.closest('form').querySelector('.fname').textContent=this.files[0]?.name||''"></label>
         <span class="fname small muted"></span>

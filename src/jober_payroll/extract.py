@@ -53,6 +53,7 @@ class FileResult:
     signals: list[dict] = field(default_factory=list)   # 검토 요청본 문구 (ver1): [{text, loc}]
     origin: dict | None = None                          # 작성처(사무소) 감지 결과 (offices.detect_origin)
     llm: dict | None = None                             # LLM 보조 요약 (docs/22, 켰을 때만)
+    ai_provider: str | None = None                      # 웹 자료함의 최초 판독 설정
 
 
 # ───────────────────────── 공통 도우미

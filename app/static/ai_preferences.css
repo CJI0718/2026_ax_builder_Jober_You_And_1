@@ -1,0 +1,33 @@
+.preferences { max-width: 620px; padding: 14px 20px 40px; word-break: keep-all; overflow-wrap: anywhere; }
+.preferences header, .name { display: flex; align-items: center; gap: 9px; }
+.preferences header { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.preferences header a { display: grid; place-items: center; width: 42px; height: 42px; margin-left: -10px; border-radius: 50%; }
+.preferences header a:hover { background: var(--gray); }
+.preferences header span { margin-left: auto; font-size: 13px; color: var(--muted); }
+.preferences h1 { margin-top: 24px; font-size: clamp(23px, 5vw, 28px); }
+.preferences p { margin: 4px 0; }
+.intro, .detail, .preferences details { color: var(--muted); font-size: 14px; }
+.preferences fieldset { display: grid; gap: 10px; border: 0; padding: 0; margin: 20px 0 14px; min-width: 0; }
+.option { display: flex; gap: 12px; align-items: flex-start; padding: 15px 16px; border-radius: 16px; border: 1px solid #dadde5; cursor: pointer; }
+.option:has(input:checked) { background: #f2f5ff; border-color: #7595f4; box-shadow: inset 0 0 0 1px #7595f4; }
+.option:has(input:focus-visible) { outline: 2px solid var(--hr-ink); outline-offset: 2px; }
+.option:has(input:disabled) { color: var(--muted); background: #fafafa; cursor: default; }
+.option input { flex: 0 0 19px; width: 19px; height: 19px; margin: 3px 0; accent-color: #385bc1; }
+.name { flex-wrap: wrap; row-gap: 4px; font-size: 16px; font-weight: 600; }
+.name small { padding: 1px 7px; font-size: 12px; color: var(--hr-ink); background: var(--hr-soft); border-radius: 7px; }
+.detail { display: block; line-height: 1.5; margin-top: 4px; }
+.missing { font-size: 13px; color: var(--hold); }
+.scope, .preferences .notice { background: var(--gray); font-size: 14px; padding: 14px 16px; border-radius: 14px; }
+.scope p { color: var(--muted); }
+.preferences .notice { background: var(--ok-soft); color: var(--ok); margin-top: 16px; }
+.preferences .warning { color: var(--hold); background: var(--hold-soft); }
+.preferences button { width: 100%; min-height: 50px; margin: 16px 0; }
+.preferences button:disabled { background: var(--gray); color: var(--muted); cursor: default; border-color: var(--line); }
+.preferences summary { padding: 8px 0; }
+.preferences details p { margin: 0 0 10px; }
+@media (max-width: 430px) {
+  .preferences { padding: 8px 16px 30px; }
+  .option { padding: 13px 12px; gap: 10px; }
+  .name { font-size: 15px; }
+  .preferences h1 { margin-top: 18px; }
+}

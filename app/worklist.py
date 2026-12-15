@@ -53,12 +53,19 @@ def upload_issue(result):
                                              for s in result.skipped):
         return ("전월·누계 등 비교용 금액을 제외하니 이번 달 급여를 확인할 수 없어요. "
                 "당월 지급·공제·실지급액이 표시된 원본을 다시 올려 주세요.")
+    if result and not result.records and (getattr(result, "llm", None) or {}).get("notice"):
+        return result.llm["notice"]
     return pdf_issue(result)
 
 
 def reading(result, records=None):
     """화면에는 채택한 배치와 확인할 것만 보인다. 모델 응답·오류 전문은 노출하지 않는다."""
     info = result.llm or {}
+    if info.get("mode") == "titles":
+        if info.get("adopted"):
+            return "열 제목 판독", "승인된 제목으로 항목을 구분하고 원본 금액을 검산했어요. 각 열을 확인해 주세요."
+        if info.get("notice"):
+            return "판독 보류", info["notice"]
     blocked = set()
     for r in result.records if records is None else records:
         if r.status == Status.REVIEW:

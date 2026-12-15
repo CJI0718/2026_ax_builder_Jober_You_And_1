@@ -8,6 +8,7 @@
     <p class="muted">사업장 {{ counts.clients }}곳 · 급여대장 {{ rows|length }}개 · 급여 내역 {{ tot.n }}건</p>
   </div>
   <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" class="inline" data-upload>
+    <input type="hidden" name="ai_at_open" value="{{ ai_choice() }}">
     <input type="hidden" name="next" value="admin">
     <button type="button" class="btn" onclick="this.form.elements.file.click()">＋ 급여대장 올리기</button>
     <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" multiple hidden>

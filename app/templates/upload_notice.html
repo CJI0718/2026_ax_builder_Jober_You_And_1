@@ -4,4 +4,6 @@
   다른 평가자도 이 화면을 볼 수 있어요. 실제 직원 정보와 급여 자료는 올리지 마세요.
   {% if payroll_upload|default(true) %}{{ upload_ai_notice() }}{% endif %}
 </aside>
+{% elif not config.PT_MODE and payroll_upload|default(true) and request.endpoint not in ('dashboard', 'home_root') and upload_ai_notice() %}
+<p class="small muted">{{ upload_ai_notice() }}</p>
 {% endif %}

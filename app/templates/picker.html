@@ -4,6 +4,7 @@
 {% include 'upload_notice.html' %}
 <section class="start-grid">
   <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" class="upload-zone" data-upload>
+    <input type="hidden" name="ai_at_open" value="{{ ai_choice() }}">
     <span class="eyebrow">사업주 · 급여 담당자</span>
     <h1>급여대장을 올려 주세요</h1>
     <p>직원별 금액을 원본과 대조하고, 확인한 명세서를 보낼 수 있어요.</p>

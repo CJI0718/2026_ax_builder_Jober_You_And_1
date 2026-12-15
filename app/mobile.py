@@ -381,7 +381,7 @@ def mail_ingest(mst, m):
                 if new:
                     mst.data["uploads"].remove(n)
                     mst.data["upload_sha"].pop(n)
-                    os.remove(os.path.join(R.UPLOADS, n))
+                    R.ai_settings.remove_upload(R, os.path.join(R.UPLOADS, n))
                     R.load_all()
                 _keep_aside(n, data)
                 other.append(n)
@@ -983,7 +983,6 @@ def _save_review(rec, **data):
 
 def ask_next(mst, wp, period, recs, bundled=False):
     """보류 하나를 골라 질문. 같은 '처음 보는 열'은 여러 직원이라도 한 번만 묻는다."""
-    from jober_payroll import suggest as SG
     carded = {x.get("rid") for x in open_alerts(mst, period)}          # 특이점 카드로 이미 묻는 행
     asked = mst.data.get("asked", {})
     if calc_card(mst, wp, period, recs, carded, asked):
@@ -995,13 +994,13 @@ def ask_next(mst, wp, period, recs, bundled=False):
               and not (bundled and (MI.office_question(r, q) or R.RV.classify(q).code == "block_layout"))]
         if not qs:
             continue
-        cands = SG.candidates_for(r)
+        cands = R.candidates_for(r)
         for q, e in cands.items():
             if q not in qs:
                 continue
             top = next((c for c in e["cands"] if c.get("number")), e["cands"][0] if e["cands"] else None)
             raw = e["raw"]
-            n = sum(1 for _, x in recs if any(v["raw"] == raw for v in SG.candidates_for(x).values()))
+            n = sum(1 for _, x in recs if any(v["raw"] == raw for v in R.candidates_for(x).values()))
             why = ""
             if top:
                 rs = [t for t, _ in top.get("reasons", [])]
@@ -3634,12 +3633,11 @@ def handle(mst, a, g, *, draft=None):
     elif a == "reserve_due":   # 시연 조작: 예약 시간이 됐다고 치기
         fire_reservations(mst, force=True)
     elif a == "pick_std":
-        from jober_payroll import suggest as SG
         rid = g["rid"]
         _, rec = R.STATE["index"][rid]
         wp, period = rec.workplace, R._pkey(rec)
         targets = [r for _, r in company_recs(wp, period) if r.status == Status.REVIEW
-                   and any(v["raw"] == g["raw"] and v["item_key"] == g["item"] for v in SG.candidates_for(r).values())]
+                   and any(v["raw"] == g["raw"] and v["item_key"] == g["item"] for v in R.candidates_for(r).values())]
         if not any(t.record_id == rid for t in targets):
             mst.say("지금 확인할 수당과 달라 적용하지 않았어요. 최신 급여대장을 확인해 주세요.")
             return
@@ -4043,7 +4041,7 @@ def reset():
     for name in mst.data["uploads"]:
         p = os.path.join(R.UPLOADS, name)
         if _mobile_owned(mst, name):
-            os.remove(p)
+            R.ai_settings.remove_upload(R, p)
             removed.add(name)
     # PC 자료함에 남은 회사의 검토·발송 이력은 유지한다.
     shared = wp and any(os.path.isfile(R.STATE["paths"][k]) for k, r in R._co_records(wp, None))

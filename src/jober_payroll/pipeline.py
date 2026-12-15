@@ -19,19 +19,25 @@ SUPPORTED = (".xlsx", ".xlsm", ".csv", ".pdf", ".xls", ".docx", ".hwpx", ".hwp",
              ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
 
 
-def process_file(path: str, store=None, *, patterns=True) -> FileResult:
+def process_file(path: str, store=None, *, patterns=True, ai_provider=None, cache_only=False) -> FileResult:
     """추출 → (ver1) 담당자 조치·위임 규칙 적용 → 검산·판정. 교차 대조·확인 처리는 finish()에서."""
     from .review import apply_pre, file_sha
     from . import attendance
     res = extract_file(path, join_attendance=False)
+    res.ai_provider = ai_provider
     if patterns:
         from .patterns import recover
         recover(path, res)
-    from .llm.config import enabled as _llm_on      # 탈부착 LLM 보조 (docs/22). 꺼져 있으면 아무것도 하지 않음
-    if _llm_on():
+    from .llm import config
+    # CLI는 환경 설정, 웹은 이 파일을 처음 받은 시점의 선택을 쓴다. 명시적 차단은 항상 우선한다.
+    web_ai = ai_provider in config.PROVIDERS and ai_provider != "off" and config._env("JOBER_LLM") in (None, "1")
+    if web_ai or (ai_provider is None and config.enabled()):
         from .llm.assist import assist
         try:
-            assist(path, res)
+            if ai_provider is None:
+                assist(path, res)
+            else:
+                assist(path, res, cfg=config.load(ai_provider, cache_only=cache_only))
         except Exception as e:                       # LLM 쪽이 실패해도 규칙 엔진 결과는 그대로
             res.skipped.append(f"LLM 보조 실패: {type(e).__name__}: {e}")
     # 패턴 복구·AI 적용으로 직원이 바뀔 수 있어 최종 원본 행들에 한 번만 연결한다.

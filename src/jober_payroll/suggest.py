@@ -65,9 +65,10 @@ def _table_context(rec, item) -> list[str]:
     return [i.name_raw for i in rec.items if i is not item] + list(rec.attendance)
 
 
-def suggest(rec: PayrollRecord, item) -> list[dict]:
+def suggest(rec: PayrollRecord, item, *, allow_ai=True) -> list[dict]:
     idx = next(k for k, i in enumerate(rec.items) if i is item)
-    ai = {c["code"]: c["reason"] for c in header_ai.suggest_headers([item.name_raw], _table_context(rec, item)).get(item.name_raw, [])}
+    suggestions = header_ai.suggest_headers([item.name_raw], _table_context(rec, item)) if allow_ai else {}
+    ai = {c["code"]: c["reason"] for c in suggestions.get(item.name_raw, [])}
     base = _fresh(rec)
     derive_calc_basis(base)
     before = _with_basis(base)
@@ -107,11 +108,11 @@ def other_choice() -> dict:
     return {"code": s.code, "desc": s.desc, "consequences": s.consequences()}
 
 
-def candidates_for(rec: PayrollRecord) -> dict:
+def candidates_for(rec: PayrollRecord, *, allow_ai=True) -> dict:
     """검토 화면용: {질문 문장: {item_key, raw, value, cands, other}}"""
     out = {}
     for i in inferred_pay_items(rec):
         q = next(q for q in rec.questions if q.startswith(infer_prefix(i.name_raw)))
         out[q] = {"item_key": f"{i.kind.value}:{i.name_raw}", "raw": i.name_raw, "value": i.amount.value,
-                  "cands": suggest(rec, i), "other": other_choice()}
+                  "cands": suggest(rec, i, allow_ai=allow_ai), "other": other_choice()}
     return out

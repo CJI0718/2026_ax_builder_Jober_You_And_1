@@ -1,6 +1,8 @@
 """LLM 보조 설정 — 전부 환경변수(또는 저장소 루트 .env, git 제외)로. 기본은 꺼짐 (docs/22).
 
 JOBER_LLM=1                켜기 (없으면 아무 것도 import·호출하지 않음)
+JOBER_LLM_PROVIDER         openai(기본) · ergo · deepseek · off
+OPENGATEWAY_API_KEY        OpenGateway 전용 키. 또는 OPENGATEWAY_API_KEY_FILE에 키 파일 경로
 JOBER_LLM_MODE             cascade(기본, 2026-12-10 잠정: decisions → 실패 시 react) · react(GPT ReAct만) · decisions(Decisions API 객관식만)
 JOBER_LLM_MODEL            기본 gpt-6.2-sol (react)
 JOBER_LLM_DECISION_MODEL   기본 gpt-6-luna (decisions)
@@ -26,6 +28,9 @@ import sys
 from dataclasses import dataclass
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+GATEWAY_MODELS = {"ergo": "amazon/ergo-1.0-ultrafast", "deepseek": "deepseek/deepseek-v4.1-flash-ultrafast"}
+PROVIDERS = {"openai": "OpenAI", "ergo": "Ergo 1.0 UltraFast", "deepseek": "DeepSeek V4.1 Flash UltraFast",
+             "off": "규칙만 사용"}
 
 
 def _dotenv(path):
@@ -45,7 +50,12 @@ def _env(name, default=None):
 
 
 def enabled() -> bool:
-    return _env("JOBER_LLM") == "1"
+    return _env("JOBER_LLM") == "1" and default_provider() != "off"
+
+
+def default_provider():
+    name = _env("JOBER_LLM_PROVIDER", "openai")
+    return name if name in PROVIDERS else "off"
 
 
 @dataclass
@@ -66,10 +76,15 @@ class Config:
     replay: str | None = None
     record: str | None = None
     review_labels: bool = False
+    provider: str = "openai"
+    cache_only: bool = False
 
 
-def load() -> Config:
-    return Config(model=_env("JOBER_LLM_MODEL", "gpt-6.2-sol"), mode=_env("JOBER_LLM_MODE", "cascade"),
+def load(provider=None, *, cache_only=False) -> Config:
+    provider = default_provider() if provider is None else provider
+    return Config(provider=provider, cache_only=cache_only,
+                  model=GATEWAY_MODELS.get(provider, _env("JOBER_LLM_MODEL", "gpt-6.2-sol")),
+                  mode=_env("JOBER_LLM_MODE", "cascade"),
                   decision_model=_env("JOBER_LLM_DECISION_MODEL", "gpt-6-luna"),
                   dec_tries=int(_env("JOBER_LLM_DEC_TRIES", 3)), effort=_env("JOBER_LLM_EFFORT", "medium"),
                   max_turns=int(_env("JOBER_LLM_MAX_TURNS", 12)), max_tools=int(_env("JOBER_LLM_MAX_TOOLS", 24)),
@@ -131,6 +146,8 @@ class ProviderBusy(RuntimeError):
 
 def transport(cfg: Config, endpoint: str = "responses"):
     """body → 응답 dict. 재생 모드면 녹화본을 순서대로 돌려준다. endpoint: responses / decisions"""
+    if cfg.provider != "openai" or cfg.cache_only:
+        raise RuntimeError("현재 판독 방식에서는 OpenAI를 호출하지 않습니다.")
     if cfg.replay:
         lines = [json.loads(x) for x in open(cfg.replay, encoding="utf-8") if x.strip()]
         it = iter(lines)

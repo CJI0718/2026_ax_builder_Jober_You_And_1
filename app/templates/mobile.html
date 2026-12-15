@@ -45,6 +45,9 @@
           <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
           <button class="mmenu-btn">새 메일 확인<span>{{ m.profile.office_name }} 메일 · 30분마다 자동{% if m.mail_checked_at %} · 마지막 {{ m.mail_checked_at[11:16] }}{% endif %}</span></button></form>
         {% endif %}
+        {% if stage != 'ready' and not config.PT_MODE %}
+        <a class="mmenu-item" href="{{ url_for('ai_preferences', via='setup') }}">환경설정<span>급여대장 판독 방식</span></a>
+        {% endif %}
         {% if stage == 'ready' %}
         <a class="mmenu-item mmenu-set" href="{{ url_for('mobile.settings') }}">⚙️ 설정 · 고치기<span>받는 방법 · 사무소 · 직원 번호 · 보내는 시각</span></a>
         <a class="mmenu-item" data-tour="archive" href="{{ url_for('mobile.archive') }}">보관함<span>몇 월에 무엇을 받고 보냈는지 · 연말정산</span></a>
@@ -52,6 +55,7 @@
         <a class="mmenu-item" href="{{ url_for('mobile.home', tour=1) }}">기능 소개 다시 보기<span>화면 어디에 무엇이 있는지</span></a>
         {% include 'upload_notice.html' %}
         <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mmenu-item">
+          <input type="hidden" name="ai_at_open" value="{{ ai_choice() }}">
           <label>급여대장 직접 올리기<span>메일로 안 온 파일 · 엑셀·csv·pdf·한글·워드·사진</span>
             <input type="file" name="file" multiple accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwp,.hwpx,.png,.jpg,.jpeg,.tif,.tiff,.bmp" onchange="this.form.submit()" hidden></label>
         </form>
@@ -341,6 +345,7 @@
       {% if x.kind == 'upload' and stage == 'upload' and loop.last %}
       {% include 'upload_notice.html' %}
       <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mupload">
+        <input type="hidden" name="ai_at_open" value="{{ ai_choice() }}">
         <label class="chip {{ '' if choose_company else 'dark' }}">{{ '다른 파일 올리기' if choose_company else '📎 급여대장 파일 고르기' }}
           <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwp,.hwpx,.png,.jpg,.jpeg,.tif,.tiff,.bmp" onchange="this.form.submit()" hidden></label>
       </form>
@@ -394,11 +399,13 @@
     e.preventDefault(); depth = 0; zone.hidden = true;
     var files = e.dataTransfer.files; if (!files.length) return;
     var fd = new FormData();
+    fd.append('ai_at_open', {{ ai_choice()|tojson }});
     for (var i = 0; i < files.length; i++) fd.append('file', files[i]);
     document.getElementById('mdropname').textContent = Array.prototype.map.call(files, function (f) { return f.name; }).join(', ');
     busy.hidden = false;
     fetch('{{ url_for('mobile.upload') }}', { method: 'POST', body: fd, credentials: 'same-origin' })
       .then(function (r) {
+        if (r.status === 409) throw new Error('판독 설정이 바뀌었어요. 새로고침 후 파일을 다시 선택해 주세요.');
         if (!r.ok) throw new Error(r.status === 413 ? '한 번에 올린 파일이 너무 커요. 나눠서 올려 주세요.' : '');
         location.href = r.redirected ? r.url : '{{ url_for('mobile.home') }}';
       })
