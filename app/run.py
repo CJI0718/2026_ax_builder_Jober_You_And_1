@@ -1504,7 +1504,7 @@ def review_act(rid):
             extra = f" · 연동 후보 {len(picks)}건 반영"
         elif op == "ack":
             code = f.get("code")
-            if code not in RV.ACKABLE:
+            if code not in RV.ACKABLE and code not in RV.WAIVABLE:
                 raise ValueError("이 사유는 확인 처리로 닫을 수 없어요. 값을 넣거나 금액을 고쳐야 풀립니다.")
             if not reason:
                 raise ValueError("확인 처리에는 근거(예: 사무소 회신 내용)를 꼭 적어 주세요.")

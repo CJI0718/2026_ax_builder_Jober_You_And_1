@@ -20,9 +20,10 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal, ROUND_HALF_UP
 
 from . import attendance, bilingual, headers as H, leave_table
+from . import ledger as LG
 from .context import (DEFAULT_YEAR, UNIT_LABELS, find_pay_date, find_period, find_unit,
                       find_workplace, parse_date, row_field, title_fields)
-from .grid import Grid, source_grids
+from .grid import Grid, load, source_grids
 from .normalize import parse_amount, parse_hours
 from .period_columns import dated_money, references as reference_amounts
 from .schema import (Amount, AmountGap, Employee, IncomeType, ItemKind, LineItem,
@@ -213,6 +214,8 @@ def _is_name(v) -> bool:
     s = _strip_code(_unwrap_name(v)[0])[0]
     if not s or _is_total(s) or s.startswith("※"):
         return False
+    if s in ("계속", "이월", "앞쪽", "전쪽", "이어서", "다음쪽"):                # 쪽 넘김 표시 ('M-085 | 계속 | 공제 …')
+        return False
     if re.fullmatch(r"[\d,.\-:]+(일|시간)?", s):
         return False
     if re.search(r"[가-힣\d](팀|본부|사업부|부서)$", s) and len(s) >= 3:      # '기획팀'은 사람 이름이 아니라 부서
@@ -284,18 +287,111 @@ def extract_file(path: str, default_year=DEFAULT_YEAR, *, join_attendance=True) 
         if g.hidden_sheet:
             res.skipped.append(f"'{g.sheet}'은 숨긴 시트라 제외했어요. 급여 대상이 있다면 시트를 표시하고 다시 올려 주세요.")
             continue
+        notes = list(g.notes)
+        lg = LG.find(g)
+        if lg:                                    # 전표·원장형 (한 줄 = 한 사람의 한 항목) → 한 사람 한 줄로 펼쳐 읽는다
+            pg, lnotes = LG.pivot(g, *lg)
+            if pg is not None:
+                g = pg
+                notes += lnotes
+            else:
+                res.skipped.extend(f"'{g.sheet}': {n}" for n in lnotes)
+        n0 = len(res.records)
         try:
             payroll = leave_table.payroll_grid(g)
             if payroll.separate_table:
                 res.skipped.append(payroll.separate_table)
             _extract_grid(payroll, res, default_year, file_texts)
+            for rec in res.records[n0:]:
+                rec.notes.extend(notes)
         except Exception as e:
             res.errors.append(f"시트 '{g.sheet}' 처리 실패: {type(e).__name__}: {e}")
     bilingual.match_summary(grids, res.records)
     _fill_workplace(res)
     if join_attendance:
         attendance.join(res)
+    for g in grids:
+        try:
+            _join_id_tables(g, res)
+        except Exception as e:
+            res.errors.append(f"시트 '{g.sheet}' 사번 표 잇기 실패: {type(e).__name__}: {e}")
     return res
+
+
+def _join_id_tables(g, res: FileResult):
+    """성명 없이 사번만 있는 '공제·차인지급표'를 앞 표의 직원에게 사번으로 잇는다 (팀원 시험 2차 03 모양).
+
+    - 사번이 이 파일 직원 한 명과만 맞을 때 잇는다 (이름으로는 잇지 않음). 이미 공제·실지급을 읽은 직원은 건드리지 않는다.
+    - 금액은 그 표의 원본 칸 그대로 (출처 = 그 칸). 표 끝 합계 줄이 있으면 열마다 이은 줄의 합과 맞춰 본다 —
+      다르면 이은 직원 모두 보류. 공제표에 없는 직원은 실지급을 못 읽은 채로 남아 검증에서 보류된다."""
+    if g.transposed:
+        return
+    by_id = {}
+    for rec in res.records:
+        if rec.file == g.file and rec.employee.emp_no:
+            by_id.setdefault(rec.employee.emp_no.strip(), []).append(rec)
+    if not by_id:
+        return
+    for h in range(1, g.nrows + 1):
+        lk = _row_lookups(g, h)
+        if any(std == "성명" for _, std in lk.values()) or not any(std == "사번" for _, std in lk.values()):
+            continue
+        cols, start, _, _ = _columns(g, h)
+        money = {c: d for c, d in cols.items() if d[0] in (H.DED, H.DEDTOT, H.NET)}
+        if len(money) < 2:
+            continue
+        idc = next(c for c, d in cols.items() if d[1] == "사번")
+        joined, total_row, missing = [], None, []
+        for r in range(start, g.nrows + 1):
+            v = g.get(r, idc)
+            if v is None or not str(v).strip():
+                if g.row_values(r):
+                    continue
+                break
+            if _is_total(v):
+                total_row = r
+                break
+            hits = by_id.get(str(v).strip(), [])
+            if len(hits) != 1:
+                missing.append(f"{r}행 사번 {v}")
+                continue
+            rec = hits[0]
+            if rec.deduction_total is not None or rec.net is not None or any(i.kind == ItemKind.DEDUCTION for i in rec.items):
+                continue
+            unit = 1000 if rec.gross is not None and rec.gross.unit == "천원" else 1
+            for c, (role, std, raw) in money.items():
+                a = _money(g.cell(r, c), unit)
+                if a is None:
+                    continue
+                if role == H.DED:
+                    rec.items.append(LineItem(ItemKind.DEDUCTION, raw, std, a))
+                elif role == H.DEDTOT:
+                    rec.deduction_total = a
+                else:
+                    rec.net = a
+            rec.notes.append(f"공제·실지급은 같은 파일의 사번 표({g.sheet} {h}행)에서 사번 {v}로 이어 붙임 (이름으로 잇지 않음)")
+            joined.append((r, rec))
+        if not joined:
+            continue
+        rows = {r for r, _ in joined}
+        res.skipped[:] = [x for x in res.skipped if not any(f"{r}행" in x and x.startswith(f"'{g.sheet}' {r}행") for r in rows)]
+        if missing:
+            for _, rec in joined:
+                rec.questions.append(f"사번 표({h}행~)에서 직원과 잇지 못한 줄이 있음: {', '.join(missing[:4])}")
+        if total_row is not None:
+            bad = []
+            for c, (role, std, raw) in money.items():
+                want = parse_amount(g.get(total_row, c)).value
+                got = [parse_amount(g.get(r, c)).value for r, _ in joined]
+                if want is None or any(x is None for x in got):
+                    continue
+                if sum(got, Decimal(0)) != want:
+                    bad.append(f"{raw} 합 {sum(got, Decimal(0)):,.0f} ≠ 합계 줄 {want:,.0f}")
+            for _, rec in joined:
+                if bad:
+                    rec.questions.append(f"사번 표 합계 줄과 안 맞음 ({total_row}행): " + "; ".join(bad[:3]))
+                else:
+                    rec.notes.append(f"사번 표 {len(joined)}줄의 열 합이 합계 줄({total_row}행)과 맞음")
 
 
 def _fill_workplace(res: FileResult):
@@ -354,7 +450,8 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
         kept = []
         for h in hdr_rows:
             if kept and h == kept[-1] + 1 and (_same_header_meaning(g, kept[-1], h)
-                                               or bilingual.header(g, kept[-1])[0]):
+                                               or bilingual.header(g, kept[-1])[0]
+                                               or _alt_header(g, kept[-1], h)):
                 repeats.add(h)
             elif kept and any(sig(h) == sig(k) for k in kept) and not _block_title(g, h, kept[-1]):
                 repeats.add(h)
@@ -380,6 +477,14 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
 
 
 # ───────────────────────── 표 찾기
+
+def _alt_header(g, a, b) -> bool:
+    """b줄이 a줄과 같은 자리에 사번·성명 같은 식별 열을 되풀이하고 나머지는 다른 금액 열인 머리글 — 지급 줄/공제 줄 머리글 (2행1인)."""
+    la, lb = _row_lookups(g, a), _row_lookups(g, b)
+    ids = [c for c, (role, std) in lb.items() if std == "성명"]
+    return bool(ids) and all(H.norm(g.get(a, c)) == H.norm(g.get(b, c)) for c in ids) and \
+        sum(1 for c in lb if H.norm(g.get(a, c)) != H.norm(g.get(b, c))) >= 2
+
 
 def _same_header_meaning(g, a, b) -> bool:
     """두 헤더 줄이 같은 열마다 같은 표준 항목을 가리키는가 (번역·다른 표기 줄). 5열 이상 겹치고 90% 이상 일치할 때만."""
@@ -527,12 +632,29 @@ def _columns(g, h):
                 if (c not in cols and g.get(h, c) is None and isinstance(v, str) and H.lookup(v)
                         and not H.group_role(v) and not title_fields([x for _, x in g.row_values(h - 1)])):
                     cols[c] = _coldef(v, None)
-        if len(lk_n) >= 2 and not has_name_next and not _row_has_money(g, h + 1):
+        # 아랫줄도 머리글인데 사번·이름 같은 식별 열을 같은 자리에 되풀이하는 경우 (지급 줄 머리글 / 공제 줄 머리글) — 팀원 시험 2차 07
+        repeat_ids = has_name_next and all(
+            H.norm(g.get(h, c)) == H.norm(g.get(h + 1, c))
+            for c, (_, std) in lk_n.items() if std == "성명") and len(lk_n) >= 4
+        if len(lk_n) >= 2 and (not has_name_next or repeat_ids) and not _row_has_money(g, h + 1):
             layout, start = "2행1인", h + 2
+            # 되풀이 머리글 줄의 아는 금액 열이 모두 공제(또는 모두 지급)면 그 줄의 모르는 열도 같은 묶음으로 본다
+            kinds = {role for c, (role, _) in lk_n.items() if role in (H.PAY, H.DED)}
+            cgroup = next(iter(kinds)) if repeat_ids and len(kinds) == 1 else None
+            if repeat_ids:
+                cont = _MoneyCont()
             for c, v in g.row_values(h + 1):
-                cont[c] = _coldef(v, None)
+                if repeat_ids and H.norm(v) == H.norm(g.get(h, c)):
+                    continue                          # 되풀이한 식별 열은 첫 줄 것을 쓴다
+                cont[c] = _coldef(v, cgroup)
         else:
             layout, start = "가로표", h + 1
+    label_row = h if layout == "2단헤더" else h - 1
+    if label_row >= 1 and not g.transposed:
+        for c in list(cols):
+            above = g.get(label_row, c)
+            if isinstance(above, str) and H.norm(above) in H.PREV_MONTH_LABELS:
+                cols[c] = (H.INFO, None, f"{above} {cols[c][2]}")     # 지난달 값: 표시만, 이번 달 계산·검산에 안 씀
     if g.transposed:
         layout = "전치형"
         for c, d in cols.items():
@@ -557,7 +679,17 @@ def _row_has_money(g, r):
 
 
 def _coldef(raw, group, hit=None):
+    if group in (H.PAY, H.DED) and H.norm(raw) in H.GROUP_TOTAL_WORDS:      # 지급 묶음의 '합계' = 지급총액, 공제 묶음 = 공제총액
+        return (H.GROSS, "지급총액", str(raw)) if group == H.PAY else (H.DEDTOT, "공제총액", str(raw))
     hit = hit or H.lookup(raw)
+    if group == H.PAY and (not hit or hit[0] == H.ATT):
+        # 지급 묶음 아래 짧은 이름: '연장'(→ 연장시간으로 읽히던 것)·'기본'은 금액 열이다 — '수당'·'급'을 붙여 사전에 있으면 그 항목
+        for suf in ("수당", "급"):
+            h2 = H.lookup(str(raw).strip() + suf)
+            if h2 and h2[0] == H.PAY:
+                return (H.PAY, h2[1], str(raw))
+        if hit:                                   # 지급 묶음 안의 근태 이름인데 수당 이름이 없으면 묶음을 믿고 지급 항목(이름 미정)
+            return (H.PAY, None, str(raw))
     if hit:
         role, std = hit
         if group == H.DED and role == H.PAY:  # 그룹이 공제인데 지급 이름이면 그룹을 믿는다
@@ -569,6 +701,42 @@ def _coldef(raw, group, hit=None):
 
 
 # ───────────────────────── 표 → 레코드
+
+_PERIOD_HEADS = {"귀속연월", "귀속월", "귀속년월", "귀속", "귀속기간"}
+_PAYDATE_HEADS = {"지급일", "지급일자", "급여지급일"}
+
+
+def _row_period_cols(g, h, start, end, name_col, year):
+    """표 안의 귀속연월·지급일 열 → 모든 직원 행이 같은 값일 때만 ((YYYY-MM, 근거), (날짜, 근거)). 하나라도 다르거나 비면 None."""
+    if g.transposed:
+        return None, None
+    found = {}
+    for c, v in g.row_values(h):
+        n = H.norm(v) if isinstance(v, str) else ""
+        if n in _PERIOD_HEADS:
+            found["p"] = c
+        elif n in _PAYDATE_HEADS:
+            found["d"] = c
+    rows = [r for r in range(start, end + 1) if _is_name(g.get(r, name_col))]
+    out = [None, None]
+    for i, k in enumerate(("p", "d")):
+        if k not in found or not rows:
+            continue
+        vals = {str(g.get(r, found[k]) or "").strip() for r in rows}
+        if len(vals) != 1 or not next(iter(vals)):
+            continue
+        v = next(iter(vals))
+        ref = g.cell(rows[0], found[k]).ref.label()
+        if k == "p":
+            m = re.fullmatch(r"(20\d{2})\s*[-./년]\s*(\d{1,2})\s*월?", v)
+            if m and 1 <= int(m.group(2)) <= 12:
+                out[0] = (f"{m.group(1)}-{int(m.group(2)):02d}", f"표 안 '{g.get(h, found[k])}' 열 ({ref} 등 {len(rows)}행 모두 '{v}')")
+        else:
+            d, assumed, _ = parse_date(v, year)
+            if d and not assumed:
+                out[1] = (d, f"표 안 '{g.get(h, found[k])}' 열 ({ref} 등 {len(rows)}행 모두 '{v}')")
+    return out[0], out[1]
+
 
 def _comparison_column(name):
     return isinstance(name, str) and re.fullmatch(
@@ -613,8 +781,18 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
     texts = block + sheet_label + top + foot + [("파일명", g.file)]
     raw_names = [d[2] for d in cols.values()]
     income = _income_type(" ".join(t for _, t in (block or top)), g.sheet, raw_names)
+    ctx_all = " ".join([g.sheet or ""] + [t for _, t in block + top])
+    if "연말정산" in ctx_all and not any(d[0] in (H.PAY, H.GROSS, H.NET) for d in cols.values()):
+        # 연말정산 내역표 (기납부·결정·차감 세액만): 급여의 근거 자료이지 급여가 아니다 — 직원별 급여 레코드로 읽지 않음
+        res.skipped.append(f"'{g.sheet}' {h}행 표: 연말정산 근거 표 (지급·실지급 열 없음) — 급여로 읽지 않음, 급여 시트의 정산 공제로 반영")
+        return
     period, period_src, period_assumed = find_period(texts, year)
     pay_date, pay_src = find_pay_date(block + top + foot, year)
+    col_p, col_d = _row_period_cols(g, h, start, end, name_col, year)
+    if col_p and (period is None or period_assumed):          # 표 안 '귀속연월' 열이 모든 직원 행에서 같은 값이면 그것이 근거
+        period, period_src, period_assumed = col_p[0], col_p[1], False
+    if col_d and pay_date is None:
+        pay_date, pay_src = col_d
     unit, unit_src = find_unit(texts)
     workplace, wp_src = find_workplace(top + texts, g.file)
     provisional = [t for _, t in foot if re.search(r"임시|확인\s*전|가집계", t)]
@@ -667,7 +845,7 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
                     section = t
                 r += 1
                 continue
-            if layout == "2행1인" and out and not _is_name(name_v):
+            if "2행1인" in layout and out and not _is_name(name_v):
                 rec_prev = out[-1][1]
                 n_cont = getattr(rec_prev, "_cont_rows", 0) + 1
                 rec_prev._cont_rows = n_cont
@@ -1331,10 +1509,28 @@ def _mark_inferred(g, r, rec, inferred, unit):
             rec.notes.append(f"열 역할 추론: {why}")
 
 
+class _MoneyCont(dict):
+    """둘째 줄이 금액 줄이라고 머리글이 직접 밝힌 경우 (지급 줄 머리글 / 공제 줄 머리글이 따로 있음)."""
+
+
 def _apply_cont(g, r, cont, rec):
     for c, (role, std, raw) in cont.items():
         cell = g.cell(r, c)
         if cell is None:
+            continue
+        if isinstance(cont, _MoneyCont) and role in (H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET):
+            unit = 1000 if any(x is not None and x.unit == "천원" for x in (rec.gross, rec.net)) else 1
+            a = _money(cell, unit)
+            if a is None:
+                continue
+            if role in (H.PAY, H.DED):
+                rec.items.append(LineItem(ItemKind.PAY if role == H.PAY else ItemKind.DEDUCTION, raw, std, a))
+            else:
+                attr = {H.GROSS: "gross", H.DEDTOT: "deduction_total", H.NET: "net"}[role]
+                if getattr(rec, attr) is None:
+                    setattr(rec, attr, a)
+                else:
+                    rec.questions.append(f"둘째 줄 '{raw}' {cell.value!r} ({cell.ref.label()})와 첫 줄 값이 둘 다 있음 — 어느 쪽인지 확인")
             continue
         if role in (H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET):
             # 둘째 줄 열이 금액 항목인데 시간으로 넣으면 공제가 근태로 둔갑한다 (docs/22 C1). 읽지 않고 보류 사유로

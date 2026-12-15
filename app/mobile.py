@@ -830,6 +830,7 @@ def resolve_scope(wp, period):
 def review_period(mst, wp, period, fresh_mail=True):
     """이번 달 상태를 보고 다음 말을 고른다: 전원 확정 → 예약, 아니면 질문."""
     recs = company_recs(wp, period)
+    mst.data.setdefault("read_sig", {})[period] = _read_sig(recs)
     if not recs:
         mst.say(f"{month_label(period)} 급여대장에서 직원을 찾지 못했어요. 파일을 확인해 주세요.")
         return
@@ -967,6 +968,8 @@ def ask_next(mst, wp, period, recs, bundled=False):
     from jober_payroll import suggest as SG
     carded = {x.get("rid") for x in open_alerts(mst, period)}          # 특이점 카드로 이미 묻는 행
     asked = mst.data.get("asked", {})
+    if calc_card(mst, wp, period, recs, carded, asked):
+        return True
     for _, r in recs:
         if r.status != Status.REVIEW or r.record_id in carded:
             continue
@@ -1003,6 +1006,34 @@ def ask_next(mst, wp, period, recs, bundled=False):
                 link={"href": f"/m/row/{r.record_id}", "label": "원본 한 줄 보기"})
         return True
     return False
+
+
+CALC_WHY = ("연장·야간·휴일수당처럼 시간에 따라 달라지는 돈은 임금명세서에 계산방법(시간 수 포함)을 적어야 해요 — "
+            "근로기준법 제48조②, 시행령 제27조의2 제5호.")
+CALC_WARN = "그냥 보내면 계산방법이 빠진 명세서가 나가요. 법정 기재사항 누락이라 과태료 대상이 될 수 있어요 (1차 1명당 20만 원)."
+
+
+def _calc_only(r):
+    """보류 사유가 모두 '계산방법(시간) 근거 없음'뿐인 직원 — 금액·합계·식별은 이미 맞음."""
+    return r.status == Status.REVIEW and r.questions and all(R.RV.classify(q).code in R.RV.WAIVABLE for q in r.questions)
+
+
+def calc_card(mst, wp, period, recs, carded=(), asked=None):
+    """'계산방법 근거만 없음' 보류는 직원마다 묻지 않고 카드 하나로: 세무사에게 묻기 / 그냥 보내기(경고)."""
+    asked = asked or {}
+    group = [r for _, r in recs if _calc_only(r) and r.record_id not in carded
+             and _asked_key(period, r, r.questions[0]) not in asked]
+    if not group:
+        return False
+    items = sorted({i.name_raw for r in group for i in r.pay_items()
+                    for q in r.questions if q.startswith(f"{i.name_raw} ")})
+    names = ", ".join(r.employee.name for r in group[:5]) + (f" 외 {len(group) - 5}명" if len(group) > 5 else "")
+    rids = [r.record_id for r in group]
+    mst.say(f"{names} — {len(group)}명은 금액은 다 맞게 읽었는데, {'·'.join(items) or '시간 수당'}의 근로시간이 급여대장에 없어요.\n"
+            f"⚖️ {CALC_WHY}\n⚠️ {CALC_WARN}",
+            [chip("세무사에게 묻기", "ask_office_many", rids=rids, code="hours", wp=wp, period=period, dark=True),
+             chip("그냥 보내기", "send_anyway", rids=rids, wp=wp, period=period)], kind="question")
+    return True
 
 
 ANNUAL_WHY = ("남은 연차를 돈으로 준 거라면, 임금명세서에 계산방법(미사용 일수 × 1일 통상임금)을 꼭 적어야 해요 — "
@@ -1518,6 +1549,11 @@ def notices(mst):
 ALERT_PCT_DEFAULT = 10   # 실지급 합계 변화 알림 기준(%). 임의로 정한 처음 값 — 회사마다 바꿀 수 있게 profile에 둔다
 
 
+def _who(e):
+    """직원 명단(알림톡 번호)에서 동명이인을 가르는 값: 생년월일, 없으면 사번 (_pkey_person과 같은 규칙)."""
+    return e.birth or e.emp_no or ""
+
+
 def _pkey_person(e):
     """같은 사람 판단: 이름 + 생년월일(없으면 사번). 이름만 같으면 같은 사람으로 보지 않는다."""
     return (e.name, e.birth or e.emp_no or "")
@@ -1596,7 +1632,7 @@ def detect_alerts(mst, wp, p):
             continue          # 위 '포함 여부' 카드로 이미 물음
         if k not in pk:
             miss = [] if k[1] else ["생년월일·사번 없음"]
-            if (r.employee.name, r.employee.birth or "") not in roster:
+            if (r.employee.name, _who(r.employee)) not in roster:
                 miss.append("알림톡 번호 없음")
             twin = sorted({b for n, b in pk if n == k[0] and b and b != k[1]})   # 이름만 같은 기존 직원 — 묶지 않는다
             out.append({"code": f"new:{r.employee.name}:{k[1]}",
@@ -1665,6 +1701,30 @@ def refresh_alerts(mst, wp, p, ping=True):
         mst.say(f"{month_label(p)} 급여대장에서 평소와 다른 점 {len(fresh)}가지를 찾았어요: "
                 + " / ".join(x["title"] for x in fresh) + ". 사장님 휴대폰으로 알림톡을 보냈어요 (모의). 확인 전에는 보내지 않아요.", kind="alert")
     return items
+
+
+def _realert_if_reread(mst):
+    """엔진이 파일을 다시 읽었으면(앱 재시작·엔진 수정) '평소와 다른 점'을 새 결과로 다시 본다.
+    옛 읽기로 만든 경고(예: 못 읽은 사번)가 남지 않게. 확인한 것은 확인한 채로, 알림톡(모의)은 다시 안 보냄."""
+    stamp = R.STATE.get("processed_at")
+    wp = mst.profile.get("company")
+    if not wp or not stamp or mst.data.get("alerts_read_at") == stamp or mst.stage != "ready":
+        return
+    for p in list(mst.data.get("alerts", {})):
+        refresh_alerts(mst, wp, p, ping=False)
+    sigs = mst.data.setdefault("read_sig", {})
+    for p in sorted({m["period"] for m in mst.data.get("mails", []) if m.get("company") == wp and m.get("period")}):
+        if p in mst.data.get("sent", {}) or sigs.get(p) == _read_sig(company_recs(wp, p)):
+            continue                     # 이미 보낸 달은 수정본 흐름으로만, 결과가 같으면 조용히
+        mst.say(f"{month_label(p)} 급여대장을 다시 읽었더니 결과가 바뀌었어요 (읽는 방식이 나아졌어요). 다시 볼게요.")
+        review_period(mst, wp, p, fresh_mail=False)
+    mst.data["alerts_read_at"] = stamp
+    mst.save()
+
+
+def _read_sig(recs):
+    """한 달 읽기 결과의 지문: 누가·확정/보류·실지급. 엔진이 다시 읽어 이게 바뀌면 그달을 다시 본다."""
+    return sorted([r.record_id, r.status.value, str(r.net.value) if r.net and r.net.value is not None else ""] for _, r in recs)
 
 
 def open_alerts(mst, p):
@@ -3482,6 +3542,39 @@ def handle(mst, a, g, *, draft=None):
         if g.get("rule"):
             mst.say(f"알겠어요. 다음 달부터 {wp}의 ‘{g['raw']}’ 열은 {g['std']}(으)로 처리할게요. 합계 검산은 매달 다시 해요.")
         review_period(mst, wp, period, fresh_mail=False)
+    elif a == "send_anyway":
+        n = 0
+        for rid in g["rids"]:
+            if rid not in R.STATE["index"]:
+                continue
+            _, rec = R.STATE["index"][rid]
+            for code in dict.fromkeys(R.RV.classify(q).code for q in rec.questions):
+                if code in R.RV.WAIVABLE:
+                    _internal(f"/review/{rid}/act", {"op": "ack", "code": code,
+                                                     "reason": "사장님이 법정 기재사항(계산방법) 경고를 보고 그냥 보내기로 결정"})
+            n += 1
+        R.load_all()
+        mst.say(f"알겠어요. {n}명은 계산방법 없이 보낼 수 있게 했어요. 명세서 아래에 ‘계산방법은 급여대장에 없어 적지 못함’이라고 남겨요. "
+                "다음 달에도 시간이 없으면 다시 여쭤볼게요.")
+        review_period(mst, g["wp"], g["period"], fresh_mail=False)
+    elif a == "ask_office_many":
+        to = None
+        for rid in g["rids"]:
+            if rid not in R.STATE["index"]:
+                continue
+            key, rec = R.STATE["index"][rid]
+            _internal(f"/review/{rid}/act", {"op": "escalate", "code": g.get("code"), "reason": "모바일 비서에서 사무소에 문의"})
+            to, _ = OF.recipient(R.STORE, rec.workplace, R.STATE["results"][key].origin)
+            if rec.questions:
+                mst.data.setdefault("asked", {})[_asked_key(R._pkey(rec), rec, rec.questions[0])] = {
+                    "period": R._pkey(rec), "name": rec.employee.name, "birth": rec.employee.birth or "", "q": rec.questions[0],
+                    "raw": "", "at": AS._now(), "to": to["name"] if to else "", "file": rec.file}
+            R.STORE.record_inquiry(rec.file, rec.workplace, "이메일", 1, "모바일 비서",
+                                   f"[{rec.employee.name}] {rec.questions[0] if rec.questions else ''}",
+                                   kind="보류 사유", to=to["name"] if to else "")
+        R.load_all()
+        mst.say(f"{to['name'] if to else '사무소'}에 {len(g['rids'])}명의 연장·야간·휴일 근로시간을 물어봤어요 (모의). "
+                "‘다음 달부터 급여대장에 시간 열을 넣어 주세요’도 같이 부탁했어요. 답이 오면 이어서 할게요. 그동안 이 직원들은 보내지 않아요.")
     elif a == "ask_office":
         rid = g.get("rid")
         key, rec = R.STATE["index"].get(rid, (None, None)) if isinstance(rid, str) else (None, None)

@@ -45,6 +45,7 @@ class Grid:
     hidden_sheet: bool = False                     # 숨김·매우 숨김 시트는 제목만 남기고 내용은 읽지 않는다
     uncached_refs: dict = field(default_factory=dict)  # 펼친 표에서도 미계산 칸은 금액 셀과 별도로 원본 위치만 보존
     separate_table: str = ""                       # 같은 시트에서 급여와 분리한 표의 원본 위치
+    notes: list = field(default_factory=list)       # 격자를 만들며 남긴 메모 (원장·카드를 펼친 경우) → 읽은 레코드 메모로
 
     def get(self, r, c):
         cell = self.cells.get((r, c))
@@ -268,20 +269,40 @@ def drop_watermark(page):
 def load_pdf(path):
     import pdfplumber
     fname = os.path.basename(path)
-    grids = []
+    grids, pages_lines, ocr_lines = [], [], []      # ocr_lines: 글자 쪽은 글자 줄, 스캔 쪽은 OCR 줄
     with pdfplumber.open(path) as pdf:
         for pno, page in enumerate(pdf.pages, 1):
             page = drop_watermark(page)
             words = page.extract_words(keep_blank_chars=False, use_text_flow=False)
             if len(words) < 5:                       # 글자 레이어가 없는 쪽 = 스캔본 → OCR
-                grids.append(_scanned_page(path, fname, pno))
+                sg = _scanned_page(path, fname, pno)
+                grids.append(sg)
+                pages_lines.append(None)
+                ocr_lines.append(getattr(sg, "ocr_lines", None))
                 continue
             lines = _group_lines(words)
-            grids.append(_pdf_grid(fname, pno, lines))
+            pages_lines.append(lines)
+            ocr_lines.append(lines)
+            grids.append(_pdf_grid(fname, pno, lines, rects=page.rects))
+    grids = _join_pages(grids)
+    if all(ocr_lines):                               # 지급표·공제표로 나뉜 PDF(스캔본 포함) → 사번으로 이어 직원별 표 하나로
+        from . import pdfsplit
+        sg, _ = pdfsplit.build(fname, ocr_lines)
+        if sg is not None:
+            if not all(pages_lines):
+                sg.kind = "ocr"
+                sg.notes.insert(0, "스캔본 — 글자는 OCR로 읽음 (숫자 오인식 가능, 합계 행 검산으로 확인)")
+            return [sg]
+    if all(pages_lines):                             # 개인별 명세서 카드가 좌우로 나란한 PDF → 직원별 표 하나로
+        from . import pdfcard
+        if pdfcard.looks_card_pages(pages_lines):
+            cg, _ = pdfcard.build(fname, pages_lines)
+            if cg is not None:
+                return [cg]
     return grids
 
 
-def _scanned_page(path, fname, pno, dpi=200):
+def _scanned_page(path, fname, pno, dpi=300):
     import tempfile
     import pymupdf as fitz
     fd, tmp = tempfile.mkstemp(suffix=".png"); os.close(fd)
@@ -306,6 +327,10 @@ def ocr_grid(fname, pno, image_path):
     tol = max(3.0, hs[len(hs) // 2] * 0.45)          # 줄 묶음 허용 폭 = 글자 높이의 절반쯤
     g = _pdf_grid(fname, pno, _group_lines(words, tol), cluster=True)
     g.kind = "ocr"
+    # 지급표·공제표 잇기(pdfsplit)용 줄: 글자 높이를 PDF 글자 크기(약 9pt)로 맞춘 좌표 (위치 비교만 쓰고 금액은 OCR 글자 그대로)
+    k = 9.0 / max(hs[len(hs) // 2], 1)
+    pts = [dict(w, x0=w["x0"] * k, x1=w["x1"] * k, top=w["top"] * k, bottom=w["bottom"] * k) for w in words]
+    g.ocr_lines = _group_lines(pts, 9.0 * 0.45)
     return g
 
 
@@ -356,7 +381,122 @@ def _is_data_line(ws):
     return nums >= 5
 
 
-def _pdf_grid(fname, pno, lines, cluster=False):
+def _header_sig(g):
+    """PDF 쪽 격자의 머리글 줄(글자 칸이 3개 이상인 첫 줄과 그 다음 줄) → (첫 줄 번호, 서명)."""
+    for r in range(1, g.nrows + 1):
+        vals = g.row_values(r)
+        if len(vals) >= 3 and all(isinstance(v, str) and not _NUMTOK.match(v.replace(" ", "")) for _, v in vals):
+            nxt = g.row_values(r + 1)
+            two = nxt if len(nxt) >= 3 and all(isinstance(v, str) and not _NUMTOK.match(v.replace(" ", "")) for _, v in nxt) else []
+            return r, (tuple(vals), tuple(two))
+    return None, None
+
+
+def _continues(prev, g, first):
+    """다음 쪽 첫 직원 줄이 앞쪽 직원의 이어짐인가: '계속' 표시가 있거나, 앞쪽에 이미 나온 사번 꼴 값이 다시 나옴."""
+    ids = {v.strip() for (_, _), cell in prev.cells.items() for v in [cell.value]
+           if isinstance(v, str) and re.fullmatch(r"[A-Za-z]{0,3}-?\d{2,}", v.strip())}
+    for r in range(first, min(first + 2, g.nrows + 1)):
+        vals = [str(v).strip() for _, v in g.row_values(r)]
+        if any("계속" in v for v in vals) or any(v in ids for v in vals):
+            return True
+    return False
+
+
+def _join_pages(grids):
+    """머리글이 똑같은 PDF 쪽이 이어지면 한 표로 잇는다 (한 사람의 줄이 다음 쪽으로 넘어가는 경우).
+    뒤 쪽의 제목·머리글 줄은 빼고, 앞 쪽 표 아래 글자 줄(쪽 번호·이월 안내)은 이은 표 맨 끝으로 옮긴다."""
+    out = []
+    for g in grids:
+        prev = out[-1] if out else None
+        if prev is None or prev.kind != "pdf" or g.kind != "pdf" or "OCR" in (g.sheet or ""):
+            out.append(g)
+            continue
+        h1, s1 = _header_sig(prev)
+        h2, s2 = _header_sig(g)
+        if not s1 or s1 != s2:
+            out.append(g)
+            continue
+        hdr_n = 2 if s2[1] else 1
+        if not _continues(prev, g, h2 + hdr_n):        # 쪽마다 직원이 따로 끝나는 대장(1차 07 ERP)은 쪽별로 둔다
+            out.append(g)
+            continue
+        last_data = max((r for r in range(1, prev.nrows + 1) if len(prev.row_values(r)) >= 3), default=prev.nrows)
+        tail = [prev.row_values(r) for r in range(last_data + 1, prev.nrows + 1)]
+        m = Grid(prev.file, f"{prev.sheet}+{g.sheet}", kind="pdf", notes=list(prev.notes))
+        for (r, c), cell in prev.cells.items():
+            if r <= last_data:
+                m.cells[(r, c)] = cell
+        r0 = last_data
+        for r in range(h2 + hdr_n, g.nrows + 1):
+            for c, _ in g.row_values(r):
+                m.cells[(r0 + 1 + r - h2 - hdr_n, c)] = g.cells[(r, c)]
+        for i, rr in enumerate(range(last_data + 1, prev.nrows + 1), 1):
+            for c, _ in prev.row_values(rr):
+                m.cells[(r0 + g.nrows - h2 - hdr_n + 1 + i, c)] = prev.cells[(rr, c)]
+        m.nrows = r0 + g.nrows - h2 - hdr_n + 1 + len(tail)
+        m.ncols = max(prev.ncols, g.ncols)
+        m.notes.append(f"PDF {prev.sheet}·{g.sheet}의 머리글이 같아 한 표로 이어 읽음 (쪽을 넘어간 직원 줄)")
+        out[-1] = m
+    return out
+
+
+def _table_top(rects, data_line):
+    """첫 직원 줄을 담은 칸 테두리에서 위로 맞닿은 칸을 따라 올라가 표의 맨 윗선을 찾는다. 테두리가 없으면 None."""
+    y = min(w["top"] for w in data_line)
+    yc = (y + max(w["bottom"] for w in data_line)) / 2
+    cx = (data_line[0]["x0"] + data_line[0]["x1"]) / 2
+    cur = [rc for rc in rects if rc["top"] - 1 <= yc <= rc["bottom"] + 1 and rc["x0"] - 1 <= cx <= rc["x1"] + 1]
+    if not cur:
+        return None
+    top = min(rc["top"] for rc in cur)
+    for _ in range(20):
+        up = [rc for rc in rects if abs(rc["bottom"] - top) <= 2 and rc["top"] < top - 1]
+        if not up:
+            break
+        top = min(rc["top"] for rc in up)
+    return top
+
+
+def _multi_header(lines, hdr, cols, rects):
+    """여러 줄 PDF 머리글 → [묶음 줄 {열: 글자}, 칸 이름 줄 {열: 글자}] 또는 None.
+    PDF에 그려진 칸 테두리(rect)로 병합 칸이 덮는 열을 정한다 (글자 위치로 짐작하지 않음).
+    칸 이름 = 그 열을 덮는 가장 아래 칸의 글자. 묶음 = 그 위 칸들 중 지급/공제 같은 묶음 이름이나 '전월' 표시.
+    테두리가 없거나 묶음 이름이 둘 미만이면 None (원래 방식으로 합침)."""
+    from . import headers as H
+    if not rects:
+        return None
+    top_y = min(w["top"] for w in lines[hdr[0]]) - 2
+    bot_y = max(w["bottom"] for w in lines[hdr[-1]]) + 2
+    words = [w for li in hdr for w in lines[li]]
+    boxes = []
+    for rc in rects:
+        if rc["bottom"] < top_y or rc["top"] > bot_y or rc["x1"] - rc["x0"] < 5:
+            continue
+        inside = [w for w in words if rc["x0"] <= (w["x0"] + w["x1"]) / 2 <= rc["x1"]
+                  and rc["top"] <= (w["top"] + w["bottom"]) / 2 <= rc["bottom"]]
+        span = [k for k, (a, b) in enumerate(cols) if rc["x0"] <= (a + b) / 2 <= rc["x1"]]
+        if inside and span:
+            inside.sort(key=lambda w: (round(w["top"]), w["x0"]))
+            boxes.append((rc["top"], span, "".join(w["text"] for w in inside)))
+    if not boxes:
+        return None
+    leaf, top, found = {}, {}, False
+    for k in range(len(cols)):
+        cover = sorted((t, txt) for t, span, txt in boxes if k in span)
+        if not cover:
+            continue
+        leaf[k] = cover[-1][1]
+        ups = [txt for _, txt in reversed(cover[:-1])]       # 가까운(아래) 칸부터
+        pick = next((t for t in ups if H.group_role(t) or H.norm(t) in H.PREV_MONTH_LABELS), None)
+        found = found or bool(pick)
+        top[k] = pick or (ups[0] if ups else "·")
+    if not found or len({H.group_role(t) for t in top.values()} - {None}) < 2:
+        return None
+    return [top, leaf]
+
+
+def _pdf_grid(fname, pno, lines, cluster=False, rects=None):
     g = Grid(fname, f"p{pno}", kind="pdf")
     data_idx = [i for i, ws in enumerate(lines) if _is_data_line(ws)]
     if not data_idx:
@@ -392,14 +532,16 @@ def _pdf_grid(fname, pno, lines, cluster=False):
     # 헤더 줄 = 첫 데이터 줄 바로 위에서 위로, 숫자 없는 연속 줄. 맨 위 제목·메타 줄(콜론 포함)은 제외
     hdr = []
     i = first - 1
-    if cluster:
-        hs = sorted(w["bottom"] - w["top"] for w in lines[first]) or [10]
-        line_gap = hs[len(hs) // 2] * 2.5
+    hs = sorted(w["bottom"] - w["top"] for w in lines[first]) or [10]
+    line_gap = hs[len(hs) // 2] * 2.5
+    table_top = _table_top(rects, lines[first]) if (rects and not cluster) else None
     while i >= 0 and not _is_data_line(lines[i]):
         t = " ".join(w["text"] for w in lines[i])
         if ":" in t or len(lines[i]) <= 1:
             break
-        if cluster:   # OCR: 표 바로 위에 붙어 있는 줄만 헤더 (멀리 떨어진 큰 제목은 제목으로)
+        if table_top is not None and max(w["bottom"] for w in lines[i]) < table_top:
+            break                                    # 표 테두리 위쪽 글자 = 제목·안내문 (머리글 아님)
+        if cluster or hdr:   # 표 바로 위에 붙어 있는 줄만 헤더 (멀리 떨어진 큰 제목은 제목으로). 글자 PDF는 첫 머리글 줄 위부터 적용
             below = lines[hdr[0] if hdr else first]
             if min(w["top"] for w in below) - max(w["bottom"] for w in lines[i]) > line_gap:
                 break
@@ -413,7 +555,29 @@ def _pdf_grid(fname, pno, lines, cluster=False):
         t = " ".join(w["text"] for w in lines[li])
         g.cells[(r, 1)] = Cell(t, SourceRef(fname, page=pno, row=li + 1, col=1, raw_text=t))
     # 헤더 합성
-    r += 1
+    if not cluster and len(hdr) >= 2:
+        two = _multi_header(lines, hdr, cols, rects)
+        if two:
+            for row_vals, li in zip(two, (hdr[0], hdr[-1])):
+                r += 1
+                for k, t in row_vals.items():
+                    g.cells[(r, k + 1)] = Cell(t, SourceRef(fname, page=pno, row=li + 1, col=k + 1, raw_text=t))
+            hdr = []
+    if not cluster and len(hdr) == 2:
+        # 두 머리글 줄이 각각 거의 모든 열을 채우면 (지급 줄용 / 공제 줄용) 합치지 않고 두 줄로 둔다
+        full = []
+        for li in hdr:
+            ks = [col_of(w) for w in lines[li]]
+            full.append(len(set(ks)) == len(ks) and len(ks) >= 0.7 * len(cols))
+        if all(full):
+            for li in hdr:
+                r += 1
+                for w in lines[li]:
+                    k = col_of(w)
+                    g.cells[(r, k + 1)] = Cell(w["text"], SourceRef(fname, page=pno, row=li + 1, col=k + 1, raw_text=w["text"]))
+            hdr = []
+    if hdr or not g.cells or max(rr for rr, _ in g.cells) < r:   # 머리글을 이미 줄로 적었으면 빈 줄을 만들지 않는다
+        r += 1
     parts = {k: [] for k in range(len(cols))}
     for li in hdr:
         for w in (_phrases(lines[li]) if cluster else lines[li]):
