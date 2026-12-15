@@ -46,6 +46,9 @@ def pdf_issue(result):
 
 def upload_issue(result):
     """직원 표를 쓰지 못한 원인과 원본에서 고칠 부분을 알려 준다."""
+    if result and not result.records and (getattr(result, "llm", None) or {}).get("retry_after"):
+        return ("AI 서비스가 일시적으로 바빠 직원 표를 읽지 못했어요. "
+                "잠시 후 같은 파일로 다시 시도하거나 항목명이 적힌 원본 엑셀을 올려 주세요.")
     if result and not result.records and any("비교용 금액" in s and "당월 급여에서 제외" in s
                                              for s in result.skipped):
         return ("전월·누계 등 비교용 금액을 제외하니 이번 달 급여를 확인할 수 없어요. "

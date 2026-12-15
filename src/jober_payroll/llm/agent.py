@@ -105,6 +105,7 @@ class Run:
     tokens_reasoning: int = 0
     cached_in: int = 0
     cache_write_in: int = 0
+    retry_after: int = 0
     images: int = 0
     trace: list = field(default_factory=list)
     tries: list = field(default_factory=list)       # [{spec, eval}]
@@ -246,6 +247,8 @@ def run_agent(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
         try:
             resp = transport(body)
         except Exception as e:
+            if isinstance(e, config.ProviderBusy):
+                run.retry_after = e.seconds
             run.stop = f"호출 실패: {type(e).__name__}: {str(e)[:200]}"
             break
         run.turns += 1

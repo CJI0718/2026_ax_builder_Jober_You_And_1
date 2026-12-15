@@ -105,6 +105,27 @@ def _safe_error(e: Exception, key: str) -> str:
     return f"{type(e).__name__}"
 
 
+class ProviderBusy(RuntimeError):
+    """잠시 처리할 수 없는 경우. 오류 본문이나 자격증명을 보관하지 않는다."""
+
+    def __init__(self, retry_after=None):
+        from datetime import datetime, timezone
+        from email.utils import parsedate_to_datetime
+        import math
+        self.seconds = 60
+        value = str(retry_after or "").strip()
+        if re.fullmatch(r"[0-9]{1,8}", value):
+            self.seconds = max(1, int(value))
+        elif value:
+            try:
+                delta = parsedate_to_datetime(value) - datetime.now(timezone.utc)
+                if delta.total_seconds() > 0:
+                    self.seconds = math.ceil(delta.total_seconds())
+            except (TypeError, ValueError, OverflowError):
+                pass
+        super().__init__("HTTP 503 - AI 서비스 일시 지연")
+
+
 def transport(cfg: Config, endpoint: str = "responses"):
     """body → 응답 dict. 재생 모드면 녹화본을 순서대로 돌려준다. endpoint: responses / decisions"""
     if cfg.replay:
@@ -113,13 +134,19 @@ def transport(cfg: Config, endpoint: str = "responses"):
         return lambda body: next(it)["response"]
 
     def call(body):
+        import urllib.error
         import urllib.request
         key = _key()
         req = urllib.request.Request(f"https://api.openai.com/v1/{endpoint}", data=json.dumps(body).encode(),
                                      headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
         try:
-            resp = json.load(urllib.request.urlopen(req, timeout=300))
+            with urllib.request.urlopen(req, timeout=300) as response:
+                resp = json.load(response)
         except Exception as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code == 503:
+                retry = (e.headers or {}).get("Retry-After")
+                e.close()
+                raise ProviderBusy(retry) from None
             why = _safe_error(e, key)
             print(f"[AI 호출 실패] {endpoint} {body.get('model')}: {why}", file=sys.stderr, flush=True)    # 서버 로그용
             raise RuntimeError(why) from None

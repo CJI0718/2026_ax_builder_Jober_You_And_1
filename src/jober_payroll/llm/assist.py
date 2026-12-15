@@ -122,6 +122,7 @@ MIN_COVERAGE = 0.9
 
 # 앱은 조치할 때마다 모든 파일을 다시 읽는다 → 못 푼 파일로 같은 호출을 반복하지 않게 이 프로세스 동안 기억한다
 _TRIED: dict = {}      # 파일·실행 조건 → (배치표, 평가, 중단 복구 여부). 디스크에 저장하지 않은 결과
+_COOLING: dict = {}    # 같은 내용의 파일을 다시 읽을 때만 적용하는 일시적 503 대기
 _DAY = {"date": "", "n": 0}
 
 
@@ -191,6 +192,8 @@ def _solve(path, year, transport, cfg, summary):
     if len(parts) > 1:      # 기록에는 두 단계 모두 남긴다
         run.trace = [{"by": n, **t} for n, r in parts for t in r.trace]
         run.tries = [{"by": n, **t} for n, r in parts for t in r.tries]
+    if not (run.final_eval or {}).get("n") and (delay := max(r.retry_after for _, r in parts)):
+        summary["retry_after"] = delay
     return run, run.final_spec, run.final_eval
 
 
@@ -217,6 +220,20 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
             spec, ev = None, None    # 캐시가 안 맞으면 새로 시도
     if spec is None:
         key = _file_key(path, cfg, year)
+        cooldown = key[1:]  # 같은 파일을 이름만 바꿔 올린 경우에도 중복 호출 방지
+        if cfg.cache and not cfg.replay and _COOLING:
+            import math
+            now = time.monotonic()
+            for previous, until in list(_COOLING.items()):
+                if until <= now:
+                    _COOLING.pop(previous, None)
+            wait = math.ceil(_COOLING.get(cooldown, now) - now)
+            if wait > 0:
+                summary.update(source="재시도 대기", turns=0, tool_calls=0, tokens_in=0, tokens_out=0,
+                               retry_after=wait, added=0, adopted=False)
+                res.llm = summary
+                res.skipped.append("AI 서비스 일시 지연으로 같은 파일의 자동 재요청을 잠시 멈췄어요.")
+                return summary
         if cfg.cache and key in _TRIED:
             spec, ev, interrupted = _TRIED[key]
             summary.update(source="앞선 시도", turns=0, tool_calls=0, tokens_in=0, tokens_out=0, stop="앞서 시도한 결과")
@@ -226,6 +243,8 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
                 res.skipped.append(f"LLM 보조: {stop}")
                 return None
             run, spec, ev = _solve(path, year, transport, cfg, summary)
+            if cfg.cache and not cfg.replay and summary.get("retry_after"):
+                _COOLING[cooldown] = time.monotonic() + summary["retry_after"]
             interrupted = run.recovered
             if cfg.cache and (interrupted or (not _ok(ev) and "호출 실패" not in summary.get("stop", ""))):
                 _TRIED[key] = (spec, ev, interrupted)

@@ -456,6 +456,8 @@ def run_decisions(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
                 run.final_spec, run.final_eval, run.stop = spec, ev, "검산 전원 통과"
                 break
     except Exception as e:
+        if isinstance(e, config.ProviderBusy):
+            run.retry_after = e.seconds
         run.stop = f"호출 실패: {type(e).__name__}: {str(e)[:200]}"
     if run.final_spec is None:
         b = run.best()
