@@ -6,7 +6,7 @@ import pytest
 from scripts import bench_live as B, title_probe as T
 
 
-@pytest.mark.parametrize("kind", ["english", "korean", "parallel", "mixed"])
+@pytest.mark.parametrize("kind", ["english", "korean", "parallel", "mixed", *B.FRESH])
 @pytest.mark.parametrize("mode", ["titles", "title_choices"])
 def test_only_titles_are_exposed_and_results_need_review(tmp_path, monkeypatch, kind, mode):
     monkeypatch.setenv("JOBER_AI_HEADERS","0")
@@ -55,3 +55,21 @@ def test_bad_answer_does_not_create_a_payslip(tmp_path, monkeypatch, values):
         output=[dict(type="message",content=[dict(type="output_text",text=json.dumps(values))])]))
     r = B.run_case(None, trial, path, data, "titles", "sample", probe=T.solve)
     assert r["turns"] == 1 and r["read"] == r["confirmed"] == 0
+
+def test_title_mode_bills_the_same_meter(tmp_path, monkeypatch):
+    monkeypatch.setenv("JOBER_AI_HEADERS","0")
+    path, data = B.make_case(tmp_path, 6121611, "fresh_en", 2)
+    meter = B.Meter(tmp_path, 10**9, 1)
+    def mock(cfg, ep):
+        def respond(req):
+            assert ep == "responses" and not req["store"]
+            assert set(json.loads(req["input"])) <= T.VOCAB
+            return dict(model=cfg.model, output=[], usage={"input_tokens":100,"output_tokens":50})
+        return respond
+    monkeypatch.setattr(B.config, "transport", mock)
+    r = B.run_case(tmp_path, meter, path, data, "titles", "sample", probe=T.solve)
+    assert r["read"] == r["confirmed"] == 0
+    assert B.totals(tmp_path)["nano"] == 700000
+    with pytest.raises(RuntimeError):
+        B.run_case(tmp_path, meter, path, data, "titles", "sample", probe=T.solve)
+    assert B.totals(tmp_path)["requests"] == 1

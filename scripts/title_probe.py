@@ -5,10 +5,11 @@ import json
 import re
 
 from jober_payroll.llm import assist, decide, layout, views
-from scripts.bench_live import ALIASES, EN, KO
+from scripts.bench_live import ALIASES, EN, FRESH_EN, FRESH_KO, KO
 
 # 허용 어휘만 고정한다. 입출력에 이름, 파일명, 시트명, 좌표, 날짜나 숫자 예시를 넣지 않는다.
-VOCAB = frozenset([*ALIASES.values(), *EN.values(), *KO.values()])
+VOCAB = frozenset([*ALIASES.values(), *EN.values(), *KO.values(),
+                   *(label for titles in (FRESH_EN, FRESH_KO) for choices in titles.values() for label in choices)])
 IDS = {"성명", "생년월일"}
 OPTIONS = {c["value"]:c["description"] for c in decide._choices()
            if c["value"].startswith(("pay:", "ded:")) or c["value"] in ("gross", "dedtot", "net")}

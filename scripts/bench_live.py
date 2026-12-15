@@ -18,6 +18,7 @@ import time
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from openpyxl import load_workbook
@@ -29,7 +30,8 @@ from jober_payroll.schema import Status
 from jober_payroll.verify import verify_all
 
 OUT = ROOT / "outputs" / "overnight_1215" / "live"
-TYPES = ("sentence", "english", "coded", "prior", "korean", "parallel", "partial", "mixed")
+FRESH = ("fresh_ko", "fresh_en", "fresh_mix")
+TYPES = ("sentence", "english", "coded", "prior", "korean", "parallel", "partial", "mixed", *FRESH)
 ALIASES = {"기본급": "계약 월보수", "식대": "중식 보조비", "지급총액": "세전 합산분",
            "공제총액": "원천 차감분 합계", "소득세": "국세(급여)", "지방소득세": "지방 원천분",
            "실지급액": "본인계좌 이체분"}
@@ -39,6 +41,25 @@ EN = {"기본급": "Contract Pay", "식대": "Lunch support", "지급총액": "A
 KO = {"기본급": "본봉 지급분", "식대": "중식 지원분", "지급총액": "세전 총보수",
       "공제총액": "원천 차감 총액", "소득세": "근로 원천세(국세)", "지방소득세": "근로 원천세(지방세)",
       "실지급액": "차감 후 계좌 입금분"}
+# 첫 비교에 쓰지 않은 표현. 제목별 언어와 어순을 섞되 한 파일의 원본 열 및 정답은 고정한다.
+FRESH_KO = {
+    "기본급": ("약정 기본 월급", "매월 정해진 본급", "월 기본 보수액"),
+    "식대": ("점심 식비 지원금", "급식 보조 수당", "중식비 지급액"),
+    "지급총액": ("공제 전 보수 총계", "받을 금액 합계(세전)", "수당 포함 총 지급분"),
+    "공제총액": ("떼는 금액 합계", "전체 차감액", "원천 공제액 계"),
+    "소득세": ("국세 원천징수분", "근로 소득 원천징수(국세)", "급여분 소득세액"),
+    "지방소득세": ("지방세 특별징수분", "급여분 지방 소득세액", "근로 소득 원천징수(지방)"),
+    "실지급액": ("차감 뒤 받는 돈", "급여통장 송금액", "공제 후 입금 합계"),
+}
+FRESH_EN = {
+    "기본급": ("Monthly base compensation", "Fixed base wage", "Regular basic salary"),
+    "식대": ("Lunch stipend", "Monthly meal subsidy", "Allowance for meals"),
+    "지급총액": ("Total before deductions", "Gross remuneration", "Earnings before withholding"),
+    "공제총액": ("Sum of all deductions", "Total withheld", "Combined deductions"),
+    "소득세": ("National wage income tax", "Income tax withheld (national)", "National tax on earnings"),
+    "지방소득세": ("Local income levy", "Income tax withheld (local)", "Municipal income tax"),
+    "실지급액": ("Net deposited", "Pay after deductions", "Take-home amount"),
+}
 
 
 def make_case(folder, seed, kind, index):
@@ -58,6 +79,11 @@ def make_case(folder, seed, kind, index):
         mapping = KO
     elif kind == "mixed":
         mapping = {k: (EN if i % 2 else KO)[k] for i, k in enumerate(keys)}
+    elif kind in FRESH:
+        mapping = {}
+        for i, k in enumerate(keys):
+            english = kind == "fresh_en" or (kind == "fresh_mix" and i % 2)
+            mapping[k] = rng.choice((FRESH_EN if english else FRESH_KO)[k])
     for k, label in mapping.items():
         ws.cell(data.first-1, data.cols[k]).value = label
     if kind in ("sentence", "prior", "partial"):
@@ -185,6 +211,16 @@ class Meter:
             return resp
         return measured
 
+    @property
+    def ids(self):
+        return {"responses": config.Config().model}
+
+    def call(self, body, endpoint, group):
+        """제목 전용 단발 요청도 동일한 장부와 과금 제한을 거친다."""
+        if endpoint != "responses" or body["model"] != self.ids[endpoint] or body.get("store") is not False:
+            raise ValueError("제목 시험의 모델·저장 설정 확인 필요")
+        return self.bind(config.transport(config.Config(), endpoint), endpoint, group)(body)
+
 
 def run_case(folder, meter, path, data, mode, name, turns=7, *, backend=None, probe=None):
     if os.environ.get("JOBER_AI_HEADERS") == "1":
@@ -193,7 +229,9 @@ def run_case(folder, meter, path, data, mode, name, turns=7, *, backend=None, pr
     patterns.recover(str(path), res)
     trigger = assist.trigger(res)
     info = {}
-    if probe is not None and trigger:
+    if probe is not None:
+        # 제목 시험은 모델별로 같은 합성 표 전체를 대조한다. 불완전한 규칙 결과를 모델 성과에 합산하지 않는다.
+        res.records.clear()
         info = probe(path, res, mode, meter, name)
     elif mode != "rule" and trigger:
         review = mode == "cascade_review"
@@ -229,7 +267,7 @@ def main():
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--index", type=int, default=0, choices=range(len(W.STYLES)))
     p.add_argument("--kinds", nargs="+", choices=TYPES, default=["sentence"])
-    p.add_argument("--modes", nargs="+", choices=("rule", "cascade", "cascade_review", "react", "decisions"),
+    p.add_argument("--modes", nargs="+", choices=("rule", "cascade", "cascade_review", "react", "decisions", "titles"),
                    default=["rule"])
     p.add_argument("--live", action="store_true")
     p.add_argument("--usd", type=Decimal, help="기존 장부를 포함한 이번 실험 누적 상한(USD)")
@@ -240,7 +278,7 @@ def main():
     if args.usd is not None and not (args.usd.is_finite() and 0 < args.usd <= 30):
         p.error("누적 상한을 확인해 주세요.")
     if set(args.modes) - {"rule"} and not (args.live and args.usd):
-        p.error("외부 호출은 --live 와 누적 한도 --usd (0 초과 2 이하)가 필요합니다.")
+        p.error("외부 호출은 --live 와 누적 한도 --usd (0 초과 30 이하)가 필요합니다.")
     if set(args.modes) - {"rule"}:
         config._key()
     OUT.mkdir(parents=True, exist_ok=True)
@@ -254,7 +292,11 @@ def main():
                 key = f"{args.label}.{args.seed}.{args.index}.{kind}.{mode}"
                 name = key + "." + uuid4().hex[:10]
                 print(key, flush=True)
-                result = run_case(OUT, meter, path, data, mode, name, args.turns)
+                probe = None
+                if mode == "titles":
+                    from scripts.title_probe import solve
+                    probe = solve
+                result = run_case(OUT, meter, path, data, mode, name, args.turns, probe=probe)
                 append_line(OUT/"results.jsonl", group=name, seed=args.seed, kind=kind, index=args.index,
                             label=args.label, stopped=meter.stopped, **result)
                 print(result, flush=True)

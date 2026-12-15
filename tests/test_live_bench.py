@@ -153,3 +153,25 @@ def test_alternate_transport_never_uses_openai(tmp_path, monkeypatch):
     path, data = B.make_case(tmp_path, 101, "coded", 1)
     with pytest.raises(RuntimeError):
         B.run_case(tmp_path, None, path, data, "cascade", "group", backend=lambda *_: {})
+
+def test_matched_keeps_failed_and_skipped_cases_distinct(tmp_path):
+    args = (tmp_path, ["batch"], "react", "OpenAI", {(22,3,"english"), (22,3,"coded")})
+    base = dict(seed=22, index=3, label="batch", mode="react", confirmed=0, wrong_confirmed=0,
+                exact=0, read=0, target=7)
+    log = tmp_path/"results.jsonl"
+    B.append_line(log, group="g1", kind="english", **base)
+    assert report_live.matched(*args) is None
+    B.append_line(log, group="g2", kind="coded", **base)
+    trace = dict(group="g1", model=MODEL, endpoint="responses", request="r1")
+    B.append_line(tmp_path/"requests.jsonl", **trace, event="start", reserve=12)
+    pending = report_live.matched(*args)
+    assert pending["unknown"] == 1 and pending["reserve"] == 12
+    B.append_line(tmp_path/"requests.jsonl", **trace, event="error", error="ProviderBusy")
+    result = report_live.matched(*args)
+    assert result["files"] == 2 and result["target"] == 14
+    assert result["skip"] == result["requests"] == result["errors"] == 1
+    assert result["unknown"] == result["nano"] == result["exact"] == 0
+    assert result["reserve"] == 12
+    B.append_line(log, group="g3", kind="english", **base)
+    with pytest.raises(ValueError, match="중복"):
+        report_live.matched(*args)

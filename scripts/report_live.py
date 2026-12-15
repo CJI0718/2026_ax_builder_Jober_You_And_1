@@ -73,9 +73,26 @@ def comparisons(root):
             lines.append(f"| {model} | {mode} | {c['exact_files']}/{c['files']} | {c['exact']}/{c['target']} | "
                          f"{c['read']} | {c['wrong_confirmed']} | {c['skip']} | {c['requests']} | "
                          f"{c['median']:.1f} | {dollars(c['nano'])} |")
-    return lines + ["", "titles는 열 제목만 보내는 단일 응답, title_choices는 같은 입력의 객관식입니다. "
+    lines += ["", "titles는 열 제목만 보내는 단일 응답, title_choices는 같은 입력의 객관식입니다. "
                     "금액·직원 정보를 보내는 ReAct와 비용 및 입력 내용이 다릅니다. "
-                    "무호출은 사전 검사에서 제외하거나 규칙으로 끝낸 경우입니다.", ""]
+                    "무호출은 사전 검사에서 제외하거나 규칙으로 끝낸 경우입니다. "
+                    "HTTP 오류가 난 파일도 결과에 포함하며 실패한 요청의 시간과 금액은 알 수 없습니다.", ""]
+    from scripts.bench_live import FRESH
+    extra = {(6121611+i, index, kind) for i, index in enumerate((2,4,8,9,12,14)) for kind in FRESH}
+    fresh_rows = []
+    for model, folder in (("OpenAI", openai), (RESPONSES["ergo"], gateway), (RESPONSES["fast"], gateway)):
+        c = matched(folder, ["fresh16"], "titles", model, extra)
+        if c is not None:
+            fresh_rows.append(f"| {model} | {c['exact_files']}/{c['files']} | {c['exact']}/{c['target']} | "
+                              f"{c['read']} | {c['confirmed']} | {c['requests']} | {c['errors']} | "
+                              f"{c['median']:.1f} | {dollars(c['nano'])} |")
+    if fresh_rows:
+        lines += ["## 새 한글·영문·혼합 제목 18개 파일", "",
+                  "첫 비교와 다른 표현 42개에서 시드별로 제목을 뽑았습니다. "
+                  "이름과 금액을 제외한 제목만 전달하며 규칙 판독 결과를 합산하지 않습니다.", "",
+                  "| 모델 | 일치 파일 | 원본 일치 인원 | 읽은 인원 | 확정 | 요청 | 오류 | 대기(초) | USD |",
+                  "|---|---:|---:|---:|---:|---:|---:|---:|---:|", *fresh_rows, ""]
+    return lines
 
 
 def audit(folder):
@@ -115,8 +132,10 @@ def audit(folder):
             c[row.get("source","표준단가")] += 1
     for req in starts.keys() - ends.keys():
         row = starts[req]
-        totals[row["model"]]["unknown"] += 1
-        groups[row["group"]]["unknown"] += 1
+        for c in (totals[row["model"]], groups[row["group"]]):
+            c["unknown"] += 1
+            c["reserve"] += row.get("reserve", 0)
+            c["no_reserve"] += "reserve" not in row
     return totals, groups
 
 
@@ -131,7 +150,9 @@ def section(provider, folder):
         lines.append(f"| {model} | {nums} | {dollars(c['nano'])} |")
     if sums["errors"] or sums["unknown"]:
         lines.extend(["", "**오류·미완료 요청의 청구 여부는 별도 확인이 필요합니다.** "
-                      f"오류 요청의 사전 예약금 {dollars(sums['reserve'])} USD는 예산에서 계속 차감하며 실측 합계에서는 뺍니다."])
+                      f"오류·미완료 요청의 사전 예약금 {dollars(sums['reserve'])} USD는 예산에서 계속 차감하며 실측 합계에서는 뺍니다."])
+    if sums["no_reserve"]:
+        lines.append(f"이 중 예약액 기록도 없는 미완료 요청이 {sums['no_reserve']}건 있습니다. 한도 잔여액을 확정할 수 없습니다.")
     balances = read_rows(folder/"balance.jsonl")
     if balances:
         first, last = balances[0]["balance"], balances[-1]["balance"]
