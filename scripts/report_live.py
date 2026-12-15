@@ -59,11 +59,13 @@ def comparisons(root):
     rows = [("OpenAI", openai, ["match1c","matchO"], mode) for mode in ("react","cascade")]
     rows.append(("OpenAI", openai, ["reviewO"], "cascade_review"))
     rows.extend((m, gateway, ["match1","match2"], "react") for m in RESPONSES.values())
+    rows.append(("OpenAI", openai, ["headersO"], "titles"))
     rows.extend((m, gateway, ["headers"], "titles") for m in RESPONSES.values())
     rows.extend((m, gateway, ["headers"], "title_choices") for m in DECISIONS.values())
     lines = ["## 같은 20개 파일에서의 비교", "",
              "합성 제목 4종과 범례가 일부 없는 대조군 1종을 네 가지 시드로 만들었습니다. "
-             "각 묶음이 모두 끝난 행만 표시합니다. 이전 503 중단 시도는 총비용에는 포함하고 비교에서는 분리했습니다. "
+             "각 묶음이 모두 끝난 행만 표시합니다. 별도 예비 시도는 총비용에 포함하고 비교에서는 분리했습니다. "
+             "cascade_review에서 503으로 읽지 못한 대조군 4명도 분모에 남아 있습니다. "
              "호출을 생략한 파일도 전체 일치율 분모에 남기고, 대기 시간은 요청한 파일별 추론 HTTP 대기 합계의 중앙값입니다.",
              "", "| 모델 | 모드 | 일치 파일 | 원본 일치 인원 | 읽은 인원 | 오확정 | 무호출 파일 | 요청 | 대기(초) | USD |",
              "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
