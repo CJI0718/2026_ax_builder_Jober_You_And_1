@@ -937,8 +937,12 @@ def _parse_table(g, h, end, block, top, foot, res: FileResult, year, skip=frozen
     if not g.transposed:
         _formula_evidence(g, cols, built)
     _check_marks(g, cols, built, name_col)
+    conflicts = [str(c) for c, d in sorted(cols.items()) if c not in refs and H.conflict(d[2])]
     for _, rec in built:
         rec.notes.extend(rule_notes)
+        if conflicts:
+            rec.questions.append("원본 열 제목의 구분이 충돌함 (" + ", ".join(conflicts[:6])
+                                 + "열) — 세금 종류와 공제 전후를 구분한 원본 필요")
         if warning:
             rec.questions.append(warning)
         if g.kind == "ocr":       # OCR은 숫자를 잘못 읽을 수 있다 → 검산이 맞아도 자동 확정하지 않음

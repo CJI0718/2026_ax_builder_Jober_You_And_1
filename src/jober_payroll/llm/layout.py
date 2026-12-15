@@ -432,28 +432,53 @@ def _ctx_ref(g, text):
     return SourceRef(g.file, sheet=g.sheet, raw_text=str(text)[:80])
 
 
-def _unverified_codes(g, spec):
-    """모델이 적은 label과 무관하게 실제 헤더 행에서 범례가 없는 지급·공제 코드를 찾는다."""
+def _source_questions(g, spec):
+    """모델이 제안한 제목과 별개로 실제 헤더와 범례를 검사한다."""
     top = spec.get("first_data_row")
     if (g.kind not in ("xlsx", "csv", "xls") or spec["block_height"] != 1
             or spec.get("start_rows") or not top or top < 2):
         return []
     from ..period_columns import split
-    codes = []
+    codes, conflicts, mismatches = [], [], []
     for f in spec["fields"]:
-        if f["role"] not in ("pay", "ded"):
+        if f["role"] not in MONEY:
             continue
         raw = str(g.get(top - 1, f["c"]) or "").strip()
+        if H.conflict(raw):
+            conflicts.append(str(f["c"]))
+            continue
+        hit = H.lookup(raw)
+        if hit and hit[1] in ("소득세", "지방소득세") and hit != (f["role"], f.get("std")):
+            mismatches.append(str(f["c"]))
+            continue
+        if f["role"] not in ("pay", "ded"):
+            continue
         tag, base = split(raw)
         if tag and re.fullmatch(r"[a-z]+[\w.-]*\d[\w.-]*", base):
             raw = base
         if re.fullmatch(r"[a-zA-Z]+[\w.-]*\d[\w.-]*", raw) and not H.lookup(raw):
-            codes.append(raw)
-    if not codes:
-        return []
-    from ..patterns import legend
-    meanings = legend(g)
-    return [code for code in codes if code not in meanings]
+            codes.append((raw, f))
+    questions = []
+    if codes:
+        from ..patterns import legend
+        meanings = {k: H.lookup(v) for k, v in legend(g).items()}
+        missing = []
+        for code, field in codes:
+            actual = meanings.get(code)
+            if not actual:
+                missing.append(code)
+            elif actual != (field["role"], field.get("std")):
+                mismatches.append(str(field["c"]))
+        if missing:
+            questions.append("원본 코드에 항목명 범례가 없음 (" + ", ".join(missing[:8])
+                             + ") — 합계가 일치해도 코드별 지급·공제 항목명을 작성처와 대조 필요")
+    if conflicts:
+        questions.append("원본 열 제목의 구분이 충돌함 (" + ", ".join(conflicts[:6])
+                         + "열) — 세금 종류와 공제 전후를 구분한 원본 필요")
+    if mismatches:
+        questions.append("원본의 항목명과 AI 분류가 다름 (" + ", ".join(mismatches[:6])
+                         + "열) — 세금 종류와 코드별 지급·공제 구분을 확인하고 명확한 원본으로 교체 필요")
+    return questions
 
 
 def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
@@ -493,7 +518,7 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
                 fields, period_note = retarget(views[vid], spec["first_data_row"], fields)
             except ValueError as exc:
                 raise SpecError(str(exc)) from exc
-        codes = _unverified_codes(views[vid], {**spec, "fields": fields}) if not rule else []
+        questions = _source_questions(views[vid], {**spec, "fields": fields}) if not rule else []
         shared_amounts = not rule and any(f["role"] in MONEY and f.get("part") is not None for f in fields)
         _unique_labels(fields)
         with header_overrides(_overrides(fields)):
@@ -525,9 +550,7 @@ def apply(spec: dict, views: dict, year: int = 2026, *, rule=None) -> Applied:
                     rec.questions.append("한 칸에 여러 값이 있음 — 금액 합이 맞아도 각 금액의 항목과 순서가 원본과 같은지 확인")
                 if period_note:
                     rec.notes.append(period_note)
-                if codes:
-                    rec.questions.append("원본 코드에 항목명 범례가 없음 (" + ", ".join(codes[:8])
-                                         + ") — 합계가 일치해도 코드별 지급·공제 항목명을 작성처와 대조 필요")
+                rec.questions.extend(q for q in questions if q not in rec.questions)
                 if not rule:
                     rec.notes.append(f"LLM 배치표로 읽음 (보기 {vid}, 블록 {spec['block_height']}행) — 금액은 원본 셀 그대로")
                 rec.layout = rule or f"LLM배치 {rec.layout}"

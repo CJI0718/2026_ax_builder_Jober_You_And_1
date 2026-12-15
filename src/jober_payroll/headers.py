@@ -178,6 +178,55 @@ def identity_header(text):
     return None
 
 
+_CONFLICT = object()
+_SCOPE = re.compile(r"세|원천징수|tax|levy|deduction|withholding", re.I)
+
+
+def _qualified(text):
+    """괄호를 지우기 전에 세목의 관할과 공제 전후를 확인한다. 모순은 산술 추론으로도 풀지 않는다."""
+    if not isinstance(text, str) or len(text) > 96 or not _SCOPE.search(text):
+        return None
+    if "세" in text or "원천징수" in text:
+        s = re.sub(r"\s", "", text).replace("（", "(").replace("）", ")")
+        if re.fullmatch(r"(?:근로)?소득원천징수(?:분|액)?\((?:국세|지방|지방세)\)", s):
+            return DED, "지방소득세" if "지방" in s else "소득세"
+        if re.fullmatch(r"지방(?:소득)?세특별징수(?:분|액)?", s):
+            return DED, "지방소득세"
+        if "소득세" in s or "원천세" in s:
+            if (("국세" in s and "지방" in s)
+                    or re.search(r"제외|아님|아니|합산|미포함|포함|및|\+", s)):
+                return _CONFLICT
+            if re.fullmatch(r"(?:급여분|근로)?소득세액?\((?:지방|지방세|지방소득세|주민세)\)", s):
+                return DED, "지방소득세"
+            if re.fullmatch(r"(?:급여분|근로)?(지방)?소득세액?(?:\(국세\))?", s):
+                return DED, "지방소득세" if "지방" in s else "소득세"
+            if "지방" in s and re.search(r"소득세액?\([^)]*지방", s):
+                return _CONFLICT
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    if {"before", "after"} <= words and words & {"deductions", "deduction", "withholding"}:
+        return _CONFLICT
+    if "tax" in words:
+        local = words & {"local", "municipal", "city"}
+        if (local and words & {"national", "federal"}) or words & {"not", "non", "excluding", "except", "combined"}:
+            return _CONFLICT
+        if local and "income" in words:
+            return DED, "지방소득세"
+    phrase = " ".join(text.lower().split())
+    if re.fullmatch(r"(?:total|earnings|pay|salary|wages) before (?:deductions|withholding)", phrase):
+        return GROSS, "지급총액"
+    if re.fullmatch(r"(?:total|earnings|pay|salary|wages) after (?:deductions|withholding)", phrase):
+        return NET, "실지급액"
+    if phrase == "local income levy":
+        return DED, "지방소득세"
+    if phrase in ("national tax on earnings", "national tax on wages"):
+        return DED, "소득세"
+    return None
+
+
+def conflict(text):
+    return _qualified(text) is _CONFLICT
+
+
 def lookup(text) -> tuple[str, str] | None:
     overrides = _OVERRIDE.get()
     if overrides:
@@ -188,10 +237,12 @@ def lookup(text) -> tuple[str, str] | None:
         return INFO, "참고인"
     if qualified := identity_header(text):
         return qualified
+    if scoped := _qualified(text):
+        return None if scoped is _CONFLICT else scoped
     hit = _SYN.get(norm(text))
     if hit and hit[0] == CTX and not row_context(text):
         return INFO, "참고용 " + hit[1]
-    return hit if hit else rule_lookup(text)
+    return hit if hit else _rule_lookup(text)
 
 
 def how(text) -> str | None:
@@ -199,9 +250,13 @@ def how(text) -> str | None:
     overrides = _OVERRIDE.get()
     if overrides and overrides.get(str(text or "").strip()):
         return "배치표"
+    if scoped := _qualified(text):
+        if scoped is _CONFLICT:
+            return None
+        return "사전" if _SYN.get(norm(text)) == scoped else "낱말"
     if _SYN.get(norm(text)):
         return "사전"
-    return "낱말" if rule_lookup(text) else None
+    return "낱말" if _rule_lookup(text) else None
 
 
 # ───────────────────────── 낱말 규칙 (2026-11-30)
@@ -228,6 +283,12 @@ def _ko_rule(s: str):
     if s in _NAME_PERSON or (s.endswith("명") and s[:-1].removesuffix("한글") in _NAME_PERSON):
         return (ID, "성명")
     # 합계류 (두 낱말)
+    if re.fullmatch(r"공제전(?:보수|급여|임금|지급)(?:액|합계|총액|총계)", s):
+        return GROSS, "지급총액"
+    if re.fullmatch(r"공제후(?:입금|지급|수령)(?:액|합계|총액|총계)", s):
+        return NET, "실지급액"
+    if re.fullmatch(r"(?:점심)?(?:식비|중식비)(?:지원금|지급액)", s):
+        return PAY, "식대"
     if re.fullmatch(r"(세전|총)(급여|지급액|임금|지급금액)|(지급|급여|임금)(액)?(계|합계|합계액|총액|총계)", s):
         return (GROSS, "지급총액")
     if re.fullmatch(r"(공제)(액)?(계|합계|합계액|총액|총계)|총공제(액|금액)?", s):
@@ -284,6 +345,12 @@ def _en_words(text: str) -> set[str]:
 
 
 def rule_lookup(text) -> tuple[str, str] | None:
+    if scoped := _qualified(text):
+        return None if scoped is _CONFLICT else scoped
+    return _rule_lookup(text)
+
+
+def _rule_lookup(text):
     raw = str(text or "")
     if not raw.strip() or len(raw) > 40:
         return None
@@ -291,6 +358,13 @@ def rule_lookup(text) -> tuple[str, str] | None:
         return INFO, "참고인"
     if re.search(r"[가-힣]", raw):
         return _ko_rule(norm(raw))
+    phrase = " ".join(raw.lower().split())
+    if phrase in ("sum of all deductions", "sum of deductions", "combined deductions"):
+        return DEDTOT, "공제총액"
+    if re.fullmatch(r"take[- ]home (?:amount|pay)", phrase):
+        return NET, "실지급액"
+    if phrase in ("allowance for meals", "lunch stipend", "lunch allowance"):
+        return PAY, "식대"
     words = _en_words(raw)
     if not words:
         return None

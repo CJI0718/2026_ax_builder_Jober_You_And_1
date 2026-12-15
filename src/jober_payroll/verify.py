@@ -9,6 +9,7 @@ from decimal import Decimal, ROUND_FLOOR
 from fractions import Fraction
 from itertools import combinations
 from math import floor
+import re
 
 from .headers import FIXED_ALLOWANCES
 from .normalize import calendar_date, valid_birth
@@ -17,6 +18,7 @@ from .schema import Check, IncomeType, ItemKind, PayrollRecord, Status
 
 _EVID = "코드 재현 일치 — 산식 결과가 원본 금액({src})과 같음"
 MONTHLY_HOURS = Decimal(209)   # 주 40시간 + 주휴 8시간 기준 월 소정근로시간 (통상임금 산정 관행)
+_TAX_LABEL = re.compile(r"국세|지방세|지방소득|소득세|주민세|원천|갑근세|세금|세액|tax|withhold|levy", re.I)
 
 
 def won(v) -> str:
@@ -376,6 +378,9 @@ def judge(rec: PayrollRecord, same_name_count: int = 1):
         rec.questions.append(rec.workplace_source if (rec.workplace_source or "").startswith("사업장명 근거")
                              else "사업장명 근거가 원본에 없음 — 담당자가 지정 필요")
     for i in rec.deduction_items():
+        # 산술로 공제임을 알아도 어느 세금인지는 확인되지 않는다.
+        if not i.name_std and i.amount.value and _TAX_LABEL.search("".join(i.name_raw.split())):
+            rec.questions.append(f"세금 항목 구분 필요 — '{i.name_raw}'의 세목을 원본과 대조해 주세요.")
         if i.amount.value is not None and i.amount.value < 0:
             rec.questions.append(f"{i.name_raw}이(가) 음수({won(i.amount.value)}) — 연말정산·중도정산 환급인지 확인")
         if i.name_std == "가불금" and i.amount.value:
