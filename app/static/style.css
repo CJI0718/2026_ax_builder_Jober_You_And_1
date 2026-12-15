@@ -5,6 +5,10 @@
   --bad: #c62828;
 }
 * { box-sizing: border-box; }
+.upload-notice { background: #fff6e2; color: #72430e; border: 1px solid #f4ddac;
+  font-size: 13px; line-height: 1.6; padding: 12px 16px; margin: 10px 0 16px; border-radius: 14px;
+  overflow-wrap: anywhere; word-break: keep-all; text-align: left; white-space: normal; }
+.upload-notice strong { display: block; margin-bottom: 2px; font-size: 14px; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.55 "Pretendard", "Malgun Gothic", system-ui, sans-serif; }
 a { color: var(--brand); text-decoration: none; }
 a:hover { text-decoration: underline; }

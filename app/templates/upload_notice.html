@@ -1,0 +1,7 @@
+{% if config.HOSTED and not config.PT_MODE %}
+<aside class="upload-notice" aria-label="공용 시연 자료 안내">
+  <strong>공용 시연 · 가상 자료만 사용해 주세요</strong>
+  다른 평가자도 이 화면을 볼 수 있어요. 실제 직원 정보와 급여 자료는 올리지 마세요.
+  {% if payroll_upload|default(true) %}{{ upload_ai_notice() }}{% endif %}
+</aside>
+{% endif %}

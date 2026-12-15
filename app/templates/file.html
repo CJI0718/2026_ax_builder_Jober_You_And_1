@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ res.file }}{% endblock %}
 {% block body %}
+{% include 'upload_notice.html' %}
 <p><a href="{{ url_for('dashboard') }}">← 대시보드</a></p>
 <h1>{{ res.file }}</h1>
 {% set method, why = reading(res) %}

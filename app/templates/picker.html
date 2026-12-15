@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}회사 고르기{% endblock %}
 {% block body %}
+{% include 'upload_notice.html' %}
 <section class="start-grid">
   <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" class="upload-zone" data-upload>
     <span class="eyebrow">사업주 · 급여 담당자</span>
@@ -17,7 +18,7 @@
       <span class="small muted">여러 파일을 끌어다 놓거나 직접 선택하세요</span>
       <span class="small muted">엑셀 · CSV · PDF · 한글 · 워드 · 이미지</span>
     </div>
-    <span class="small muted">{{ where_processed() }}</span>
+    <span class="small muted">{% if config.HOSTED and not config.PT_MODE %}인터넷 시험 서버에서 처리{% else %}{{ where_processed() }}{% endif %}</span>
   </form>
   <div class="role-links">
     <a class="role-link owner-link" href="{{ url_for('mobile.home') }}">

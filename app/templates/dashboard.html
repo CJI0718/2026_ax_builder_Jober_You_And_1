@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}거래처 급여 현황{% endblock %}
 {% block body %}
+{% include 'upload_notice.html' %}
 <div class="page-context"><span>세무·노무 대리인</span><span>{{ processed_at or '—' }} 기준</span></div>
 <div class="head-row desk-title">
   <div><h1>거래처 급여 현황</h1>
@@ -78,7 +79,7 @@
 {% endif %}
 <details class="card" {% if not clients %}open{% endif %}>
 <summary>파일별 인식 결과와 관리 · {{ rows|length }}개</summary>
-<p class="muted small">{{ where_processed() }} · 여러 파일을 한 번에 선택할 수 있어요.</p>
+<p class="muted small">{% if config.HOSTED and not config.PT_MODE %}인터넷 시험 서버에서 처리{% else %}{{ where_processed() }}{% endif %} · 여러 파일을 한 번에 선택할 수 있어요.</p>
 
 {% if rows %}<section class="actions">
   {% if tot.n %}<form action="{{ url_for('save') }}" method="post" class="inline" data-save>

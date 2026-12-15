@@ -12,6 +12,7 @@
   {% set back = url_for('mobile.home') if setup else url_for('mobile.confirm', period=request.args.period) if request.args.get('period') else url_for('mobile.settings') %}
   <header class="mhead"><a class="mback" href="{{ back }}" aria-label="돌아가기">←</a><b>직원 알림톡 번호</b></header>
   <main class="mhome roster">
+    {% with payroll_upload=false %}{% include 'upload_notice.html' %}{% endwith %}
     {% if err %}<div class="mnote merr" role="alert">{{ err }}</div>{% endif %}
     <details class="mwhy" {% if not rows %}open{% endif %}>
       <summary>엑셀·CSV 명부 가져오기</summary>

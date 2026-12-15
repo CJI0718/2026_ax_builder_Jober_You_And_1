@@ -50,6 +50,7 @@
         <a class="mmenu-item" data-tour="archive" href="{{ url_for('mobile.archive') }}">보관함<span>몇 월에 무엇을 받고 보냈는지 · 연말정산</span></a>
         <a class="mmenu-item" data-tour="contacts" href="{{ url_for('mobile.contacts_page') }}">세무사·노무사 연락처<span>{% if calls %}{{ calls|map(attribute='role')|join(' · ') }}{% if not config.PT_MODE %} · 바로 전화{% endif %}{% else %}문제가 생기면 바로 연락하도록 저장{% endif %}</span></a>
         <a class="mmenu-item" href="{{ url_for('mobile.home', tour=1) }}">기능 소개 다시 보기<span>화면 어디에 무엇이 있는지</span></a>
+        {% include 'upload_notice.html' %}
         <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mmenu-item">
           <label>급여대장 직접 올리기<span>메일로 안 온 파일 · 엑셀·csv·pdf·한글·워드·사진</span>
             <input type="file" name="file" multiple accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwp,.hwpx,.png,.jpg,.jpeg,.tif,.tiff,.bmp" onchange="this.form.submit()" hidden></label>
@@ -331,12 +332,14 @@
       {% set choose_company = x.kind == 'upload' and x.link and stage == 'upload' and loop.last and m.company_prompt %}
       {% if x.link %}<a class="{{ 'chip dark' if choose_company else 'mlink' }}" href="{{ x.link.href }}">{{ x.link.label }} →</a>{% endif %}
       {% if x.kind == 'roster' and stage == 'roster' and loop.last %}
+      {% with payroll_upload=false %}{% include 'upload_notice.html' %}{% endwith %}
       <form action="{{ url_for('mobile.roster_upload') }}" method="post" enctype="multipart/form-data" class="mupload">
         <label class="chip dark">📎 직원 명단 파일 고르기
           <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv" onchange="this.form.submit()" hidden></label>
       </form>
       {% endif %}
       {% if x.kind == 'upload' and stage == 'upload' and loop.last %}
+      {% include 'upload_notice.html' %}
       <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mupload">
         <label class="chip {{ '' if choose_company else 'dark' }}">{{ '다른 파일 올리기' if choose_company else '📎 급여대장 파일 고르기' }}
           <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwp,.hwpx,.png,.jpg,.jpeg,.tif,.tiff,.bmp" onchange="this.form.submit()" hidden></label>

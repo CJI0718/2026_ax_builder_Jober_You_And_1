@@ -228,12 +228,21 @@ def _where():
     from jober_payroll.llm.config import enabled
     if app.config.get("PT_MODE"):
         return "PT 모드 · 내 PC에서 처리 · 가상 자료 전용 · 외부 전송 없음"
-    place = "인터넷 시험 서버에서 처리 — 가상 데이터만 올려 주세요" if os.environ.get("JOBER_PASSWORD") else "내 PC에서 처리"
+    place = ("인터넷 시험 서버에서 처리 — 가상 데이터만 올려 주세요"
+             if app.config.get("HOSTED") or os.environ.get("JOBER_PASSWORD") else "내 PC에서 처리")
     ai = "규칙이 못 읽는 표는 OpenAI로 보내요" if enabled() else "외부 전송 없음"
     return f"{place}, {ai}"
 
 
 app.jinja_env.globals["where_processed"] = _where
+
+
+@app.template_global()
+def upload_ai_notice():
+    from jober_payroll.llm.config import enabled
+    if enabled():
+        return "자동 판독이 어려운 급여대장은 표 내용이 OpenAI로 전송될 수 있어요."
+    return ""
 
 
 def _ocr_blocked(path):

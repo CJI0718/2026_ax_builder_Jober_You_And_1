@@ -154,3 +154,37 @@ def test_unknown_ai_error_is_named_on_the_page(web, monkeypatch):
     res = next(iter(run.STATE["results"].values()))
     monkeypatch.setattr(res, "skipped", ["LLM 보조: 배치표를 찾지 못함 (decisions: 호출 실패: RuntimeError: HTTP 400 model_x → react: 호출 실패)"])
     assert "HTTP 400 model_x" in c.get("/?pick=1").get_data(as_text=True)
+
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_hosted_upload_discloses_shared_scope_and_only_enabled_ai(web, monkeypatch, enabled):
+    run, client = web
+    monkeypatch.setitem(run.app.config,"HOSTED",True)
+    monkeypatch.setitem(run.app.config,"PT_MODE",False)
+    monkeypatch.setenv("JOBER_LLM",str(int(enabled)))
+    monkeypatch.delenv("JOBER_PASSWORD",raising=False)
+    for path in ("/?pick=1","/admin"):
+        html = client.get(path).get_data(as_text=True)
+        assert "내 PC에서 처리" not in html and "인터넷 시험 서버" in html
+        assert ("OpenAI" in html) == enabled
+        assert html.index("공용 시연 · 가상 자료만") < html.index('type="file"')
+    import mobile
+    state = mobile.M()
+    state.set_stage("upload")
+    state.say("시연용 급여대장을 올려 주세요.",kind="upload")
+    state.save()
+    html = client.get("/m").get_data(as_text=True)
+    assert "공용 시연 · 가상 자료만" in html
+    assert ("OpenAI" in html) == enabled
+    monkeypatch.setitem(run.app.config,"PT_MODE",True)
+    html = client.get("/?pick=1").get_data(as_text=True)
+    assert "공용 시연 · 가상 자료만" not in html and "OpenAI" not in html
+
+
+def test_busy_reading_does_not_blame_file_or_expose_provider_error(web):
+    run, _ = web
+    from types import SimpleNamespace
+    result = SimpleNamespace(records=[], llm={"retry_after":12}, skipped=["HTTP 503 sensitive-text"])
+    why = run.worklist.upload_issue(result)
+    assert "잠시 후" in why and "sensitive-text" not in why and "형식" not in why
