@@ -40,6 +40,8 @@ PT 모드는 매번 새 폴더에서 실행합니다. 실제 발송과 외부 AI
 
 [3분 발표 순서와 복구 방법](docs/28_PT_리허설.md) · [인식 성능과 검증 범위](docs/27_최종시안_검증.md) · [시연 파일](data/demo/)
 
+12월 15~16일 별도 브랜치에서 진행한 [합성 급여대장 실호출 비교와 검토 화면 개선](docs/30_실호출_검증.md) · [OpenGateway 데이터 처리와 모델별 비용](docs/31_OpenGateway_검토.md). OpenGateway는 합성 시험기에만 연결했습니다. 추가 항목명 검토 옵션은 기본으로 꺼져 있습니다.
+
 발표 환경에서 서버를 실행하기 어려울 때는 [오프라인 시연 준비](docs/28_PT_리허설.md)를 참고하세요. `python scripts/check_season.py --backup`으로 최종 대본 40단계, `python scripts/check_demo.py --backup`으로 역할별 21단계의 실제 화면을 각각 한 파일에 담습니다. 생성에는 Playwright와 Chrome이 필요합니다. 재생은 브라우저만으로 가능합니다.
 
 다른 PC로 옮길 때는 `python scripts/pack_pt.py --full`로 현재 Git 커밋의 앱, 가상 자료, 발표 순서, 오프라인 시연을 담은 `outputs/final/자버_급여_PT.zip`을 만듭니다. 생성 단계에서 Playwright와 Chrome이 필요합니다. 압축을 모두 풀고 **00_시작하기.txt** 를 여세요. Python과 설치 패키지는 ZIP에 포함되지 않습니다.

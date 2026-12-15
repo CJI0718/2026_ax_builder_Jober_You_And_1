@@ -43,11 +43,32 @@ AMBIGUOUS = {
 }
 
 
+MIXED_OK = {
+    "한글영문관할": {"소득세":"소득세 (National)", "지방소득세":"소득세 (Local)"},
+    "영문한글관할": {"소득세":"Income tax (국세)", "지방소득세":"Income tax (지방세)"},
+    "전각관할": {"소득세":"근로소득세（국세）", "지방소득세":"근로소득세（Municipal）"},
+    "지방분": {"소득세":"소득세 (국세분)", "지방소득세":"소득세 (지방분)"},
+    "혼합관할": {"소득세":"National income tax (국세)", "지방소득세":"Local income tax (지방)"},
+    "지방소득영문": {"소득세":"소득세(National income tax)", "지방소득세":"지방소득세(Local income tax)"},
+}
+MIXED_UNSAFE = {
+    "지방국세혼합": {"지방소득세":"지방소득세(National)"},
+    "상충국세혼합": {"소득세":"National income tax (지방세)"},
+    "지방세국세": {"지방소득세":"지방세(국세)"},
+    "혼합부정": {"소득세":"소득세 (not local)"},
+    "혼합포함": {"소득세":"소득세 (including local)"},
+    "현지국세": {"지방소득세":"Local income tax (국세)"},
+    "지방제외": {"소득세":"Income tax (지방세 제외)"},
+    "국세지방혼합": {"소득세":"소득세(국세 + Local)"},
+    "미정관할": {"소득세":"소득세(Local?)"},
+}
+
+
 def headings(folder, seed, index, kind):
     data = B.W.case(random.Random(f"qualifiers/{seed}/{kind}/{index}"), index)
     path, _ = B.W.workbook(folder, data, index, coded=False)
     wb = B.load_workbook(path)
-    for key, value in (QUALIFIED | AMBIGUOUS)[kind].items():
+    for key, value in (QUALIFIED | AMBIGUOUS | MIXED_OK | MIXED_UNSAFE)[kind].items():
         wb.active.cell(data.first-1, data.cols[key], value)
     wb.save(path)
     wb.close()
@@ -124,7 +145,7 @@ def evaluate(folder, seed, index, kind):
     if kind in B.FRESH:
         path, data = B.make_case(folder, seed, kind, index)
     else:
-        make = headings if kind in QUALIFIED or kind in AMBIGUOUS else workbook
+        make = workbook if kind in KINDS else headings
         path, data = make(folder, seed, index, kind)
     res = pipeline.process_file(str(path))
     pipeline.finish([res])
@@ -137,7 +158,7 @@ def evaluate(folder, seed, index, kind):
     triggered = int(bool(assist.trigger(res)))
     if kind in B.FRESH:
         ok = not res.errors and not wrong
-    elif kind in VALID or kind in QUALIFIED:
+    elif kind in VALID or kind in QUALIFIED or kind in MIXED_OK:
         ok = not res.errors and exact == len(res.records) == len(data.rows) and not triggered
     else:
         ok = not res.errors and confirmed == 0
@@ -151,9 +172,10 @@ def main():
     p.add_argument("--count", type=int, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--stop-file", type=Path)
-    p.add_argument("--suite", choices=("legend", "headings", "wording"), default="legend")
+    p.add_argument("--suite", choices=("legend", "headings", "wording", "mixed"), default="legend")
     args = p.parse_args()
-    kinds = {"legend": KINDS, "headings": (*QUALIFIED, *AMBIGUOUS), "wording": B.FRESH}[args.suite]
+    kinds = {"legend": KINDS, "headings": (*QUALIFIED, *AMBIGUOUS), "wording": B.FRESH,
+             "mixed": (*MIXED_OK, *MIXED_UNSAFE)}[args.suite]
     os.environ.update(JOBER_LLM="0", JOBER_AI_HEADERS="0")
     counts = Counter()
     args.out.parent.mkdir(parents=True, exist_ok=True)

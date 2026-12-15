@@ -5,13 +5,13 @@ from scripts import bench_legend as L
 from jober_payroll import headers as H
 
 
-@pytest.mark.parametrize("kind", [*L.QUALIFIED, *L.AMBIGUOUS])
+@pytest.mark.parametrize("kind", [*L.QUALIFIED, *L.AMBIGUOUS, *L.MIXED_OK, *L.MIXED_UNSAFE])
 def test_tax_and_total_qualifiers(tmp_path, monkeypatch, kind):
     monkeypatch.setenv("JOBER_LLM", "0")
     monkeypatch.setenv("JOBER_AI_HEADERS", "0")
     r = L.evaluate(tmp_path, 161211, 1, kind)
     assert r["ok"], r
-    if kind in L.AMBIGUOUS:
+    if kind in L.AMBIGUOUS or kind in L.MIXED_UNSAFE:
         assert r["confirmed"] == 0
     else:
         assert r["exact"] == r["target"]
@@ -19,6 +19,8 @@ def test_tax_and_total_qualifiers(tmp_path, monkeypatch, kind):
 
 @pytest.mark.parametrize("header,std", [
     ("소득세 ( 지방세 )", "지방소득세"), ("소득세(3%)", "소득세"),
+    ("소득세(LOCAL)", "지방소득세"), ("소득세 (Local Income Tax)", "지방소득세"),
+    ("Income Tax (지방분)", "지방소득세"), ("Income Tax (국세)", "소득세"),
     ("근로소득세（지방）", "지방소득세"), ("급여분 지방 소득세액", "지방소득세"),
     ("Income tax WITHHELD (local)", "지방소득세"), ("Municipal income tax", "지방소득세"),
     ("Income tax (National)", "소득세"), ("income tax (municipal)", "지방소득세"),
@@ -32,6 +34,7 @@ def test_qualifier_not_silently_dropped(header, std):
 
 @pytest.mark.parametrize("raw", [
     *[v for patch in L.AMBIGUOUS.values() for v in patch.values()],
+    *[v for patch in L.MIXED_UNSAFE.values() for v in patch.values()],
     "소득세(지방세 제외)", "Local and national tax", "Income tax (excluding local)",
     "지방소득세(국세 포함)", "Income tax (non-local)", "소득세(지방세 합산)",
 ])

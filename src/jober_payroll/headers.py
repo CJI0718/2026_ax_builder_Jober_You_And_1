@@ -182,36 +182,43 @@ _CONFLICT = object()
 _SCOPE = re.compile(r"세|원천징수|tax|levy|deduction|withholding", re.I)
 
 
+def _tax_region(raw, words):
+    """양쪽 언어의 관할 표시를 함께 본다. 산술 검산으로 구분할 수 없는 항목이다."""
+    if not ("tax" in words or re.search(r"소득세|지방세|원천세|주민세|소득원천징수", raw)):
+        return None
+    local = bool(words & {"local", "municipal", "city"} or "지방" in raw or "주민세" in raw)
+    national = bool(words & {"national", "federal"} or "국세" in raw)
+    if ((local and national) or re.search(r"제외|아님|아니|합산|포함|및|\+|[?？]", raw)
+            or words & {"not", "non", "excluding", "except", "combined", "including", "without"}):
+        return _CONFLICT
+    if re.fullmatch(r"(?:근로)?소득원천징수(?:분|액)?\((?:국세|지방|지방세)\)", raw):
+        return DED, "지방소득세" if local else "소득세"
+    if re.fullmatch(r"지방(?:소득)?세특별징수(?:분|액)?", raw):
+        return DED, "지방소득세"
+    # 관할만 괄호 안에 두는 대장과 두 언어로 병기한 세목. 수식어나 부호가 더 있으면 보류.
+    if re.fullmatch(r"(?:(?:급여분|근로)?(?:지방)?소득세액?|(?:national|local|municipal|city)?incometax(?:withheld)?)"
+                    r"\((?:(?:국세|지방|지방세|지방소득세|주민세)분?|(?:national|local|municipal|city)(?:incometax)?)\)", raw):
+        return DED, "지방소득세" if local else "소득세"
+    if re.fullmatch(r"(?:급여분|근로)?(?:지방)?소득세액?", raw):
+        return DED, "지방소득세" if local else "소득세"
+    if re.search(r"\([^)]*(?:지방|국세|주민세|national|municipal|local|city)", raw):
+        return _CONFLICT
+    if local and {"income", "tax"} <= words:
+        return DED, "지방소득세"
+    return None
+
+
 def _qualified(text):
-    """괄호를 지우기 전에 세목의 관할과 공제 전후를 확인한다. 모순은 산술 추론으로도 풀지 않는다."""
+    """괄호를 지우기 전에 세목의 관할과 공제 전후를 확인한다."""
     if not isinstance(text, str) or len(text) > 96 or not _SCOPE.search(text):
         return None
-    if "세" in text or "원천징수" in text:
-        s = re.sub(r"\s", "", text).replace("（", "(").replace("）", ")")
-        if re.fullmatch(r"(?:근로)?소득원천징수(?:분|액)?\((?:국세|지방|지방세)\)", s):
-            return DED, "지방소득세" if "지방" in s else "소득세"
-        if re.fullmatch(r"지방(?:소득)?세특별징수(?:분|액)?", s):
-            return DED, "지방소득세"
-        if "소득세" in s or "원천세" in s:
-            if (("국세" in s and "지방" in s)
-                    or re.search(r"제외|아님|아니|합산|미포함|포함|및|\+", s)):
-                return _CONFLICT
-            if re.fullmatch(r"(?:급여분|근로)?소득세액?\((?:지방|지방세|지방소득세|주민세)\)", s):
-                return DED, "지방소득세"
-            if re.fullmatch(r"(?:급여분|근로)?(지방)?소득세액?(?:\(국세\))?", s):
-                return DED, "지방소득세" if "지방" in s else "소득세"
-            if "지방" in s and re.search(r"소득세액?\([^)]*지방", s):
-                return _CONFLICT
-    words = set(re.findall(r"[a-z]+", text.lower()))
+    phrase = " ".join(text.lower().split())
+    words = set(re.findall(r"[a-z]+", phrase))
     if {"before", "after"} <= words and words & {"deductions", "deduction", "withholding"}:
         return _CONFLICT
-    if "tax" in words:
-        local = words & {"local", "municipal", "city"}
-        if (local and words & {"national", "federal"}) or words & {"not", "non", "excluding", "except", "combined"}:
-            return _CONFLICT
-        if local and "income" in words:
-            return DED, "지방소득세"
-    phrase = " ".join(text.lower().split())
+    raw = phrase.replace(" ", "").replace("（", "(").replace("）", ")")
+    if scoped := _tax_region(raw, words):
+        return scoped
     if re.fullmatch(r"(?:total|earnings|pay|salary|wages) before (?:deductions|withholding)", phrase):
         return GROSS, "지급총액"
     if re.fullmatch(r"(?:total|earnings|pay|salary|wages) after (?:deductions|withholding)", phrase):
