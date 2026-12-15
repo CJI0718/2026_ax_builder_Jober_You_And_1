@@ -129,7 +129,7 @@ def review_queue(records, pending, office=False):
     return sorted(rows, key=queue_key)
 
 
-def clients(results, locked, log, repeated=(), *, history_issue=False):
+def clients(results, locked, log, repeated=(), *, history_issue=False, pending=None):
     """세무대리인이 확인할 거래처를 먼저 정렬하고 발송과 보류를 따로 집계한다."""
     grouped = defaultdict(list)
     done = delivery.completed(log)
@@ -138,6 +138,9 @@ def clients(results, locked, log, repeated=(), *, history_issue=False):
             grouped[r.workplace, r.period or "미상"].append((key, r))
     rows = []
     for (wp, period), entries in grouped.items():
+        scope = (pending or {}).get((wp, period))
+        active = [r for _, r in entries if r.status != Status.EXCLUDED]
+        dates = sorted({r.pay_date for r in active if r.pay_date})
         held = [r for _, r in entries if r.status == Status.REVIEW]
         confirmed = [(k, r) for k, r in entries if r.status == Status.CONFIRMED]
         overlap = sum(r.record_id in repeated for _, r in entries)
@@ -147,11 +150,12 @@ def clients(results, locked, log, repeated=(), *, history_issue=False):
         office = [g for g in groups if g["owner"] == review.OWNER_OFFICE]
         focus = next(iter(office or groups), None)
         draft = any(key in locked for key, _ in entries)
-        ready = 0 if history_issue else len(versions - done.keys())
+        ready = 0 if scope or history_issue else len(versions - done.keys())
         sent = len({delivery.version(r) for _, r in confirmed} & done.keys())
-        state = ("office" if office else "check" if held or draft or overlap or (history_issue and confirmed) else "ready" if ready
+        state = ("check" if scope else "office" if office else "check" if held or draft or overlap or (history_issue and confirmed) else "ready" if ready
                  else "sent" if sent else "excluded")
         rows.append({"wp": wp, "period": period, "files": files, "n": len(entries),
+                     "scope": scope, "dates": dates, "missing_date": sum(not r.pay_date for r in active),
                      "hold": len(held), "ready": ready, "sent": sent, "locked": draft,
                      "office": len(office), "focus": focus, "state": state, "repeated": overlap,
                      "ins": sum(any(a.state == "확인 필요" and a.layer in ("공제검산", "유형신호", "법정하한")

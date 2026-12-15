@@ -38,16 +38,29 @@
     <button type="button" aria-pressed="{{ 'true' if loop.first else 'false' }}" data-state="{{ k }}">{{ label }} {{ count }}</button>
     {% endfor %}
   </div>
-  <input type="search" aria-label="거래처 찾기" placeholder="회사명 · 귀속월 · 파일명 검색" id="client-find">
+  <div class="desk-search">
+    <select id="client-period" aria-label="급여 귀속월">
+      <option value="">모든 귀속월</option>
+      {% for p in clients|map(attribute='period')|unique|sort(reverse=true) %}
+      <option value="{{ p }}">{{ p if p != '미상' else '귀속월 미상' }}</option>
+      {% endfor %}
+    </select>
+    <input type="search" aria-label="거래처 찾기" placeholder="회사명 · 파일명 · 지급일" id="client-find">
+    <button class="desk-clear" type="button" id="client-clear" aria-label="거래처 검색과 필터 초기화" disabled>초기화</button>
+  </div>
 </div>
 <div class="small muted desk-foot"><span id="client-count" aria-live="polite">사업장·귀속월 기준 {{ clients|length }}건</span>
   {% if tot['보류'] > counts.queue %} · 명단이 겹친 파일의 보류 {{ tot['보류'] - counts.queue }}건은 명단 비교부터 진행하세요.{% endif %}</div>
 <section class="client-list" aria-label="사업장과 귀속월별 진행 상황">
 <div class="client-head"><span>거래처 · 귀속월</span><span>진행 상태</span><span>우선 확인할 내용</span><span>발송 가능</span><span>다음 작업</span></div>
 {% for c in clients %}
-<article class="client-row" data-status="{{ c.state }}" data-files="{{ c.files|join(' ') }}" data-ready="{{ c.ready }}" data-sent="{{ c.sent }}">
+<article class="client-row" data-status="{{ c.state }}" data-period="{{ c.period }}" data-hold="{{ c.hold }}" data-files="{{ c.files|join(' ') }}" data-dates="{{ c.dates|join(' ') }}" data-ready="{{ c.ready }}" data-sent="{{ c.sent }}">
   <div><a href="{{ url_for('co_home', wp=c.wp, period=c.period) }}"><b>{{ c.wp }}</b></a>
-    <div class="muted small">{{ c.period }} · 내역 {{ c.n }}건 · <a href="{{ url_for('co_files', wp=c.wp, period=c.period) }}">파일 {{ c.files|length }}개</a></div></div>
+    <div class="muted small">{{ c.period }} · 내역 {{ c.n }}건 · <a href="{{ url_for('co_files', wp=c.wp, period=c.period) }}">파일 {{ c.files|length }}개</a></div>
+    {% if c.dates or c.missing_date %}<div class="client-payday small">
+      {% if c.dates %}지급일 {{ c.dates[:2]|join(' · ') }}{% if c.dates|length > 2 %} 외 {{ c.dates|length-2 }}일{% endif %}{% endif %}
+      {% if c.missing_date %}<span class="hold">지급일 미확인 {{ c.missing_date }}건</span>{% endif %}
+    </div>{% endif %}</div>
   <div><span class="badge b-{{ '보류' if c.state in ('office', 'check') else '제외' if c.state == 'excluded' else '확정' }}">{{ {'office':'사무소 확인', 'check':'확정본 확인' if c.locked else '검토 필요', 'ready':'발송 가능', 'sent':'발송 완료','excluded':'대상 없음'}[c.state] }}</span></div>
   <div>{% if c.scope %}파일 선택 · 기존 {{ c.scope.prior_count }}명과 새 파일 {{ c.scope.new.records|length }}명
        {% elif c.repeated %}중복 내역 대조 · {{ c.repeated }}건

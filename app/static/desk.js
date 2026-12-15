@@ -37,33 +37,63 @@ if (search) {
   const clients = [...document.querySelectorAll('.' + prefix + '-row')];
   const filters = [...document.querySelectorAll('[data-state]')];
   const simplify = s => s.normalize('NFC').toLowerCase().replace(/\s/g, '');
-  const matches = clients.map(el => simplify(el.textContent + (el.dataset.files || '')));
+  const period = document.getElementById('client-period');
+  const reset = document.getElementById('client-clear');
+  const matches = clients.map(el => simplify([el.textContent, el.dataset.files, el.dataset.dates].join(' ')));
+  const selectState = button => {
+    filters.forEach(el => el.setAttribute('aria-pressed', String(el === button)));
+  };
+  if (period && history.state?.desk) {
+    const saved = history.state.desk;
+    if ([...period.options].some(o => o.value === saved.period)) period.value = saved.period;
+    selectState(filters.find(el => el.dataset.state === saved.filter) || filters[0]);
+  }
   const update = () => {
     const state = filters.find(b => b.getAttribute('aria-pressed') === 'true')?.dataset.state || 'all';
     const query = simplify(search.value);
-    let visible = 0, ready = 0, sent = 0;
+    const terms = period ? search.value.trim().split(/\s+/).map(simplify) : [query];
+    let visible = 0, ready = 0, sent = 0, held = 0;
     clients.forEach((el, index) => {
       const status = el.dataset.status;
       const show = prefix === 'client' && (state === 'ready' || state === 'sent')
         ? Number(el.dataset[state]) > 0
         : state === 'all' || state === status || (state === 'todo' && ['office', 'check'].includes(status));
-      el.hidden = !show || !matches[index].includes(query);
+      el.hidden = !show || (period?.value && el.dataset.period !== period.value)
+        || !terms.every(t => matches[index].includes(t));
       if (!el.hidden) {
         visible += 1;
         ready += Number(el.dataset.ready || 0);
         sent += Number(el.dataset.sent || 0);
+        held += Number(el.dataset.hold || 0);
       }
     });
     const count = document.getElementById(prefix + '-count');
     count.textContent = prefix === 'check' ? (query ? '검색 결과 ' + visible + '명' : '')
       : historyList ? '발송 시도 ' + visible + '건'
-        : '회사·귀속월 ' + visible + '개 · 발송 가능 ' + ready + '건 · 보냄 ' + sent + '건';
+        : '회사·귀속월 ' + visible + '개 · 발송 가능 ' + ready + '건 · 보류 ' + held + '건 · 보냄 ' + sent + '건';
+    if (reset) reset.disabled = !query && !period.value && state === 'all';
     document.getElementById(prefix + '-empty').hidden = visible > 0;
   };
+  const remember = () => {
+    if (!period) return;
+    // 검색어에는 회사명이나 파일명이 들어갈 수 있다. 주소와 저장소에 남기지 않는다.
+    const filter = filters.find(b => b.getAttribute('aria-pressed') === 'true')?.dataset.state || 'all';
+    history.replaceState({...history.state, desk: {filter, period: period.value}}, '');
+  };
   filters.forEach(b => b.addEventListener('click', () => {
-    filters.forEach(el => el.setAttribute('aria-pressed', String(el === b)));
+    selectState(b);
     update();
+    remember();
   }));
+  period?.addEventListener('change', () => { update(); remember(); });
+  reset?.addEventListener('click', () => {
+    period.value = '';
+    search.value = '';
+    selectState(filters[0]);
+    update();
+    remember();
+    search.focus();
+  });
   search.addEventListener('input', update);
   window.addEventListener('pageshow', update);
   update();

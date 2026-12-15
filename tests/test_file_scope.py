@@ -45,6 +45,23 @@ def upload(app, c, numbers=(2,), name=None, file="추가.csv"):
     assert res.status_code == 302
 
 
+def test_dashboard_uses_same_pending_scope_as_delivery(current):
+    run, app, c = current
+    def row():
+        html = c.get("/admin").get_data(as_text=True)
+        return next(r for r in re.findall(r'<article class="client-row".*?</article>', html, flags=re.S)
+                    if WP in r and MONTH in r)
+    before = row()
+    assert 'data-ready="5"' in before and 'class="client-payday small"' in before
+    upload(app, c)
+    assert (WP, MONTH) in run.STATE["file_scope"]
+    pending = row()
+    assert 'data-ready="0"' in pending and 'data-status="check"' in pending
+    assert "명단 비교" in pending and "ready-link" not in pending
+    assert c.post(SCOPE, data=get_choice(c, "keep")).status_code == 302
+    assert 'data-ready="5"' in row()
+
+
 def get_choice(c, action):
     page = c.get(SCOPE)
     assert page.status_code == 200

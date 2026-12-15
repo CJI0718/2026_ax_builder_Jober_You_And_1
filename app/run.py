@@ -789,11 +789,10 @@ def dashboard():
     tot = {x: sum(r[x] for r in rows) for x in ("n", "확정", "보류", "제외")}
     allrecs = [r for res in STATE["results"].values() for r in res.records]
     log = read_log()
-    clients, counts = worklist.clients(STATE["results"], set(_locked_files(STATE["results"])), log,
-                                       STATE.get("repeated", ()), history_issue=bool(send_history().problem))
-    for client in clients:
-        client["scope"] = STATE.get("file_scope", {}).get((client["wp"], client["period"]))
     pending = STATE.get("file_scope", {})
+    clients, counts = worklist.clients(STATE["results"], set(_locked_files(STATE["results"])), log,
+                                       STATE.get("repeated", ()), history_issue=bool(send_history().problem),
+                                       pending=pending)
     counts["queue"] = len(worklist.review_queue(allrecs, pending))
     counts["office_queue"] = len(worklist.review_queue(allrecs, pending, office=True))
     return render_template("dashboard.html", rows=rows, tot=tot, processed_at=STATE["processed_at"],
