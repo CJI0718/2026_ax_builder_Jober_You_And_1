@@ -2038,7 +2038,8 @@ def _ask_roster(mst):
     cnt = {}
     for n, _, _ in people:
         cnt[n] = cnt.get(n, 0) + 1
-    names = [f"{n}({b[2:4]}년생)" if cnt[n] > 1 and b else n for n, b, _ in people]
+    names = [(f"{n}({b[2:4]}년생)" if b else f"{n}({e})" if e else n) if cnt[n] > 1 else n
+             for n, b, e in people]                 # 동명이인: 생년월일, 없으면 사번으로 구분해 보여 준다
     mst.say(f"직원 {len(names)}명을 찾았어요. {' · '.join(names)}\n알림톡 받을 휴대폰 번호가 필요해요.\n"
             "직원 명단 파일을 올리면 이름과 생년월일 또는 사번으로 대조해요. 엑셀·CSV 파일을 끌어다 놓아도 돼요."
             + (" 알림톡은 실제로 보내지 않아요." if real() else ""),
