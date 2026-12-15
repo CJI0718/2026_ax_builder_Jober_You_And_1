@@ -276,6 +276,22 @@ def test_inbox_address_removed(boot):
     assert c.get("/m/inbox").status_code == 302
 
 
+def test_multi_month_file_points_to_pc(boot):
+    """여러 달이 든 파일은 모바일 초기 설정에서 받지 않고, 이유와 PC 화면 링크를 준다."""
+    tmp, start = boot
+    f = os.path.join(ROOT, "data", "raw", "바로늘편의점_급여대장_2026년_9-11월.xlsx")
+    if not os.path.isfile(f):
+        pytest.skip("과제 원본 없음")
+    run, mobile, c = start([D07])
+    c.get("/m")
+    for lab in ["네, 시작", "직접 올릴게요"]:
+        _press(c, mobile, lab)
+    c.post("/m/upload", data={"file": (open(f, "rb"), os.path.basename(f))}, content_type="multipart/form-data")
+    last = mobile.M().data["messages"][-1]
+    assert "3개월" in last["text"] and "PC 화면" in last["text"] and last["link"]["href"] == "/?pick=1"
+    assert mobile.M().data["stage"] == "upload"
+
+
 def test_hosted_link_has_no_real_mail(boot):
     """배포 링크(공용 화면)에서는 실제 메일함 연결을 열지 않는다 — 시연 메일함·파일 올리기만."""
     tmp, start = boot

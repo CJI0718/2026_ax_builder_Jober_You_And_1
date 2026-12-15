@@ -2041,7 +2041,20 @@ def _upload_found(mst, wp, period, name):
                     "사업장명이 없어 확인이 필요해요.", kind="upload",
                     link={"href": url_for("mobile.company_setup", token=token), "label": "사업장명 확인하고 계속하기"})
             return
-        why = upload_issue(R.STATE["results"].get(R._key("upload", name)))
+        res = R.STATE["results"].get(R._key("upload", name))
+        why = upload_issue(res)
+        recs = res.records if res and not res.errors else []
+        cos = sorted({r.workplace for r in recs if r.workplace and not missing_workplace(r.workplace)})
+        months = sorted({r.period for r in recs if r.period and r.period != "미상"})
+        if not why and (len(cos) > 1 or len(months) > 1):
+            # 여러 회사·여러 달이 든 파일(거래처 모음, 1년치 등) — 모바일 비서는 한 회사·한 달씩. PC 화면은 나눠서 읽는다
+            what = " · ".join(x for x in [f"회사 {len(cos)}곳" if len(cos) > 1 else "",
+                                          f"{len(months)}개월({month_label(months[0])}~{month_label(months[-1])})" if len(months) > 1 else ""] if x)
+            mst.say(f"‘{name}’에서 직원 {len(recs)}건을 읽었는데, {what}이 한 파일에 들어 있어요.\n"
+                    "모바일 비서는 한 회사·한 달씩 받아요. 이 파일은 PC 화면에 올리면 회사·달별로 나눠서 확인할 수 있어요.",
+                    [chip("시연 파일로 해 보기", "upload_demo"), chip("메일 연결로 바꿀래요", "way_mail")], kind="upload",
+                    link={"href": url_for("home_root", pick=1), "label": "PC 화면에서 이 파일 올리기"})
+            return
         mst.say(f"‘{name}’ {why}" if why else
                 f"‘{name}’에서 직원과 회사·귀속월을 함께 확인하지 못했어요. 회사와 귀속월이 한 가지인 급여대장을 올려 주세요.",
                 [chip("시연 파일로 해 보기", "upload_demo"), chip("메일 연결로 바꿀래요", "way_mail")], kind="upload")
