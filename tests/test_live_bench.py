@@ -175,3 +175,23 @@ def test_matched_keeps_failed_and_skipped_cases_distinct(tmp_path):
     B.append_line(log, group="g3", kind="english", **base)
     with pytest.raises(ValueError, match="중복"):
         report_live.matched(*args)
+
+def test_mode_summary_uses_starting_mode_once():
+    rows = [{"group":"a","mode":"cascade"}, {"group":"b","mode":"react"}, {"group":"c","mode":"rule"}]
+    expense = {"a":{"requests":3,"nano":30}, "b":{"requests":1,"nano":7},
+               "d":{"requests":1,"unknown":1,"reserve":10}}
+    by_mode = report_live.mode_summary(rows, expense)
+    assert by_mode["cascade"]["requests"] == 3
+    assert by_mode["react"]["nano"] == 7 and by_mode["rule"]["requests"] == 0
+    assert by_mode["결과 대기"]["reserve"] == 10
+    assert sum(c["requests"] for c in by_mode.values()) == 5
+    with pytest.raises(ValueError, match="중복"):
+        report_live.mode_summary(rows+[rows[0]], expense)
+
+
+def test_fresh_reporting_does_not_require_live_runs(tmp_path):
+    root = tmp_path/"reports"
+    report_live.report(root)
+    text = (root/"cost.md").read_text(encoding="utf8")
+    assert "합계 0회" in text and "503" not in text
+    assert not (root/"live").exists() and not (root/"gateway").exists()

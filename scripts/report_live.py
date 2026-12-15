@@ -65,7 +65,7 @@ def comparisons(root):
     lines = ["## 같은 20개 파일에서의 비교", "",
              "합성 제목 4종과 범례가 일부 없는 대조군 1종을 네 가지 시드로 만들었습니다. "
              "각 묶음이 모두 끝난 행만 표시합니다. 별도 예비 시도는 총비용에 포함하고 비교에서는 분리했습니다. "
-             "cascade_review에서 503으로 읽지 못한 대조군 4명도 분모에 남아 있습니다. "
+             "오류로 읽지 못한 인원도 분모에 남깁니다. "
              "호출을 생략한 파일도 전체 일치율 분모에 남기고, 대기 시간은 요청한 파일별 추론 HTTP 대기 합계의 중앙값입니다.",
              "", "| 모델 | 모드 | 일치 파일 | 원본 일치 인원 | 읽은 인원 | 오확정 | 무호출 파일 | 요청 | 대기(초) | USD |",
              "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
@@ -141,6 +141,21 @@ def audit(folder):
     return totals, groups
 
 
+def mode_summary(results, groups):
+    """한 실험에서 실행한 모든 하위 요청을 시작 모드에 한 번만 더한다."""
+    seen, modes = set(), defaultdict(Counter)
+    for r in results:
+        key = r["group"]
+        if key in seen:
+            raise ValueError("중복된 실험 결과")
+        seen.add(key)
+        modes[r["mode"]].update(groups.get(key, {}))
+    for key, usage in groups.items():
+        if key not in seen:
+            modes["결과 대기"].update(usage)
+    return modes
+
+
 def section(provider, folder):
     models, groups = audit(folder)
     lines = [f"## {provider}", "",
@@ -162,9 +177,17 @@ def section(provider, folder):
         lines.extend(["", f"잔액 조회 시점 기준 {first} → {last} USD, 감소액 {delta:f} USD. "
                       f"응답 비용 {sums['usage.cost']}회와 시점별 공개 단가 {sums['catalog']}회를 합산했습니다. "
                       "잔액 갱신 지연·반올림·다른 사용자의 지출로 차이가 날 수 있습니다."])
+    results = read_rows(folder/"results.jsonl")
+    if results or groups:
+        lines.extend(["", "Cascade가 실행한 ReAct는 Cascade 행에 포함됩니다. 직접 실행한 ReAct와 중복 집계하지 않습니다.", "",
+                      "| 시작 모드 | 요청 | 정상 | 오류 | 미완료 | 총 입력 | 출력 | 정상 응답 USD | 오류·미완료 예약 USD |",
+                      "|---|---:|---:|---:|---:|---:|---:|---:|---:|"])
+        for mode, c in sorted(mode_summary(results, groups).items()):
+            nums = " | ".join(f"{c[k]:,}" for k in ("requests","responses","errors","unknown","tokens_in","tokens_out"))
+            lines.append(f"| {mode} | {nums} | {dollars(c['nano'])} | {dollars(c['reserve'])} |")
     lines.extend(["", "| 구분 | 시드 / 양식 | 유형 | 모드 | 판독 경로 | 원본 일치 / 읽음 / 대상 | 오확정 | 외부 요청 | 응답 대기(초) | 금액(USD) |",
                   "|---|---|---|---|---|---:|---:|---:|---:|---:|"])
-    for r in read_rows(folder/"results.jsonl"):
+    for r in results:
         g = groups.pop(r["group"], Counter())
         status = " 중단" if r["stopped"] else ""
         if not g["requests"] and r["mode"] != "rule" and r["trigger"]:
@@ -187,11 +210,19 @@ def report(root=OUT.parent):
              "", "이번 실험의 추정치입니다. 결제 명세·구독료·개인 Codex 사용량·Render 비용을 포함하지 않습니다. "
              "캐시 읽기와 쓰기는 총 입력에, 추론은 출력에 포함됩니다. 외부 요청은 분할 전송을 포함합니다. "
              "대기 시간은 추론 HTTP 요청의 합계입니다. 카탈로그 조회와 로컬 검산 시간은 제외합니다.", ""]
-    lines.extend(comparisons(root))
+    sections = []
+    total = Counter()
     for title, subdir in (("OpenAI", "live"), ("OpenGateway", "gateway")):
         section_lines, sums = section(title, root/subdir)
-        lines.extend(section_lines)
+        total.update(sums)
+        sections.extend(section_lines)
         print(title, sums["requests"], "USD", dollars(sums["nano"]), "errors", sums["errors"], "unknown", sums["unknown"])
+    lines += [f"두 서비스 합계 {total['requests']:,}회 중 정상 {total['responses']:,}회, "
+              f"오류 {total['errors']:,}회, 미완료 {total['unknown']:,}회입니다. "
+              f"정상 응답 추산액은 **{dollars(total['nano'])} USD**이며 "
+              f"오류·미완료의 기록된 예약액은 {dollars(total['reserve'])} USD입니다.", ""]
+    lines.extend(comparisons(root))
+    lines.extend(sections)
     lines.extend(["원본 일치는 이름·생년월일·사업장·귀속월·지급일과 지급·공제 4항목, 세 합계의 원 단위 값 및 금액별 원본 좌표를 모두 대조한 인원입니다. "
                   "판독할 수 없는 무범례 코드는 정답을 내부에만 두고 오확정 여부를 별도로 봅니다. 중복 실험과 규칙만 실행된 행을 일괄 정확도로 해석하지 않습니다.",
                   "", "[OpenAI 단가](https://developers.openai.com/api/docs/pricing) · "
@@ -199,6 +230,7 @@ def report(root=OUT.parent):
                   "[캐시](https://developers.openai.com/api/docs/guides/prompt-caching) · "
                   "[OpenGateway 모델](https://apis.opengateway.ai/v1/models) · "
                   "[잔액](https://opengateway.ai/docs/platform/billing)", ""])
+    root.mkdir(parents=True, exist_ok=True)
     tmp = root/"cost.md.tmp"
     tmp.write_text("\n".join(lines), encoding="utf8")
     tmp.replace(root/"cost.md")
