@@ -96,6 +96,10 @@ KINDS = [
          "빈 문단을 제외한 순서로 표시했어요. 직원 한 명의 원본 문단과 각 항목 순서를 대조해 주세요."),
     Kind("mixed_doc", r"급여표의 바깥 틀이나 문단", OWNER_STAFF, "ack", "표와 문단의 직원 범위",
          "표 안의 표 또는 문단으로 이어진 급여표입니다. 원본의 직원과 항목 순서를 한 명씩 대조해 주세요."),
+    Kind("doc_title", r"급여표별 제목이 달라요", OWNER_STAFF, "ack", "표별 사업장과 날짜",
+         "직원 바로 위 제목과 사업장·귀속월·지급일이 일치하는지 대조하세요. 소속이 불명확하면 나눠 저장한 파일을 요청하세요."),
+    Kind("doc_section", r"문서에 읽지 못한 급여 구역", OWNER_OFFICE, "none", "읽지 못한 급여 구역",
+         "각 표에 사업장·귀속월·지급일과 항목명이 있는지 확인하고 구역별 원본을 요청해 주세요."),
     Kind("doc_incomplete", r"문서의 일부 급여표에 합계", OWNER_OFFICE, "none", "일부 표에 합계 누락",
          "지급총액, 공제총액, 실지급액이 모두 표시된 대장을 요청해 주세요."),
     Kind("pending_adjustment", r"정산 대기 금액이 있어요", OWNER_OFFICE, "none", "정산 대기 금액",
@@ -202,6 +206,7 @@ INDIVIDUAL_ACK = {
     "doc_strike": "문서에서 취소선을 표시한 직원과 항목을 한 명씩 대조해 주세요.",
     "paragraph": "직원마다 문단의 칸이 다를 수 있어요. 한 명씩 항목 순서를 확인해 주세요.",
     "mixed_doc": "원본 표와 문단에서 직원별로 각 칸을 확인해 주세요.",
+    "doc_title": "표마다 사업장이나 날짜가 달라요. 직원별로 소속과 지급일을 대조해 주세요.",
     "ocr_scan": "스캔본은 직원마다 잘못 읽은 칸이 다를 수 있어요. 이름과 금액을 한 명씩 대조해 주세요.",
 }
 # 금액은 맞지만 법정 기재사항 5(계산방법·시간 수)만 원본에 없어 보류한 사유. 사장님이 '그냥 보내기'로 닫을 수 있다
@@ -667,6 +672,14 @@ RULE_LABELS = {
 }
 
 
+def individual_title(rec):
+    """제목 확인 뒤에도 같은 파일의 다른 구역에 일괄 수정을 적용하지 않는다."""
+    return any("급여표별 제목이 달라요" in q for q in rec.questions + [a.get("question", "") for a in rec.resolved])
+
+
+TITLE_ACTIONS = {"set_period", "set_workplace", "set_pay_date"}
+
+
 def apply_pre(records: list[PayrollRecord], store: Store | None):
     if store is None:
         return
@@ -674,7 +687,8 @@ def apply_pre(records: list[PayrollRecord], store: Store | None):
         for a in store.actions:
             if not _target_match(a, rec):
                 continue
-            if not _same_version(a, rec):
+            if (not _same_version(a, rec)
+                    or ("file" in a["target"] and a["op"] in TITLE_ACTIONS and individual_title(rec))):
                 rec.stale.append(a)
                 continue
             if a["op"] != "ack" and _apply_op(rec, a):
@@ -922,10 +936,11 @@ def source_span(rec):
     if ref and (pos := re.match(r"문단 \d+행", ref.cell or "")):
         return pos[0]
     if ref and (pos := _table_cell(ref)) and ("안쪽" in pos[0] or any(
-            "급여표의 바깥 틀이나 문단" in q or "문서 원본에 취소선" in q for q in rec.questions)):
+            "급여표의 바깥 틀이나 문단" in q or "문서 원본에 취소선" in q
+            or ("급여표별 제목이 달라요" in q and rec.layout in ("가로표", "카드형")) for q in rec.questions)):
         return f"{pos[0]} {pos[1]}행"
     if ref and ref.page and ref.row and rec.layout == "PDF 가로표" and any(
-            "PDF 회전 쪽 대조" in q for q in rec.questions):
+            "PDF 회전 쪽 대조" in q or "급여표별 제목이 달라요" in q for q in rec.questions):
         return f"{ref.page}쪽 {ref.row}행"
     if not ref or not ref.row or not (
             rec.layout in ("연속 명세서", "다단 급여대장", "한 칸 여러 금액", "세로 명세", "번호가 있는 직원 블록")

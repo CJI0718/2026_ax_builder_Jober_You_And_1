@@ -83,5 +83,7 @@ def evidence(path, rec, tables, marks=(), *, scan_previews=False):
         if scan_previews and win["kind"] == "ocr" and amount.edit and amount.value is not None:
             entries[-1]["corrected"] = review.won(amount.value)
     return dict(sheet=win["sheet"], entries=entries, row=rec.row_source.row, file=rec.file, span=review.source_span(rec),
-                ocr=win["kind"] == "ocr",
+                ocr=win["kind"] == "ocr", title=review.individual_title(rec),
+                context=(f"{rec.workplace} · 귀속 {rec.period or '확인 필요'} · 지급일 {rec.pay_date or '확인 필요'}"
+                         if review.individual_title(rec) else ""),
                 marked=sum(e["changed"] for e in entries), source=_address(rec.row_source))

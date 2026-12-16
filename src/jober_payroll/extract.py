@@ -1769,10 +1769,13 @@ def _parse_card(g: Grid, res: FileResult, year):
                         period_source=psrc, pay_date=pay_date,
                         pay_date_source=f"'{g.sheet}'!{pd_cell.ref.cell}" if pd_cell else None,
                         employee=emp, row_source=name_cell.ref)
-    if g.print_layout == "card":
+    if g.print_layout == "card" or g.section_title:
         if not pd_cell:
             rec.pay_date, rec.pay_date_source = find_pay_date(title, year)
+    if g.print_layout == "card":
         rec.questions.append(f"PDF 개인 명세서 대조 — {g.sheet}의 직원과 좌우 지급·공제 항목을 확인해 주세요.")
+    elif g.section_title:
+        rec.questions.append(f"연속 인쇄한 명세서의 직원별 구역 확인 — 원본 {g.section_title} 아래 직원과 금액을 확인")
     _record_unit(rec, unit, unit_src)
     for label, std in (("근무일수", "근무일수"), ("연장근로시간", "연장시간"), ("야간·휴일", "야간·휴일시간")):
         c = right(label)

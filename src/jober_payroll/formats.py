@@ -83,6 +83,43 @@ class _Builder:
             self._read_delimited()
         return self.g
 
+    def documents(self):
+        """새 급여 제목 바로 뒤에서 직원 표가 다시 시작할 때만 구역을 나눈다."""
+        from bisect import bisect_right
+        from dataclasses import replace
+        from . import headers as H
+        g = self.done()
+        if self.tables < 2 or len(self.paragraphs) < 2:
+            return [g]
+        starts = []
+        for r in self.paragraphs:
+            if not re.search(r"(급여|임금)\s*(대장|지급명세|명세)", str(g.get(r, 1))):
+                continue
+            # 표 개체 앞에는 _Builder.table이 한 줄을 띄운다.
+            if g.row_values(r+1) or not g.row_values(r+2):
+                continue
+            fields = {H.lookup(v) for _, v in g.row_values(r+2)}
+            if (H.ID, "성명") in fields and any(
+                    f and (f[0] in (H.PAY, H.DED, H.GROSS, H.NET) or f == (H.ID, "생년월일")) for f in fields):
+                starts.append(r)
+        if len(starts) < 2:
+            return [g]
+        # 표 번호와 문단 번호는 원본 기준이다. 직원의 행·열 인덱스만 구역 안에서 센다.
+        sections = []
+        for i, start in enumerate(starts):
+            begin = start if i else 1
+            end = starts[i+1] if i+1 < len(starts) else g.nrows+1
+            part = Grid(g.file, f"문서 {i+1}구역", kind=g.kind, print_layout=g.print_layout,
+                        nrows=end-begin, section_title=g.cell(start, 1).ref.cell)
+            sections.append(part)
+        for (r, c), cell in g.cells.items():
+            i = max(0, bisect_right(starts, r)-1)
+            part = sections[i]
+            local = r-starts[i]+1 if i else r
+            part.cells[local, c] = replace(cell, ref=replace(cell.ref, sheet=part.sheet, row=local))
+            part.ncols = max(part.ncols, c)
+        return sections
+
     def _read_delimited(self):
         """표와 섞여도 구분자가 있는 문단끼리만 읽는다. 순서와 모든 행의 칸 수를 대조한다."""
         from . import headers as H
@@ -220,7 +257,7 @@ def load_docx(path):
     for s in doc.sections:                           # 머리말에 회사명이 있는 양식
         for p in s.header.paragraphs:
             b.para(p.text)
-    return [b.done()]
+    return b.documents()
 
 
 # ───────────────────────── .hwpx
@@ -246,7 +283,7 @@ def load_hwpx(path):
             root = etree.fromstring(z.read(n))
             for p in root.iterchildren(_HP + "p"):
                 _hwpx_para(p, b, struck)
-    return [b.done()]
+    return b.documents()
 
 
 def _hwpx_text(el):
@@ -377,7 +414,7 @@ def load_hwp(path):
             raw = ole.openstream(e).read()
             data = zlib.decompress(raw, -15) if compressed else raw
             _hwp_section(data, b, struck)
-        return [b.done()]
+        return b.documents()
     finally:
         ole.close()
 

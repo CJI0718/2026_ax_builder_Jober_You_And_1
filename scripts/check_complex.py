@@ -41,10 +41,16 @@ def rehearse(browser, base, run, mobile, sample, shots):
     key, result = next(iter(run.STATE["results"].items()))
     people = result.records
     assert len(people) == len(sample.data.rows)
+    wp, period = "가상카페", sample.data.period
+    outside = []
+    if sample.kind.endswith("-employer"):
+        wp = "가상제과"
+        outside = [r for r in people if r.workplace != wp]
+        people = [r for r in people if r.workplace == wp]
+        assert people and outside and all(r.status.value == "보류" for r in outside)
     strike = sample.kind.endswith("-strike")
     pending = [r for r in people if r.status.value == "보류"]
     assert len(pending) == (1 if strike else len(people))
-    wp, period = "가상카페", sample.data.period
     check = base+f"/c/{wp}/{period}/check"
     m = mobile.M()
     m.profile.update(company=wp, office="시연사무소", office_addr="office@example.test")
@@ -56,6 +62,9 @@ def rehearse(browser, base, run, mobile, sample, shots):
     capture("agency")
     page.goto(check)
     assert rows.count() == len(people)
+    if outside:
+        listing = " ".join(rows.all_inner_texts())
+        assert not any(r.employee.name in listing for r in outside)
     capture("list")
     page.get_by_text("이름순 보기").click()
     expected = sorted(people, key=lambda r: (r.status.value != "보류", r.employee.name))
@@ -71,6 +80,10 @@ def rehearse(browser, base, run, mobile, sample, shots):
     assert source_span(who) in page.locator("h4").all_inner_texts()[0] or page.get_by_text(
         "원본 "+source_span(who), exact=False).count()
     original = page.locator("table.orig").first.inner_text()
+    if outside:
+        assert page.locator(".context-proof").get_attribute("open") is not None
+        assert wp in page.locator(".context-proof").inner_text()
+        assert not any(r.employee.name in original for r in outside)
     assert who.employee.name in original
     if strike:
         assert "취소선" in original and page.locator("table.orig s.cv").inner_text() == f"{who.net.value:,}"
@@ -99,6 +112,8 @@ def rehearse(browser, base, run, mobile, sample, shots):
     for width in (320, 390, 768):
         page.set_viewport_size(dict(width=width, height=844))
         page.goto(base+"/m")
+        if outside:
+            assert not any(r.employee.name in page.locator("body").inner_text() for r in outside)
         capture("owner")
         card = page.locator(".moffice")
         card.locator("summary").first.click()
@@ -108,6 +123,9 @@ def rehearse(browser, base, run, mobile, sample, shots):
         capture("expanded")
         card.locator("a.source-item").nth(selected).click()
         source = page.locator(".msource").inner_text()
+        if outside:
+            assert "표마다 제목" in source and wp in source
+            assert not any(r.employee.name in source for r in outside)
         assert who.employee.name in source and source_span(who) in source
         assert all(r.employee.name not in source for r in people if r != who)
         assert "기본급" in source and "소득세" in source
@@ -119,7 +137,7 @@ def rehearse(browser, base, run, mobile, sample, shots):
         assert "/m/office/" in page.url
         capture("draft")
     form = desk.locator("form:has(input[name=op][value=ack])").first
-    if sample.kind in ("pdf-cards", "slips") or sample.kind.endswith(("-paragraph", "-pipe", "-nested", "-rotate", "-strike")):
+    if outside or sample.kind in ("pdf-cards", "slips") or sample.kind.endswith(("-paragraph", "-pipe", "-nested", "-rotate", "-strike")):
         assert not form.locator("input[name=scope]").count()
     form.locator("input[name=reason]").fill("원본의 직원별 지급·공제 범위 확인")
     if shots:
@@ -128,7 +146,11 @@ def rehearse(browser, base, run, mobile, sample, shots):
     form.locator("button").click()
     desk.wait_for_load_state("load")
     assert run.STATE["index"][who.record_id][1].status.value == "확정"
-    assert sum(r.status.value == "보류" for _, r in run.STATE["index"].values()) == len(pending)-1
+    assert sum(r.status.value == "보류" for _, r in run.STATE["index"].values()) == len(pending)-1 + len(outside)
+    if outside:
+        assert all(run.STATE["index"][r.record_id][1].status.value == "보류" for r in outside)
+        with run.app.test_client() as client:
+            assert client.get("/m/row/" + outside[0].record_id).status_code == 404
     page.set_viewport_size(dict(width=390, height=844))
     page.goto(base+"/m")
     if len(pending) > 1:
@@ -145,7 +167,7 @@ def rehearse(browser, base, run, mobile, sample, shots):
 def main():
     cli = ArgumentParser()
     cli.add_argument("--channel", choices=["chrome", "msedge"], default="chrome")
-    cli.add_argument("--kind", choices=["slips", "pages", "paragraph", "nested", "pipe", "strike", "rotate"], default="slips")
+    cli.add_argument("--kind", choices=["slips", "pages", "paragraph", "nested", "pipe", "strike", "rotate", "employer"], default="slips")
     cli.add_argument("--format", choices=["xlsx", "pdf", "docx", "hwp", "hwpx"], default="xlsx")
     cli.add_argument("--shots", type=Path)
     args = cli.parse_args()
@@ -153,6 +175,8 @@ def main():
         cli.error("문단형, 혼합 문서와 취소선은 docx, hwp, hwpx를 지정해 주세요.")
     if args.kind == "rotate" and args.format != "pdf":
         cli.error("회전 시험은 pdf를 지정해 주세요.")
+    if args.kind == "employer" and args.format == "xlsx":
+        cli.error("사업장 구역 시험은 문서나 PDF를 지정해 주세요.")
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -172,7 +196,15 @@ def main():
             kind = "cards" if args.kind == "slips" else "stacked"
             example = D.compose(17011, 0, kind)
             path = Path(tmp) / f"paper-17011-0000-{kind}-normal.{args.format}"
-            if args.kind in ("strike", "rotate"):
+            if args.kind == "employer":
+                kind = args.kind
+                example = D.compose(901207, 0, "moved", kind)
+                path = Path(tmp) / f"paper-901207-0000-moved-employer.{args.format}"
+                if args.format == "hwp":
+                    D.html(path.with_suffix(".html"), example)
+                else:
+                    {"docx": D.word, "pdf": D.pdf, "hwpx": D.hwpx}[args.format](path, example)
+            elif args.kind in ("strike", "rotate"):
                 kind = args.kind
                 example = D.compose(17011, 0, "repeat")
                 path = Path(tmp) / f"paper-17011-0000-{kind}-normal.{args.format}"

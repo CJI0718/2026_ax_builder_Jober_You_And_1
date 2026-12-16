@@ -73,6 +73,52 @@ def test_second_page_with_unexplained_numbers_holds_first_page(tmp_path):
                                                 for q in r.questions) for r in res.records)
 
 
+@pytest.mark.parametrize("ext", ["pdf", "docx", "hwpx"])
+@pytest.mark.parametrize("kind", ["repeat", "moved", "stacked", "cards"])
+@pytest.mark.parametrize("fault", D.SECTIONS)
+def test_each_printed_title_only_applies_to_its_employees(tmp_path, ext, kind, fault):
+    path, res, ex = read(tmp_path, ext, kind, fault)
+    stats = D.score(res, ex, ext)
+    assert stats["all_sources"] and not stats["unsafe"], stats
+    assert len(set(r.record_id for r in res.records)) == len(ex.data.rows)
+    for r in res.records:
+        assert review.individual_title(r) == (fault != "same")
+        if fault != "same":
+            assert r.status == Status.REVIEW
+            assert any(review.classify(q).code == "doc_title" for q in r.questions)
+        elif kind in ("repeat", "moved"):
+            assert r.status == Status.CONFIRMED
+    r = res.records[-1]
+    if fault == "nodate":
+        assert not r.pay_date and any(review.classify(q).code == "pay_date" for q in r.questions)
+    win = review.original_window(path, r, res.tables)
+    assert r.row_source in win["positions"] and r.net.source in win["positions"]
+    assert all(o.employee.name not in str(win["rows"]) for o in res.records[:-1])
+
+
+def test_ignore_legacy_file_date_or_blanket_ack_for_mixed_titles(tmp_path):
+    from types import SimpleNamespace
+    path, res, ex = read(tmp_path, "docx", "repeat", "month")
+    target = dict(file=res.file, sha=res.sha)
+    recorded = SimpleNamespace(actions=[
+        dict(op="set_pay_date", target=target, args={"value": "2027-04-12"}),
+        dict(op="ack", target=target, args={"code": "doc_title"}),
+    ], rules=[], profiles={})
+    result = pipeline.process_file(path, store=recorded, ai_provider="off")
+    pipeline.finish([result], store=recorded)
+    assert D.score(result, ex, "docx")["all_sources"]
+    assert all(r.status == Status.REVIEW and r.stale and not r.actions for r in result.records)
+
+
+def test_section_missing_all_employees_keeps_other_sections_under_review(tmp_path):
+    def truncate(ex):
+        ex.tables[1] = ex.tables[1][:1]
+    _, result, ex = read(tmp_path, "docx", "repeat", "same", change=truncate)
+    assert len(result.records) == ex.affected
+    assert all(r.status == Status.REVIEW and any(review.classify(q).code == "doc_section"
+                                                for q in r.questions) for r in result.records)
+
+
 @pytest.mark.parametrize("ext", ["pdf", "hwp", "hwpx", "docx", "doc"])
 def test_truncated_documents_produce_no_payroll(tmp_path, ext):
     path = tmp_path / f"손상.{ext}"

@@ -130,9 +130,35 @@ def carry_header(prev, g):
                    notes=[*g.notes, f"{g.sheet}에 제목 행이 없어 앞쪽 머리글을 대조용으로 사용했어요."])
 
 
+def flag_titles(grids, res):
+    """제목을 달리한 표·쪽을 구별하고, 다른 구역에 대한 일괄 확인을 막는다."""
+    if len(grids) < 2:
+        return
+    titles = {g.sheet: g.section_title for g in grids if g.section_title}
+    pages = {g.sheet for g in grids if g.kind == "pdf"
+             and re.search(r"(급여|임금)\s*(대장|지급명세|명세)", str(g.get(1, 1)))}
+    if not titles and len(pages) < 2:
+        return
+    visited = {r.row_source.sheet for r in res.records if r.row_source}
+    missing = [where for sheet, where in titles.items() if sheet not in visited]
+    if missing:
+        note = f"문서에 읽지 못한 급여 구역이 있어요. {', '.join(missing[:5])} 아래 직원과 금액을 확인해 주세요."
+        res.skipped.append(note)
+        for rec in res.records:
+            rec.questions.append(note)
+    fields = (("사업장", "workplace"), ("귀속월", "period"), ("지급일", "pay_date"))
+    differing = [label for label, field in fields if len({getattr(r, field) for r in res.records}) > 1]
+    if differing:
+        for rec in res.records:
+            src = rec.row_source
+            loc = (f"{src.page}쪽" if src and src.page else titles.get(src.sheet) if src else None)
+            rec.questions.append(f"급여표별 제목이 달라요. {loc or '해당 표'}에서 {'·'.join(differing)} 항목을 확인해 주세요.")
+
+
 def flag_document(grids, res):
     """표 개체와 문단이 섞인 원본의 리뷰, 뒷표가 잘린 채로 앞표만 확정되는 문제를 점검한다."""
     from collections import defaultdict
+    flag_titles(grids, res)
     notes = []
     for g in grids:
         strikes = {cell.ref.cell for cell in g.cells.values() if cell.strike}
@@ -177,6 +203,7 @@ def flag_pages(grids, res):
     """끝 쪽이 해석되지 않은 상황에서 일부 직원만 정상으로 보이지 않게 한다."""
     if not res.records:
         return
+    flag_titles(grids, res)
     turns = grids[0].pdf_turns if grids else {}
     if turns:
         mixed = [p for p, angle in turns.items() if not angle]

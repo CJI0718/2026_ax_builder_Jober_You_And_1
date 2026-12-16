@@ -9,6 +9,7 @@ import argparse
 from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import date, timedelta
 from html import escape
 import json
 import os
@@ -20,6 +21,7 @@ from jober_payroll.schema import Status
 
 KINDS = ("flat", "repeat", "moved", "continue", "wrapped", "stacked", "cards", "groups")
 FAULTS = ("normal", "net", "pending")
+SECTIONS = ("same", "employer", "month", "payday", "nodate")
 FORMATS = ("docx", "hwpx", "hwp", "pdf")
 ROOT = Path(__file__).resolve().parents[1]
 IDS = ["성명", "생년월일"]
@@ -35,6 +37,8 @@ class Document:
     kind: str
     fault: str
     affected: int
+    headings: list | None = None
+    contexts: list | None = None
 
     def expected(self, i, key, pdf):
         n, r, c = self.refs[i][key]
@@ -95,7 +99,24 @@ def compose(seed, i, kind, fault="normal"):
             table.append([amount(j, k, len(table) + 1, c) if k else "" for c, k in enumerate(row, 1)])
     if fault == "pending":
         table.append(["정산 미반영", "37,000"] + [""]*(len(table[0])-2))
-    return Document(data, title, tables, refs, kind, fault, cut)
+    sample = Document(data, title, tables, refs, kind, fault, cut)
+    if fault in SECTIONS:
+        if len(tables) < 2 or kind == "continue":
+            raise ValueError("두 번째 제목이 붙은 표를 선택하세요.")
+        org, period, paid = "가상카페", data.period, data.pay_date
+        if fault == "employer":
+            org = "가상제과"
+        if fault in ("month", "nodate"):
+            period = (date.fromisoformat(period+"-01")-timedelta(days=1)).isoformat()[:7]
+            paid = None if fault == "nodate" else data.period + "-07"
+        if fault == "payday":
+            paid = (date.fromisoformat(paid)+timedelta(days=5)).isoformat()
+        later = f"{org} 급여대장 (귀속 {period}" + (f", 지급일 {paid}" if paid else "") + ")"
+        split = refs[cut]["성명"][0]
+        sample.headings = [title if t < split else later for t in range(1, len(tables)+1)]
+        sample.contexts = [("가상카페", data.period, data.pay_date) if j < cut else (org, period, paid)
+                           for j in range(len(refs))]
+    return sample
 
 
 def cells(row):
@@ -119,7 +140,9 @@ def word(path, example):
     sec.left_margin = sec.right_margin = Mm(14)
     doc.styles["Normal"].font.size = Pt(9)
     doc.add_heading(example.title, level=1)
-    for rows in example.tables:
+    for i, rows in enumerate(example.tables):
+        if i and example.headings:
+            doc.add_heading(example.headings[i], level=1)
         tab = doc.add_table(rows=len(rows), cols=len(rows[0]))
         tab.style = "Table Grid"
         for row, values in zip(tab.rows, rows):
@@ -146,6 +169,14 @@ def hwpx(path, example):
         for i, node in enumerate(p.iter("{*}t")):
             node.text = example.title if not i else ""
         for n, rows in enumerate(example.tables):
+            if n and example.headings:
+                paragraph = deepcopy(p)
+                for run in paragraph.findall("{*}run"):
+                    for child in list(run):
+                        if child.tag.rsplit("}", 1)[-1] != "t":
+                            run.remove(child)
+                next(paragraph.iter("{*}t")).text = example.headings[n]
+                root.append(paragraph)
             part = deepcopy(holder)
             tbl = next(part.iter("{*}tbl"))
             tbl.attrib.update({"rowCnt": str(len(rows)), "colCnt": str(len(rows[0])), "id": str(81001+n)})
@@ -176,7 +207,9 @@ def hwpx(path, example):
 
 def html(path, example):
     parts = ['<html><head><meta charset="utf-8"></head><body><p>'+escape(example.title)+'</p>']
-    for rows in example.tables:
+    for i, rows in enumerate(example.tables):
+        if i and example.headings:
+            parts.append("<p>"+escape(example.headings[i])+"</p>")
         parts.append('<table border="1">')
         for row in rows:
             parts.append("<tr>")
@@ -198,7 +231,7 @@ def pdf(path, example):
     for n, rows in enumerate(example.tables):
         can.setFillColor("#153459")
         can.setFont("SyntheticKR", 16)
-        can.drawString(26, 555, example.title)
+        can.drawString(26, 555, example.headings[n] if example.headings else example.title)
         width = 790 / len(rows[0])
         y = 526
         for ri, row in enumerate(rows):
@@ -239,7 +272,8 @@ def score(result, example, fmt):
             roles = len(rec.items) == 4 and all(W.FIELDS.get(a.name_std) == sides.get(a.kind.value) for a in rec.items)
             amounts.update({a.name_std: a.amount for a in rec.items})
             values = roles and all(amounts.get(k) and amounts[k].value == row[k] for k in AMOUNTS)
-            dates = (rec.workplace, rec.period, rec.pay_date) == ("가상카페", truth.period, truth.pay_date)
+            ctx = example.contexts[j] if example.contexts else ("가상카페", truth.period, truth.pay_date)
+            dates = (rec.workplace, rec.period, rec.pay_date) == ctx
             ok = bool(values and dates)
             if not values:
                 issues["value"] += 1
@@ -262,6 +296,7 @@ def score(result, example, fmt):
         confirmed += active
         wrong += active and not ok
         risk = (example.fault == "pending" or fmt in ("png", "scan")
+                or (example.fault == "nodate" and j is not None and j >= example.affected)
                 or (example.fault == "net" and example.affected == j))
         unsafe += active and (not ok or risk)
     n = len(truth.rows)
@@ -285,7 +320,7 @@ def main():
     cli.add_argument("--start", type=int, default=0)
     cli.add_argument("--formats", nargs="+", choices=FORMATS, default=FORMATS)
     cli.add_argument("--kinds", nargs="+", choices=KINDS, default=KINDS)
-    cli.add_argument("--faults", nargs="+", choices=FAULTS, default=FAULTS)
+    cli.add_argument("--faults", nargs="+", choices=FAULTS+SECTIONS, default=FAULTS)
     cli.add_argument("--stop-file", type=Path)
     mode = cli.add_mutually_exclusive_group(required=True)
     mode.add_argument("--make", action="store_true")

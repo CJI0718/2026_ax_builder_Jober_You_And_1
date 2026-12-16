@@ -485,7 +485,9 @@ def _recover_one(g, res):
         return False
     failed = []
     for r in records:
-        if not (r.period and r.workplace_source and r.pay_date):
+        # 인쇄된 두 줄 표는 지급일이 비어도 직원 내역을 보존한다. 지급일 누락은 검산에서 보류한다.
+        printed_rows = pat.label == "다단 급여대장" and (g.print_layout == "stacked" or g.section_title)
+        if not (r.period and r.workplace_source and (r.pay_date or printed_rows)):
             return False
         if any(a is None or a.value is None for a in (r.gross, r.deduction_total, r.net)):
             return False

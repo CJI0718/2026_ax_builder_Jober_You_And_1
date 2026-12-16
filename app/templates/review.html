@@ -92,8 +92,10 @@
     어느 값도 선택하지 않았어요. 작성처에서 해당 열을 구분한 급여대장을 받아 교체해 주세요.
   </div>
   {% endif %}
-  <details class="context-proof" {% if rec.context_refs %}open{% endif %}>
+  <details class="context-proof" {% if rec.context_refs or individual_title %}open{% endif %}>
     <summary>사업장·귀속월·지급일 근거</summary>
+    {% set common = individual_title and rec.workplace_source and rec.workplace_source == rec.period_source == rec.pay_date_source and not rec.context_refs %}
+    {% if common %}<div class="muted small">{{ rec.workplace_source }}</div>{% endif %}
     {% for k, label, value, source in [('사업장명', '사업장', rec.workplace, rec.workplace_source), ('귀속기간', '귀속월', rec.period, rec.period_source), ('지급일', '지급일', rec.pay_date, rec.pay_date_source)] %}
     <div class="att-item">
       <span>{{ label }}</span><b>{{ value or '확인 필요' }}</b>
@@ -102,7 +104,7 @@
         {% else %}{{ ref.label() }}{% endif %}
       {% endfor %}</span>
     </div>
-    {% if k not in rec.context_refs or not value or '근거' in (source or '') or '담당자' in (source or '') %}
+    {% if not common and (k not in rec.context_refs or not value or '근거' in (source or '') or '담당자' in (source or '')) %}
     <div class="muted small">{{ source or '원본에 근거가 없어요.' }}</div>
     {% endif %}
     {% endfor %}
@@ -230,17 +232,17 @@
     {% if k.form == 'workplace' %}
       <form action="{{ act }}" method="post" class="mini"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="op" value="set_workplace">
         <input name="value" placeholder="사업장명" required size="16"><input name="reason" placeholder="근거 (예: 거래처 목록)" size="18">
-        <label class="small"><input type="checkbox" name="scope" value="file" checked> 이 파일 {{ file_n }}명 전체</label>
+        {% if not individual_title %}<label class="small"><input type="checkbox" name="scope" value="file" checked> 이 파일 {{ file_n }}명 전체</label>{% endif %}
         <button class="btn small">지정</button></form>
     {% elif k.form == 'pay_date' %}
       <form action="{{ act }}" method="post" class="mini"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="op" value="set_pay_date">
         <input type="date" name="value" required><input name="reason" placeholder="근거 (예: 근로계약서)" size="18">
-        {% if missing_date_n > 1 %}<label class="small"><input type="checkbox" name="scope" value="file"> 이 파일에서 지급일 없는 {{ missing_date_n }}명 모두</label>{% endif %}
+        {% if not individual_title and missing_date_n > 1 %}<label class="small"><input type="checkbox" name="scope" value="file"> 이 파일에서 지급일 없는 {{ missing_date_n }}명 모두</label>{% endif %}
         <button class="btn small">입력</button></form>
     {% elif k.form == 'period' %}
       <form action="{{ act }}" method="post" class="mini"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="op" value="set_period">
         <input type="month" name="value" required><input name="reason" placeholder="근거" size="18">
-        <label class="small"><input type="checkbox" name="scope" value="file"> 이 파일 전체</label><button class="btn small">입력</button></form>
+        {% if not individual_title %}<label class="small"><input type="checkbox" name="scope" value="file"> 이 파일 전체</label>{% endif %}<button class="btn small">입력</button></form>
     {% elif k.form == 'identity' %}
       <form action="{{ act }}" method="post" class="mini"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="op" value="set_birth">
         <input type="date" name="value" required><input name="reason" placeholder="근거 (예: 인사기록)" size="18"><button class="btn small">생년월일 입력</button></form>

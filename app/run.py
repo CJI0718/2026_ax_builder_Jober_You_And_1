@@ -1395,6 +1395,7 @@ def review_view(rid):
                            calc_items=[i for i in rec.pay_items() if i.amount.value],
                            msg=request.args.get("msg"), msgkind=request.args.get("k", ""),
                            linked=RV.linked_candidates(rec), ledger=RV.same_ledger(STATE["results"]).get(key),
+                           individual_title=RV.individual_title(rec),
                            missing_date_n=sum(1 for r in res.records if not r.pay_date), file_n=len(res.records)), {
                                "Cache-Control": "private, no-store"}
 
@@ -1424,6 +1425,8 @@ def review_act(rid):
            "period": rec.period, "status_before": before.value}
     extra = ""
     try:
+        if scope_file and op in RV.TITLE_ACTIONS and RV.individual_title(rec):
+            raise ValueError("급여표마다 제목이 달라요. 현재 직원의 사업장과 날짜만 입력해 주세요.")
         if op == "set_amount":
             if not reason:
                 raise ValueError("금액을 고칠 때는 사유(예: 원본 확인, 사무소 회신)를 꼭 적어 주세요.")

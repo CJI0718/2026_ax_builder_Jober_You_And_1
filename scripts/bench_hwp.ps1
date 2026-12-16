@@ -11,7 +11,7 @@ $dir = (Resolve-Path -LiteralPath $Folder).Path
 $ext = if ($Text) { 'txt' } else { 'html' }
 $format = if ($Text) { 'TEXT' } else { 'HTML' }
 $files = @(Get-ChildItem -LiteralPath $dir -Filter "paper-*.$ext" -File | Where-Object {
-    $_.Name -match '^paper-\d+-\d+-[a-z]+-(normal|net|pending|broken|changed)\.(html|txt)$'
+    $_.Name -match '^paper-\d+-\d+-[a-z]+-(normal|net|pending|broken|changed|same|employer|month|payday|nodate)\.(html|txt)$'
 } | Sort-Object Name)
 if (-not $files.Count) { throw 'No synthetic tables' }
 $hwp = New-Object -ComObject HWPFrame.HwpObject

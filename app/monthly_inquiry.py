@@ -6,8 +6,8 @@ import re
 from jober_payroll import review
 from jober_payroll.schema import Status
 
-_OFFICE = {"total_row", "scale", "fraction", "ocr_scan", "color_mark", "hidden_col", "slip_scope", "pdf_page", "paragraph", "mixed_doc", "doc_strike"}
-_SPANS = {"slip_scope", "block_layout", "pdf_page", "paragraph", "mixed_doc"}
+_OFFICE = {"total_row", "scale", "fraction", "ocr_scan", "color_mark", "hidden_col", "slip_scope", "pdf_page", "paragraph", "mixed_doc", "doc_strike", "doc_title"}
+_SPANS = {"slip_scope", "block_layout", "pdf_page", "paragraph", "mixed_doc", "doc_title"}
 _GROUP = dict.fromkeys(("pay_sum", "ded_sum", "net", "total_row", "no_gross"), "sum")
 _TOPICS = {
     "slip_scope": ("직원별 명세서 범위", "이름부터 실지급액까지 같은 직원의 내역인지 아래 행을 대조해 주세요."),
@@ -15,6 +15,8 @@ _TOPICS = {
     "pdf_incomplete": ("읽지 못한 쪽", "모든 직원이 포함되도록 각 쪽에 항목명이 표시된 파일을 부탁드립니다."),
     "paragraph": ("문단별 항목 순서", "탭이나 세로줄로 구분한 급여 항목의 순서가 맞는지 확인해 주세요."),
     "mixed_doc": ("표와 문단의 직원 범위", "아래 위치의 성명과 지급·공제 항목이 맞는지 대조해 주세요."),
+    "doc_title": ("표별 사업장과 날짜", "해당 직원이 속한 표의 사업장·귀속월·지급일이 맞는지 확인해 주세요."),
+    "doc_section": ("누락 가능성이 있는 표", "각 표의 제목과 항목명이 보이도록 구역을 나눠 원본을 보내 주세요."),
     "doc_incomplete": ("일부 표에 합계 누락", "지급총액과 공제총액, 실지급액이 빠지지 않은 원본을 부탁드립니다."),
     "doc_strike": ("취소선이 있는 칸", "표시한 직원이나 금액을 이번 달 급여에서 제외하는지 확인해 주세요."),
     "ocr_scan": ("스캔 원본 요청", "직원 수와 금액을 확인할 수 있도록 글자를 선택할 수 있는 PDF나 원본 급여대장을 부탁드립니다."),

@@ -50,6 +50,7 @@ class Grid:
     pdf_turns: dict[int, int] = field(default_factory=dict)  # 원본 쪽별 글자 회전, 0은 방향 혼합
     scan_boxes: dict = field(default_factory=dict)    # 단독 숫자 단어의 OCR 확대 전 좌표만 보관
     scan_dpi: int = 0                                # PDF에서 선택한 스캔 쪽의 렌더링 해상도
+    section_title: str = ""                          # 여러 급여 제목 중 이 표의 제목이 있는 문단
 
     def get(self, r, c):
         cell = self.cells.get((r, c))
@@ -555,6 +556,12 @@ def _join_pages(grids):
         h1, s1 = _header_sig(prev)
         h2, s2 = _header_sig(g)
         if not s1 or s1 != s2:
+            out.append(g)
+            continue
+        if h1 > 1 and h2 > 1 and prev.row_values(h1-1) != g.row_values(h2-1) and all(
+                re.search(r"(급여|임금)\s*(대장|명세)", str(src.get(h-1, 1)))
+                for src, h in ((prev, h1), (g, h2))):
+            # 같은 사번이 있어도 독립적인 급여 제목을 버리면 뒷쪽의 사업장·월이 바뀔 수 있다.
             out.append(g)
             continue
         hdr_n = 2 if s2[1] else 1
