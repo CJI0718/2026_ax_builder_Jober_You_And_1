@@ -66,7 +66,19 @@ def rehearse(browser, base, run, mobile, sample, shots):
     original = page.locator("table.orig").first.inner_text()
     assert who.employee.name in original
     assert all(r.employee.name not in original for r in people if r != who)
-    page.locator("a.cell-link").first.click()
+    amounts = page.locator("table.vals a.cell-link").all()
+    assert amounts
+    for link in reversed(amounts):
+        link.click()
+        # 짧은 숫자가 눌렀을 때 여러 줄로 접히거나 원본 창 밖으로 밀리면 안 된다.
+        assert page.locator("table.orig td.current .cv").evaluate("""node => {
+            const box = node.getBoundingClientRect();
+            const frame = node.closest('.origwrap').getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            const single = !/^[+−()0-9,.-]+$/.test(node.textContent.trim()) || range.getClientRects().length === 1;
+            return single && box.left >= frame.left - 1 && box.right <= frame.right + 1;
+        }"""), link.inner_text()
     assert page.locator("#cell-note").is_visible()
     capture("review")
     page2 = browser.new_page()

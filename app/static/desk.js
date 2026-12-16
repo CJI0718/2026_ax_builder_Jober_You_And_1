@@ -19,7 +19,13 @@ if (cellNote) {
         : cell.classList.contains('formula') ? link.textContent + ' · 수식의 계산 결과가 저장되지 않았어요.'
         : cell.title + ' · ' + origin;
       cellNote.hidden = false;
-      cell.scrollIntoView({block: 'center', inline: 'center'});
+      cell.scrollIntoView({block: 'center', inline: 'nearest'});
+      const frame = cell.closest('.origwrap');
+      // 이전에 오른쪽 끝 칸을 봤어도 이번 칸이 첫 화면에 들어가면 행 번호와 성명을 함께 보여 준다.
+      if (frame.scrollLeft > 0 && cell.getBoundingClientRect().right + frame.scrollLeft
+          <= frame.getBoundingClientRect().left + frame.clientWidth) {
+        frame.scrollLeft = 0;
+      }
       back.focus({preventScroll: true});
     });
   });

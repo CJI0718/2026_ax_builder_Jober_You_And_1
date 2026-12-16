@@ -1030,6 +1030,18 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
         rmin = min(rows)
         hdr = [t.header_row for t in tables if t.sheet == grid.sheet and t.header_row and t.header_row <= rmin]
         hrow = max(hdr) if hdr else None
+        if grid.kind in ("docx", "hwp", "hwpx") and hrow and rec.layout == "가로표":
+            # 파서는 반복 머리글을 한 표로 합치기도 한다. 화면에는 현재 직원 바로 앞의 실제 머리글을 우선한다.
+            pos = _table_cell(rec.row_source)
+            start = max(hrow, rmin - pos[1] + 1) if pos else hrow
+            for candidate in range(rmin - 1, start - 1, -1):
+                cells = grid.row_values(candidate)
+                if len(cells) < 3 or any(parse_amount(v).value is not None for _, v in cells):
+                    continue
+                labels = {lookup(v) for _, v in cells}
+                if {("id", "성명"), ("id", "생년월일")} <= labels:
+                    hrow = candidate
+                    break
         extra = set()
         if hrow:
             # 2단 헤더는 윗줄(그룹)·아랫줄(항목) 위치가 표마다 달라 앞뒤 한 줄씩 보되, 비어 있지 않은 줄만

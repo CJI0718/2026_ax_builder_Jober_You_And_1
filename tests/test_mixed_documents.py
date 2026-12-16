@@ -32,6 +32,9 @@ def test_partial_document_never_marks_front_complete(tmp_path, ext, kind):
     for rec in res.records:
         window = review.original_window(str(path), rec, res.tables)
         assert rec.row_source in window["positions"]
+        if rec is second:
+            header = "표2 안쪽 1행" if kind == "nested" else "문단 2행"
+            assert header in [row["location"] for row in window["rows"] if not row["is_rec"]]
         assert all(a.source in window["positions"] for a in [rec.gross, rec.net, rec.deduction_total])
         visible = {c["v"] for row in window["rows"] for c in row["cells"]}
         assert rec.employee.name in visible and "기본급" in visible
