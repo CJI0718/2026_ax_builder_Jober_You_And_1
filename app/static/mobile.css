@@ -358,6 +358,10 @@
 .msource table span { display: block; font-weight: 600; }
 .msource tr.chg { background: #edf4ff; color: #163e84; }
 .msource tr.alert { background: #fff2e7; }
+.msource .scan-help { color: #643d04; background: #fff4dd; line-height: 1.55; font-size: 13px; }
+.msource td img { display: block; height: 23px; max-width: 100%; margin: 4px 0 0 auto; object-fit: contain; }
+.msource td span { margin-top: 3px; }
+.msource td strong { display: block; font-size: 14px; margin-top: 6px; color: #163e84; }
 .mupdates { display: grid; gap: 6px; }
 .mupdates .mnote { overflow-wrap: anywhere; }
 .mshortcuts { display: flex; margin: 6px 0; justify-content: space-around; background: #f4f4f6; border-radius: 18px; }

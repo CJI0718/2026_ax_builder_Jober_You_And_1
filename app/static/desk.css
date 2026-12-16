@@ -111,6 +111,14 @@
 .rv a.cell-link { font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; color: var(--hr-ink); }
 .cell-note:not([hidden]) { background: var(--gray); border-radius: 12px; padding: 12px; margin: 12px 0 0;
   display: flex; align-items: center; flex-wrap: wrap; gap: 10px; justify-content: space-between; font-size: 14px; }
+.scan-guide { margin: 0 0 12px; border-radius: 12px; background: #fff4dd; color: #643d04;
+  padding: 12px 14px; font-size: 14px; line-height: 1.55; word-break: keep-all; }
+#scan-peek:not([hidden]) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); flex: 0 0 100%;
+  text-align: center; background: white; padding: 12px 0; border-radius: 9px; color: #53647e; font-size: 13px; }
+#scan-peek div + div { border-left: 1px solid var(--line); }
+#scan-peek b { display: block; font-size: clamp(16px, 3.8vw, 23px); margin: 6px auto 0;
+  line-height: 30px; color: var(--hr-ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#scan-peek img { display: block; height: 30px; max-width: 94%; margin: 6px auto 0; object-fit: contain; }
 .rv .vals td.src { white-space: normal; overflow-wrap: anywhere; min-width: 80px; }
 .rv .vals td:nth-child(2), .rv .vals td:nth-child(3) { white-space: normal; overflow-wrap: anywhere; }
 .rv .vals summary { padding: 4px 0; }

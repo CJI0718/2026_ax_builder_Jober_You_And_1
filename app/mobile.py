@@ -722,7 +722,7 @@ def revision_card(mst, rev):
     rev["card_id"] = message["id"]
 
 
-def row_slice(rec, key=None, marks=()):
+def row_slice(rec, key=None, marks=(), *, scan_previews=False):
     """현재 직원과 직접 연결된 원본 칸만 보여 준다."""
     from phone_source import evidence
     key = key or R.STATE["index"].get(rec.record_id, (None,))[0]
@@ -730,7 +730,7 @@ def row_slice(rec, key=None, marks=()):
     path = R.STATE["paths"].get(key) if key else None
     if not res or not path or not os.path.isfile(path) or rec.row_source is None:
         return None
-    return evidence(path, rec, res.tables, marks)
+    return evidence(path, rec, res.tables, marks, scan_previews=scan_previews)
 
 
 def company_recs(wp, period):
@@ -2964,8 +2964,9 @@ def row(rid):
                                resume_url=url_for("mobile.month", period=R._pkey(rec))), 409
     period = R._pkey(rec)
     back = url_for("mobile.month", period=period) if request.args.get("back") == "month" else url_for("mobile.home", p=period)
-    return render_template("mobile_row.html", rec=rec, sl=row_slice(rec, key), month=month_label(R._pkey(rec)),
-                           back=back, title=f"원본 대조 · {rec.employee.name}")
+    sl = row_slice(rec, key, scan_previews=True)
+    return render_template("mobile_row.html", rec=rec, sl=sl, month=month_label(R._pkey(rec)),
+                           back=back, title=f"원본 대조 · {rec.employee.name}"), {"Cache-Control": "private, no-store"}
 
 
 ALL = "_all"

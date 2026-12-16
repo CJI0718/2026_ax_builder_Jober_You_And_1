@@ -189,7 +189,7 @@ KINDS = [
     Kind("masked_name", r"성명 일부가 가려져", OWNER_OFFICE, "ack", "가린 이름",
          "원본에 이름 일부가 가려져(예: 김*우) 있어요. 명세서에는 실명이 들어가야 하니 사무소에 실명을 확인하세요."),
     Kind("ocr_scan", r"스캔본\(OCR\)", OWNER_STAFF, "ack", "스캔본 금액 대조",
-         "스캔본·사진은 글자 인식(OCR)으로 읽어 숫자를 잘못 읽을 수 있어요. 왼쪽 원본과 금액을 대조해 다른 칸은 고치고, "
+         "표는 글자 인식 결과라 숫자가 다를 수 있어요. 원본 파일에서 성명·날짜·금액을 한 칸씩 대조해 다른 값은 고치고, "
          "모두 맞으면 근거(예: '원본 이미지와 대조')를 적고 '확인 처리'로 닫으세요. 가능하면 사무소에 엑셀·PDF 원본을 요청하세요."),
 ]
 _OTHER = Kind("other", "", OWNER_STAFF, "ack", "기타", "내용을 확인한 뒤 '확인 처리'로 닫을 수 있어요.")
@@ -955,7 +955,7 @@ def source_span(rec):
     return f"{prefix}{start}~{end}행" if end > start else ""
 
 
-def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
+def original_window(path: str, rec: PayrollRecord, tables, *, scan_previews=False) -> dict | None:
     """레코드 값이 나온 원본 칸 주변을 표로 잘라 준다. 읽은 칸은 표시, 같은 행인데 읽지 않은 숫자 칸도 표시."""
     if not os.path.exists(path) or rec.row_source is None:
         return None
@@ -1076,7 +1076,7 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
                     masked = {(rmin + dr, c) for c, labels in headers.items() for dr, text in labels
                               if norm(text) in ("주민앞자리", "부양가족", "계좌번호", "지급은행")}
             extra = {h for h in range(hrow - 1, header_end + 1) if 0 < h < rmin and grid.row_values(h)}
-            if grid.kind in ("docx", "hwp", "hwpx", "pdf"):
+            if grid.kind in ("docx", "hwp", "hwpx", "pdf", "ocr"):
                 # 단일 머리글 바로 아래의 첫 직원을 다른 직원의 머리글로 보여 주지 않는다.
                 extra = {h for h in extra if not any(parse_amount(v).value is not None for _, v in grid.row_values(h))}
         rset = sorted(rows | extra)
@@ -1084,6 +1084,12 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
     rec_rows = {r for (r, _), lab in hits.items()}
     out_rows = []
     blank = {pos for ref, pos in refs.items() if ref in formulas}
+    multiple = {ref for ref, labels in shared.items() if len(labels) > 1}
+    scans = {}
+    if scan_previews and grid.kind == "ocr" and not transposed:
+        from .scan_preview import previews
+        exclude = multiple | set(metadata) | set(formulas) | {ref for ref, pos in refs.items() if pos in masked}
+        scans = previews(path, rec, grid, refs, exclude)
     unread = 0
     for r in rset:
         cells = []
@@ -1099,10 +1105,12 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
                 state, lab = "unread", "이 숫자 칸은 데이터에 넣지 않았어요"
                 unread += 1
             cells.append({"v": _fmt(v), "state": state, "label": lab or "", "id": f"cell-{r}-{c}"})
+            if (r, c) in scans:
+                cells[-1]["scan"] = scans[r, c]
             if grid.kind in ("docx", "hwp", "hwpx") and (cell := grid.cell(r, c)) and cell.strike:
                 cells[-1]["strike"] = True
         row = {"r": r, "cells": cells, "is_rec": r in rec_rows}
-        if grid.kind in ("docx", "hwpx", "hwp", "pdf"):
+        if grid.kind in ("docx", "hwpx", "hwp", "pdf", "ocr"):
             ref = next((grid.cell(r, c).ref for c in cset if grid.cell(r, c)), None)
             pos = _table_cell(ref)
             if pos:
@@ -1115,7 +1123,7 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
     positions = {ref: f"cell-{r}-{c}" for ref, (r, c) in refs.items()}
     aux = _attendance_row(grids, rec, positions)
     return {"sheet": grid.sheet, "kind": grid.kind, "cols": [_col_name(grid, c) for c in cset], "rows": out_rows,
-            "positions": positions, "aux": aux, "shared": {ref for ref, labels in shared.items() if len(labels) > 1},
+            "positions": positions, "aux": aux, "shared": multiple, "has_scans": bool(scans),
             "transposed": transposed, "unread": unread}
 
 

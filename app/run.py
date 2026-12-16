@@ -1373,7 +1373,7 @@ def review_view(rid):
     key, rec = STATE["index"].get(rid) or abort(404)
     res = STATE["results"][key]
     _notice_lines(rec.workplace, _pkey(rec), _co_records(rec.workplace, _pkey(rec)))   # docs/20: 저장된 고지내역 대조를 붙여 둠
-    win = RV.original_window(STATE["paths"][key], rec, res.tables)
+    win = RV.original_window(STATE["paths"][key], rec, res.tables, scan_previews=True)
     qs = [(q, RV.classify(q)) for q in rec.questions]
     mode = _queue_mode()
     if mode == "office":
@@ -1395,7 +1395,8 @@ def review_view(rid):
                            calc_items=[i for i in rec.pay_items() if i.amount.value],
                            msg=request.args.get("msg"), msgkind=request.args.get("k", ""),
                            linked=RV.linked_candidates(rec), ledger=RV.same_ledger(STATE["results"]).get(key),
-                           missing_date_n=sum(1 for r in res.records if not r.pay_date), file_n=len(res.records))
+                           missing_date_n=sum(1 for r in res.records if not r.pay_date), file_n=len(res.records)), {
+                               "Cache-Control": "private, no-store"}
 
 
 def _result_msg(before, rec, extra="", head="조치를 반영하고"):

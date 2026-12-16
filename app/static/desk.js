@@ -3,6 +3,7 @@ const cellNote = document.getElementById('cell-note');
 if (cellNote) {
   let previousLink;
   const back = cellNote.querySelector('button');
+  const peek = document.getElementById('scan-peek');
   document.querySelectorAll('.cell-link').forEach(link => {
     link.addEventListener('click', event => {
       const cell = document.getElementById(link.hash.slice(1));
@@ -18,6 +19,19 @@ if (cellNote) {
         ? link.dataset.item + '  |  원본 한 칸에 여러 항목이 있어요. ' + origin
         : cell.classList.contains('formula') ? link.textContent + ' · 수식의 계산 결과가 저장되지 않았어요.'
         : cell.title + ' · ' + origin;
+      if (peek) {
+        const shot = cell.dataset.scan;
+        const img = peek.querySelector('img');
+        peek.hidden = !shot;
+        peek.querySelector('b').textContent = shot ? cell.textContent : '';
+        if (shot) {
+          img.src = shot;
+          cellNote.querySelector('span').textContent = cell.title + ' · ' + link.textContent;
+        } else {
+          img.removeAttribute('src');
+          cellNote.querySelector('span').textContent += ' · 조각이 없어 원본 파일에서 확인해야 해요.';
+        }
+      }
       cellNote.hidden = false;
       cell.scrollIntoView({block: 'center', inline: 'nearest'});
       const frame = cell.closest('.origwrap');

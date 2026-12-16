@@ -70,16 +70,22 @@ def skew_angle(im, limit=3.0, step=0.1) -> float:
     return best
 
 
-def _prepare(image_path: str, angle: float | None = None, *, low_resolution=False, table_width=0) -> tuple[str, float]:
-    """PNG로 바꾸고 작으면 키우고, 기울어졌으면 바로 세운다. 반환: (임시 PNG 경로, 원본 대비 배율).
-    기울임을 바로 세우면 좌표는 바로 세운 그림 기준이 된다 (줄·열 복원에는 그쪽이 맞다)."""
+def _aligned(src, angle=None):
+    """OCR 좌표와 대조 화면에서 같은 방향 보정을 사용한다."""
     from PIL import Image, ImageOps
-    with Image.open(image_path) as src:
-        im = ImageOps.exif_transpose(src).convert("RGB")
+    im = ImageOps.exif_transpose(src).convert("RGB")
     if angle is None:
         angle = skew_angle(im)
     if abs(angle) >= 0.15:
         im = im.rotate(angle, resample=Image.BICUBIC, expand=True, fillcolor="white")
+    return im
+
+
+def _prepare(image_path: str, angle: float | None = None, *, low_resolution=False, table_width=0) -> tuple[str, float]:
+    """작은 스캔은 확대한다. 좌표는 기울기 보정 뒤 확대하기 전의 그림 기준이다."""
+    from PIL import Image
+    with Image.open(image_path) as src:
+        im = _aligned(src, angle)
     scale = 1.0
     if table_width or im.width < MIN_WIDTH:
         width = table_width or TARGET_WIDTH

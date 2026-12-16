@@ -48,6 +48,8 @@ class Grid:
     notes: list = field(default_factory=list)       # 격자를 만들며 남긴 메모 (원장·카드를 펼친 경우) → 읽은 레코드 메모로
     print_layout: str = ""                        # PDF 쪽별 명세서, 다단표, 제목 없는 이어진 쪽
     pdf_turns: dict[int, int] = field(default_factory=dict)  # 원본 쪽별 글자 회전, 0은 방향 혼합
+    scan_boxes: dict = field(default_factory=dict)    # 단독 숫자 단어의 OCR 확대 전 좌표만 보관
+    scan_dpi: int = 0                                # PDF에서 선택한 스캔 쪽의 렌더링 해상도
 
     def get(self, r, c):
         cell = self.cells.get((r, c))
@@ -395,18 +397,25 @@ def _scanned_page(path, fname, pno, dpi=300):
             native = _scan_resolution(page)
             page.get_pixmap(dpi=native or dpi).save(tmp)
             result = ocr_grid(fname, pno, tmp, low_resolution=bool(native))
+            render_dpi = native or dpi
+            result.scan_dpi = render_dpi
             if native:
                 result = retry_table(result, pno, tmp)
+                result.scan_dpi = native
                 result.notes.append(f"낮은 해상도({native}dpi)의 스캔본을 확대했어요. 원본의 이름과 숫자를 확인해 주세요.")
             elif dpi > 150 and _scan_header(result) == "missing":
                 # 추정한 성명 열을 끼워 넣거나 두 판독의 값을 섞지 않는다.
                 page.get_pixmap(dpi=150).save(tmp)
+                render_dpi = 150
                 retry = ocr_grid(fname, pno, tmp)
                 if _scan_header(retry) == "complete":
                     result = retry
+                    result.scan_dpi = render_dpi
                     result.notes.append("첫 판독에서 성명 열이 빠져 다른 해상도로 한 쪽 전체를 다시 읽었어요. 직원 수를 대조해 주세요.")
             if not native:
                 result = retry_table(result, pno, tmp)
+                if not result.scan_dpi:
+                    result.scan_dpi = render_dpi
         return result
     finally:
         os.remove(tmp)
@@ -737,6 +746,7 @@ def _pdf_grid(fname, pno, lines, cluster=False, rects=None):
                 k = col_of(w)
                 key = (r, k + 1)
                 if key in g.cells:  # 같은 열에 두 단어(예: 이름 띄어쓰기)
+                    g.scan_boxes.pop(key, None)
                     prev = g.cells[key]
                     joined = None
                     if cluster:     # OCR이 '11,000'을 '11' '000'으로 끊어 읽은 경우
@@ -746,6 +756,8 @@ def _pdf_grid(fname, pno, lines, cluster=False, rects=None):
                 else:
                     g.cells[key] = Cell(w["text"], SourceRef(
                         fname, page=pno, row=li + 1, col=k + 1, raw_text=w["text"]))
+                    if cluster and re.fullmatch(r"[-+]?\d[\d,.]{0,16}", w["text"]):
+                        g.scan_boxes[key] = w["x0"], w["top"], w["x1"], w["bottom"]
         else:
             t = " ".join(w["text"] for w in ws)
             g.cells[(r, 1)] = Cell(t, SourceRef(fname, page=pno, row=li + 1, col=1, raw_text=t))

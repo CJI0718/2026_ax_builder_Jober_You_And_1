@@ -26,11 +26,11 @@ def _manual_checks(rec):
                 yield "제목 없는 숫자 칸", match[1], match[2]
 
 
-def evidence(path, rec, tables, marks=()):
+def evidence(path, rec, tables, marks=(), *, scan_previews=False):
     """PC와 같은 원본 위치를 사용해 여러 행·전치표·PDF·보조 근태표도 직원별로 대조한다."""
     if rec.file_sha and rec.file_sha != review.file_sha(path):
         return None
-    win = review.original_window(path, rec, tables)
+    win = review.original_window(path, rec, tables, scan_previews=scan_previews)
     if not win:
         return None
     positions = win["positions"]
@@ -78,5 +78,10 @@ def evidence(path, rec, tables, marks=()):
         struck = cell.get("strike", False)
         add(cell["label"] + (" · 취소선" if struck else ""), cell["v"] or "빈칸", address,
             changed=pos in marked, warning=struck)
+        if scan_previews and cell.get("scan"):
+            entries[-1]["scan"] = cell["scan"]
+        if scan_previews and win["kind"] == "ocr" and amount.edit and amount.value is not None:
+            entries[-1]["corrected"] = review.won(amount.value)
     return dict(sheet=win["sheet"], entries=entries, row=rec.row_source.row, file=rec.file, span=review.source_span(rec),
+                ocr=win["kind"] == "ocr",
                 marked=sum(e["changed"] for e in entries), source=_address(rec.row_source))

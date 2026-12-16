@@ -2,6 +2,7 @@
 {% block title %}검토 · {{ rec.employee.name }}{% endblock %}
 {% block body %}
 {% set e = rec.employee %}
+{% set is_scan = win and win.kind == 'ocr' %}
 {% set nlegal = legal|selectattr(2, 'equalto', 'ok')|list|length %}
 {% if agency_queue %}
 <nav class="agency-review" aria-label="거래처 연속 검토">
@@ -46,16 +47,31 @@
 <div class="rv">
 <!-- 왼쪽: 원본 -->
 <section class="card">
-  <h4>원본{% if source_span %} {{ source_span }}{% endif %} <span class="muted small">{{ res.file }}{% if win %} · '{{ win.sheet }}'{% endif %}</span></h4>
+  <h4>{{ '스캔 판독값' if is_scan else '원본' }}{% if source_span %} {{ source_span }}{% endif %} <span class="muted small">{{ res.file }}{% if win %} · '{{ win.sheet }}'{% endif %}</span></h4>
   {% if win %}
+  {% if is_scan %}
+  <div class="scan-guide"><b>표는 글자 인식 결과예요.</b>
+    {% if win.has_scans %}‘읽은 값’에서 위치를 누르면 해당 금액의 스캔 조각을 볼 수 있어요. 조각 밖에 숫자가 더 있을 수 있어요.{% else %}이 표는 금액 위치를 정확히 자르기 어려워요.{% endif %}
+    원본 파일에서 성명과 날짜, 금액의 전체 자릿수를 확인하세요.</div>
+  {% else %}
   <div class="legend small"><span class="cellmark hit">읽은 칸</span> <span class="cellmark unread">같은 행인데 읽지 않은 숫자 칸</span>
     {% if win.transposed %} · 직원이 열로 놓인 표{% endif %} · 표를 좌우로 움직여 원본을 확인하세요.</div>
-  <div class="origwrap" tabindex="0" role="region" aria-label="급여대장 원본 칸"><table class="orig{% if win.kind == 'pdf' %} pdf-source{% endif %}">
+  {% endif %}
+  <div class="origwrap" tabindex="0" role="region" aria-label="{{ '스캔 판독값' if is_scan else '급여대장 원본 칸' }}"><table class="orig{% if win.kind in ('pdf','ocr') %} pdf-source{% endif %}">
     <thead><tr><th></th>{% for c in win.cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
     <tbody>{% for row in win.rows %}<tr class="{{ 'recrow' if row.is_rec else 'hdrrow' }}"><th>{{ row.location or row.r }}</th>
-      {% for c in row.cells %}<td id="{{ c.id }}" class="{{ c.state }}" title="{{ c.label or c.v }}">{% if c.strike %}<small>취소선</small><br><s class="cv">{{ c.v }}</s>{% else %}<span class="cv">{{ c.v }}</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      {% for c in row.cells %}<td id="{{ c.id }}" class="{{ c.state }}" title="{{ c.label or c.v }}"{% if c.scan %} data-scan="{{ c.scan }}"{% endif %}>{% if c.strike %}<small>취소선</small><br><s class="cv">{{ c.v }}</s>{% else %}<span class="cv">{{ c.v }}</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
   </table></div>
-  <div id="cell-note" aria-live="polite" class="cell-note" hidden><span></span><button type="button" class="btn small ghost">읽은 값으로 돌아가기</button></div>
+  <div id="cell-note" aria-live="polite" class="cell-note" hidden>
+    <span></span>
+    {% if is_scan %}
+    <div id="scan-peek" hidden>
+      <div>스캔 조각<img alt="선택한 금액의 스캔 조각"></div>
+      <div>판독값<b></b></div>
+    </div>
+    {% endif %}
+    <button type="button" class="btn small ghost">읽은 값으로 돌아가기</button>
+  </div>
   {% if rec.formula_refs %}
   <div class="flash hold formula-note">
     <b>수식은 있지만 계산 결과가 저장되지 않았어요.</b>
@@ -123,7 +139,7 @@
 
 <!-- 오른쪽: 읽은 값 -->
 <section class="card">
-  <h4>읽은 값 <span class="muted small">{% if win %}위치를 누르면 원본 칸을 표시해요. {% endif %}금액을 누르면 고칠 수 있어요.</span></h4>
+  <h4>읽은 값 <span class="muted small">{% if is_scan %}위치를 눌러 판독값을 대조하세요. {% elif win %}위치를 누르면 원본 칸을 표시해요. {% endif %}금액을 누르면 고칠 수 있어요.</span></h4>
   <div class="tablebox"><table class="grid compact vals">
     <thead><tr><th>구분</th><th>원본 항목명</th><th>표준 항목</th><th class="r">금액</th><th>원본 위치</th></tr></thead>
     <tbody>
@@ -138,7 +154,7 @@
           <input name="reason" aria-label="{{ raw }} 수정 사유" placeholder="사유 (필수)" size="14" required>
           <button class="btn small">고치기</button>
         </form></details>
-        {% if a.edit %}<div class="src">원본 {{ '숫자 미판독' if a.edit.unread else a.edit.orig|won }}{% if a.edit.previous is defined %} → 직전 {{ a.edit.previous|won }}{% endif %} · {{ a.edit.by }} · {{ a.edit.reason }}</div>{% endif %}</td>
+        {% if a.edit %}<div class="src">{{ '판독값' if is_scan else '원본' }} {{ '숫자 미판독' if a.edit.unread else a.edit.orig|won }}{% if a.edit.previous is defined %} → 직전 {{ a.edit.previous|won }}{% endif %} · {{ a.edit.by }} · {{ a.edit.reason }}</div>{% endif %}</td>
       <td class="small src">{% if win and a.source in win.positions %}<a class="cell-link" href="#{{ win.positions[a.source] }}" aria-label="{{ raw }} 원본 {{ a.source.label() }}"
         {% if a.source in win.shared %}data-item="{{ raw }} · {{ (a.edit.orig if a.edit else a.value)|won }}원"{% endif %}>{{ a.source.label() }}</a>{% else %}{{ a.source.label() }}{% endif %}{% if a.note and not a.edit %} · {{ a.note }}{% endif %}</td>
     </tr>{% endif %}{% endfor %}
