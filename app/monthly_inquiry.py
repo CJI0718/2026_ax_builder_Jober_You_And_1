@@ -6,10 +6,13 @@ import re
 from jober_payroll import review
 from jober_payroll.schema import Status
 
-_OFFICE = {"total_row", "scale", "fraction", "ocr_scan", "color_mark", "hidden_col", "slip_scope"}
+_OFFICE = {"total_row", "scale", "fraction", "ocr_scan", "color_mark", "hidden_col", "slip_scope", "pdf_page"}
+_SPANS = {"slip_scope", "block_layout", "pdf_page"}
 _GROUP = dict.fromkeys(("pay_sum", "ded_sum", "net", "total_row", "no_gross"), "sum")
 _TOPICS = {
     "slip_scope": ("직원별 명세서 범위", "이름부터 실지급액까지 같은 직원의 내역인지 아래 행을 대조해 주세요."),
+    "pdf_page": ("PDF 쪽별 항목 대조", "각 쪽의 직원명과 지급·공제 열이 맞는지 확인해 주세요."),
+    "pdf_incomplete": ("읽지 못한 쪽", "모든 직원이 포함되도록 각 쪽에 항목명이 표시된 파일을 부탁드립니다."),
     "block_layout": ("여러 줄에 걸친 급여", "직원별로 지급·공제 항목이 아래 행에 모두 포함되었는지 확인해 주세요."),
     "pending_adjustment": ("정산 대기 금액", "표에 남은 정산 금액의 대상 직원과 귀속월을 확인하고 수정본을 부탁드립니다."),
     "partial_block": ("누락된 급여 항목", "지급·공제 항목과 총액이 직원별로 한 줄에 표시된 자료를 부탁드립니다."),
@@ -60,8 +63,11 @@ def _detail(rec, code, label, q):
         return ("표 합계", m[2] if m else label, m[1] if m else _loc(rec.row_source))
     title = rec.employee.name or "성명 확인"
     src = _loc(rec.row_source)
-    if code in ("slip_scope", "block_layout") and (span := review.source_span(rec)):
+    if code in _SPANS and (span := review.source_span(rec)):
         return title, "", span
+    if code == "pdf_incomplete":
+        page = re.search(r"p(\d+)에 빠진", q)
+        return "급여대장", "", f"{page[1]}쪽" if page else ""
     if code == "pending_adjustment":
         where = re.search(r"(\d+행(?:, \d+행)*)에 정산 대기", q)
         return "급여대장", "", where[1] if where else ""
@@ -132,7 +138,7 @@ def topics(records, skip):
                 fact = ""
             key = (origin, who, fact, loc)
             entry = group["entries"].setdefault(key, dict(who=who, fact=fact, loc=loc, origin=origin, rid=rec.record_id))
-            if code in ("slip_scope", "block_layout") and review.source_span(rec):
+            if code in _SPANS and review.source_span(rec):
                 entry["multirow"] = True
             if code in review.HEADER_ASK:
                 ids = group.setdefault("affected", {}).setdefault(key, set())

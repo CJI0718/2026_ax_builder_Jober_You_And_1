@@ -23,7 +23,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 _CACHE: dict[str, dict] = {}
 TARGET_WIDTH = 2400          # 작은 사진은 이 폭까지 키워서 읽는다 (작은 글자 인식률)
-MIN_WIDTH = 1600             # 이보다 큰 이미지는 그대로 (조금 키우면 오히려 숫자를 잘못 읽는 경우가 있었음)
+MIN_WIDTH = 2200             # 150dpi A4 가로 표(약 1750px)도 확대하되 큰 스캔은 원본 해상도를 보존한다.
 
 
 class OcrUnavailable(RuntimeError):
@@ -115,6 +115,27 @@ def read_words(image_path: str) -> tuple[list[dict], str]:
 
 
 _GROUPED = re.compile(r"^[-+]?\d{1,3}(?:[.,|｜이]\d{3})+$")
+
+
+def header_hints(g):
+    """제목 한 줄에서만 OCR의 흔한 글자 혼동을 보조한다. 원본 글자와 금액·이름은 그대로 둔다."""
+    from dataclasses import replace
+    from .headers import norm
+    variants = {"지급종액": "지급총액", "공제종액": "공제총액",
+                "지급좀액": "지급총액", "공제좀액": "공제총액",
+                "소특세": "소득세", "지방소특세": "지방소득세"}
+    for row in range(1, min(g.nrows, 20)+1):
+        labels = {c: norm(v) for c, v in g.row_values(row)}
+        raw = set(labels.values())
+        if not (raw & {"성명", "사원명", "직원명", "이름"} and "기본급" in raw):
+            continue
+        mapped = [variants.get(label, label) for label in labels.values()]
+        if len(set(mapped)) != len(mapped) or not {"실지급액", "공제총액", "지급총액"} <= set(mapped):
+            continue
+        for c, label in labels.items():
+            if label in variants:
+                g.cells[row, c] = replace(g.cell(row, c), value=variants[label])
+                g.notes.append(f"OCR 머리글 '{label}'을 '{variants[label]}' 후보로 읽었어요. 원본과 대조해 주세요.")
 
 
 def fix_number(t: str) -> str:

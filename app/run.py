@@ -1549,6 +1549,8 @@ def review_act(rid):
                 raise ValueError("다른 직원을 참조한 수식은 직원별로 각 칸의 근거를 확인해 주세요.")
             if scope_file and code == "slip_scope":
                 raise ValueError("직원마다 명세서의 시작과 끝이 달라요. 원본 범위를 한 명씩 확인해 주세요.")
+            if scope_file and code == "pdf_page":
+                raise ValueError("PDF의 쪽마다 직원과 항목 위치가 다를 수 있어요. 원본과 한 명씩 대조해 주세요.")
             args = {"code": code} if scope_file else {"code": code, "question": question}
             STORE.add_action("ack", target, args, by, reason, ctx)
         else:

@@ -129,3 +129,17 @@ def test_mixed_pdf_never_silently_drops_scanned_page(tmp_path, monkeypatch):
     assert any(g.kind == "ocr" for g in grid.source_grids(str(dest)))
     assert result.records and all(r.status == Status.REVIEW for r in result.records)
     assert all(any(review.classify(q).code == "pdf_incomplete" for q in r.questions) for r in result.records)
+
+
+def test_ocr_hints_require_consistent_headers_and_preserve_raw_text():
+    from jober_payroll import grid, ocr
+    from jober_payroll.schema import SourceRef
+    raw = ["성명", "기본급", "소특세", "지급종액", "공제종액", "실지급액"]
+    g = grid.Grid("picture.png", "p1", ncols=7, nrows=3, kind="ocr")
+    for row, values in enumerate((raw, [*raw, "소득세"], ["소특세", "1,000"]), 1):
+        for c, value in enumerate(values, 1):
+            g.cells[row, c] = grid.Cell(value, SourceRef(g.file, page=1, row=row, col=c, raw_text=value))
+    ocr.header_hints(g)
+    assert g.get(1, 3) == "소득세" and g.cell(1, 3).ref.raw_text == "소특세"
+    assert g.get(1, 5) == "공제총액" and g.get(2, 5) == "공제종액"
+    assert g.get(3, 1) == "소특세" and g.get(3, 2) == "1,000"

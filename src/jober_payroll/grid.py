@@ -321,7 +321,7 @@ def _scanned_page(path, fname, pno, dpi=300):
 
 def ocr_grid(fname, pno, image_path):
     """이미지 한 장 → OCR 단어 → PDF와 같은 줄·열 복원. 실패하면 이유 한 줄짜리 격자 (직원 0명으로 끝나고 이유가 남음)."""
-    from .ocr import OcrUnavailable, read_words
+    from .ocr import OcrUnavailable, header_hints, read_words
     try:
         words, engine = read_words(image_path)
     except OcrUnavailable as e:
@@ -332,6 +332,7 @@ def ocr_grid(fname, pno, image_path):
     tol = max(3.0, hs[len(hs) // 2] * 0.45)          # 줄 묶음 허용 폭 = 글자 높이의 절반쯤
     g = _pdf_grid(fname, pno, _group_lines(words, tol), cluster=True)
     g.kind = "ocr"
+    header_hints(g)
     # 지급표·공제표 잇기(pdfsplit)용 줄: 글자 높이를 PDF 글자 크기(약 9pt)로 맞춘 좌표 (위치 비교만 쓰고 금액은 OCR 글자 그대로)
     k = 9.0 / max(hs[len(hs) // 2], 1)
     pts = [dict(w, x0=w["x0"] * k, x1=w["x1"] * k, top=w["top"] * k, bottom=w["bottom"] * k) for w in words]
