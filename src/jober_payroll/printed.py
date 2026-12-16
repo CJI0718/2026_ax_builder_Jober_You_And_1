@@ -15,6 +15,51 @@ def _center(word):
     return (word["x0"] + word["x1"]) / 2
 
 
+def repeated_header(words, ncols, column):
+    """한 쪽 중간에 다시 인쇄한 항목명이 각 열에 일대일로 들어가면 순서 변경을 그대로 보존한다."""
+    if len(words) != ncols or ncols < 7 or H.lookup(words[0]["text"]) != (H.ID, "성명"):
+        return False
+    roles = [H.lookup(w["text"]) for w in words]
+    return (None not in roles and (H.ID, "생년월일") in roles and len(set(roles)) == ncols
+            and {H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET} <= {tag for tag, _ in roles}
+            and [column(w) for w in words] == list(range(ncols)))
+
+
+def continuous_cards(first, pages):
+    """첫 제목 아래 명세서가 쪽을 넘어갈 때만 한 격자로 묶고 물리 쪽·행은 복원한다."""
+    if any(len(ws) < 2 or len(ws) > 4 for lines in pages[1:] for ws in lines):
+        return
+    rows, positions = [], {}
+    for page, lines in enumerate(pages, 1):
+        for r, words in enumerate(lines, 1):
+            rows.append(words)
+            positions[len(rows)] = page, r
+    raw = Grid(first.file, first.sheet, kind="pdf", nrows=len(rows), ncols=1)
+    for index, words in enumerate(rows, 1):
+        page, r = positions[index]
+        text = " ".join(w["text"] for w in words)
+        raw.cells[index, 1] = Cell(text, SourceRef(first.file, page=page, row=r, col=1, raw_text=text))
+    series = narrow(raw, rows, 1)
+    if series.print_layout != "card":
+        return
+    starts = [r for r in range(1, series.nrows+1) if H.lookup(series.get(r, 1)) == (H.ID, "성명")]
+    if len(starts) < 2:
+        return
+    for start, end in zip(starts, starts[1:] + [series.nrows + 1]):
+        if (H.lookup(series.get(start, 3)) != (H.ID, "생년월일")
+                or H.norm(series.get(start+1, 1)) != "지급항목"
+                or H.norm(series.get(start+1, 3)) != "공제항목"):
+            return
+        totals = [hit[0] for r in range(start+2, end) for c in (1, 3) if (hit := H.lookup(series.get(r, c)))]
+        if not all(totals.count(k) == 1 for k in (H.GROSS, H.DEDTOT, H.NET)):
+            return
+    for key, cell in list(series.cells.items()):
+        page, r = positions[key[0]]
+        series.cells[key] = replace(cell, ref=replace(cell.ref, page=page, row=r))
+    series.sheet = f"p1~p{len(pages)}"
+    return series
+
+
 def narrow(grid, lines, page):
     """일반 숫자 행을 못 찾은 쪽에서 두 줄짜리 표제 또는 좌우 명세서의 칸을 대조한다."""
     if grid.ncols != 1 or len(lines) < 5:
@@ -130,12 +175,15 @@ def flag_pages(grids, res):
     if len(grids) < 2:
         return
     covered = {r.row_source.page for r in res.records if r.row_source and r.row_source.page}
+    cards = any(g.print_layout == "card" for g in grids)
     for g in grids:
+        tail = cards and any(re.search(r"지급항목|공제항목|실지급액|지급총액|공제총액", H.norm(c.value))
+                             for c in g.cells.values())
         if g.print_layout == "continued":
             note = f"PDF 다음 쪽에 항목명이 없어요. {g.sheet}의 지급·공제 열 순서를 앞쪽과 대조해 주세요."
         elif (g.kind in ("pdf", "ocr") and re.fullmatch(r"p\d+", g.sheet)
               and int(g.sheet[1:]) not in covered and (
-                  g.print_layout or (g.kind == "ocr" and (g.cells or res.kind in ("tif", "tiff"))) or any(len(g.row_values(r)) >= 6 and sum(
+                  tail or g.print_layout or (g.kind == "ocr" and (g.cells or res.kind in ("tif", "tiff"))) or any(len(g.row_values(r)) >= 6 and sum(
                       parse_amount(v).value is not None for _, v in g.row_values(r)) >= 5
                       for r in range(1, g.nrows+1)))):
             note = f"{res.kind.upper()}에 읽지 못한 급여표 후보가 있어요. {g.sheet}에 빠진 직원이 있는지 확인해 주세요."

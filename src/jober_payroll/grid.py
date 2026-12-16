@@ -287,6 +287,10 @@ def load_pdf(path):
             ocr_lines.append(lines)
             raw = _pdf_grid(fname, pno, lines, rects=page.rects)
             grids.append(printed.narrow(raw, lines, pno))
+    if len(grids) > 1 and all(pages_lines) and grids[0].print_layout == "card":
+        series = printed.continuous_cards(grids[0], pages_lines)
+        if series is not None:
+            return [series]
     grids = _join_pages(grids)
     if all(ocr_lines):                               # 지급표·공제표로 나뉜 PDF(스캔본 포함) → 사번으로 이어 직원별 표 하나로
         from . import pdfsplit
@@ -587,9 +591,19 @@ def _pdf_grid(fname, pno, lines, cluster=False, rects=None):
     hs = sorted(w["bottom"] - w["top"] for w in lines[first]) or [10]
     line_gap = hs[len(hs) // 2] * 2.5
     table_top = _table_top(rects, lines[first]) if (rects and not cluster) else None
+    from .printed import repeated_header
     while i >= 0 and not _is_data_line(lines[i]):
         t = " ".join(w["text"] for w in lines[i])
         if ":" in t or len(lines[i]) <= 1:
+            break
+        if not cluster and hdr and re.search(r"(?:급여|임금|상여)\s*(?:대장|명세)|귀속\s*\d{4}", t):
+            # Word가 PDF로 인쇄한 제목은 글자가 여러 칸에 걸쳐 있어도 머리글에 합치지 않는다.
+            break
+        if (not cluster and len(hdr) == 1
+                and re.fullmatch(r"(?:직원정보|인적사항|사원정보)?지급(?:내역|항목)?공제(?:내역|항목)?(?:합계|총계)?",
+                                 re.sub(r"\s+", "", t))
+                and repeated_header(lines[hdr[0]], len(cols), col_of)):
+            # 하단에 단독으로 유효한 제목이 모두 있으면 상단 그룹명은 원본의 별도 줄로 둔다.
             break
         if table_top is not None and max(w["bottom"] for w in lines[i]) < table_top:
             break                                    # 표 테두리 위쪽 글자 = 제목·안내문 (머리글 아님)
@@ -643,7 +657,7 @@ def _pdf_grid(fname, pno, lines, cluster=False, rects=None):
     for li in range(first, len(lines)):
         r += 1
         ws = lines[li]
-        if li <= last and (_is_data_line(ws)):
+        if li <= last and (_is_data_line(ws) or (not cluster and repeated_header(ws, len(cols), col_of))):
             for w in ws:
                 k = col_of(w)
                 key = (r, k + 1)

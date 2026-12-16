@@ -928,18 +928,24 @@ def source_span(rec):
     table = _table_cell(ref)
     prefix = f"{table[0]} " if table else f"{ref.page}쪽 " if ref.page else ""
     start = end = table[1] if table else ref.row
+    end_page = ref.page
     for a in (rec.gross, rec.deduction_total, rec.net, *(item.amount for item in rec.items)):
         if not a or not a.source or a.source.sheet != ref.sheet or not a.source.row:
             continue
         if a.source.page != ref.page:
-            return ""
+            if rec.layout != "연속 명세서" or not ref.page or not a.source.page or a.source.page < ref.page:
+                return ""
+            end_page, end = max((end_page, end), (a.source.page, a.source.row))
+            continue
         if table:
             place = _table_cell(a.source)
             if not place or place[0] != table[0]:
                 return ""
             end = max(end, place[1])
-        else:
+        elif end_page == ref.page:
             end = max(end, a.source.row)
+    if end_page != ref.page:
+        return f"{prefix}{start}행~{end_page}쪽 {end}행"
     return f"{prefix}{start}~{end}행" if end > start else ""
 
 
