@@ -478,8 +478,12 @@ def _recover_one(g, res):
     except layout.SpecError:
         return False
     records = parsed.records
-    if (parsed.errors or parsed.unread or len(records) != len(pat.starts)
-            or [r.row_source.row for r in records] != pat.starts):
+    if parsed.errors or parsed.unread or len(records) != len(pat.starts):
+        return False
+    if g.pdf_people:
+        if [(r.row_source.page, r.row_source.row) for r in records] != list(g.pdf_people):
+            return False
+    elif [r.row_source.row for r in records] != pat.starts:
         return False
     if res.records and [(r.row_source, r.employee.name) for r in res.records] != [(r.row_source, r.employee.name) for r in records]:
         return False

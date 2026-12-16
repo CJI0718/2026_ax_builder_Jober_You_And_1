@@ -51,6 +51,7 @@ class Grid:
     scan_boxes: dict = field(default_factory=dict)    # 단독 숫자 단어의 OCR 확대 전 좌표만 보관
     scan_dpi: int = 0                                # PDF에서 선택한 스캔 쪽의 렌더링 해상도
     section_title: str = ""                          # 여러 급여 제목 중 이 표의 제목이 있는 문단
+    pdf_people: tuple | None = None                  # 쪽 제목 없이 이어진 직원의 물리 쪽·행. 빈 튜플은 연결 실패
 
     def get(self, r, c):
         cell = self.cells.get((r, c))
@@ -323,7 +324,15 @@ def load_pdf(path):
             ocr_lines.append(lines)
             raw = _pdf_grid(fname, pno, lines, rects=page.rects)
             grids.append(printed.narrow(raw, lines, pno))
-    grids = _assemble_pdf(fname, grids, pages_lines, ocr_lines)
+    candidate = (len(grids) > 1 and all(pages_lines)
+                 and printed.is_continuation(grids[0], pages_lines))
+    joined = printed.continuous_table(grids[0], pages_lines) if candidate else None
+    if joined is not None:
+        grids = [joined]
+    else:
+        grids = _assemble_pdf(fname, grids, pages_lines, ocr_lines)
+        if grids and candidate:
+            grids[0].pdf_people = ()
     if grids and turns:
         grids[0].pdf_turns = turns
     return grids

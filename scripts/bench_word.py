@@ -70,12 +70,40 @@ def exported(path, example):
     return example
 
 
+def page_break(path, sample, *, split, damage=""):
+    """보고서 출력 도중 직원 한 명의 지급·공제 행이 쪽 경계에서 갈라진 상황을 합성한다."""
+    from reportlab.pdfgen.canvas import Canvas
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    if "SyntheticKR" not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont("SyntheticKR", os.environ.get("JOBER_TEST_FONT", r"C:\Windows\Fonts\malgun.ttf")))
+    canvas = Canvas(str(path), pagesize=(842, 770), invariant=1)
+    canvas.setFont("SyntheticKR", 14)
+    canvas.drawString(38, 730, sample.title)
+    y = 704
+    for line, values in enumerate((row for table in sample.tables for row in table), 1):
+        if line == split:
+            canvas.showPage()
+            y = 730
+        canvas.setFont("SyntheticKR", 10)
+        for i, text in enumerate(values):
+            if not text:
+                continue
+            if line == split and damage == "missing" and i == 2:
+                continue
+            shift = 58 if line == split and damage == "shift" and i == 2 else 0
+            canvas.drawString(38 + i*760/len(values) + shift, y, text)
+        y -= 23
+    canvas.save()
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("folder", type=Path)
     cli.add_argument("--seed", type=int, required=True)
     cli.add_argument("--start", type=int, default=0)
     cli.add_argument("--count", type=int, required=True)
+    cli.add_argument("--people", type=int)
     cli.add_argument("--report", type=Path, required=True)
     cli.add_argument("--stop-file", type=Path)
     args = cli.parse_args()
@@ -90,7 +118,7 @@ def main():
                         if args.stop_file and args.stop_file.exists():
                             raise SystemExit("STOP")
                         path = args.folder/f"paper-{args.seed}-{i:04}-{kind}-{fault}.{fmt}"
-                        example = exported(path, D.compose(args.seed, i, kind, fault))
+                        example = exported(path, D.compose(args.seed, i, kind, fault, people=args.people))
                         score = D.grade(path, example, fmt)
                         total.update({k: v for k, v in score.items() if isinstance(v, int)})
                         print(json.dumps(dict(seed=args.seed, index=i, kind=kind, fault=fault, fmt=fmt, **score)),

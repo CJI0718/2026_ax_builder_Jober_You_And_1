@@ -15,6 +15,92 @@ def _center(word):
     return (word["x0"] + word["x1"]) / 2
 
 
+def is_continuation(first, pages):
+    """첫 급여대장의 다음 쪽이 제목 없이 직원·금액·반복 머리글로 시작하는지 본다."""
+    if (first.print_layout not in ("", "stacked") or not 5 <= first.ncols <= 32
+            or not re.search(r"(급여|임금)\s*(대장|지급명세)", str(first.get(1, 1)))):
+        return False
+    first_line = [w["text"] for w in pages[1][0]]
+    if any(re.search(r"급여|귀속|지급일|회사명|사업장", w) for w in first_line):
+        return False
+    minimum = 2 if first.print_layout == "stacked" else 3
+    return (H.lookup(first_line[0]) == (H.ID, "성명")
+            or sum(parse_amount(t).value is not None for t in first_line) >= minimum)
+
+
+def continuous_table(first, pages):
+    """앞쪽 머리글과 직원 열 위치가 끝까지 일치하는 한 표만 복원한다. 쪽별 주소는 그대로 둔다."""
+    from .extract import _is_name, _norm_birth
+
+    header = next((r for r in range(2, min(first.nrows, 6)+1)
+                   if H.lookup(first.get(r, 1)) == (H.ID, "성명")), None)
+    if not header:
+        return
+    height = 2 if first.print_layout == "stacked" else 1
+    start = header + height
+    head = [first.row_values(r) for r in range(header, start)]
+    fields = [H.lookup(v) for row in head for _, v in row]
+    if (fields[:2] != [(H.ID, "성명"), (H.ID, "생년월일")] or None in fields
+            or len(set(fields)) != len(fields) or len(head[0]) != first.ncols
+            or {f[0] for f in fields[2:]} != {H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET}):
+        return
+    anchor = first.cell(start, 1)
+    if not anchor or not anchor.ref.row:
+        return
+    top = anchor.ref.row
+    first_data = pages[0][top-1]
+    if len(first_data) != first.ncols:
+        return
+    centers = [_center(w) for w in first_data]
+    margin = min(b-a for a, b in zip(centers, centers[1:])) * .35
+    if margin <= 0:
+        return
+    joined = replace(first, sheet=f"p1~p{len(pages)}", nrows=start-1,
+                     cells={k: v for k, v in first.cells.items() if k[0] < start})
+    people, ids = [], set()
+    offset, in_header, last_header = 0, False, True
+    for p, lines in enumerate(pages, 1):
+        for r, words in enumerate(lines, 1):
+            if p == 1 and r < top:
+                continue
+            values = [w["text"] for w in words]
+            joined.nrows += 1
+            if p == len(pages) and r == len(lines) and pending_note([(1, " ".join(values))]):
+                text = " ".join(values)
+                joined.cells[joined.nrows, 1] = Cell(text, SourceRef(first.file, page=p, row=r, col=1, raw_text=text))
+                continue
+            cols = [c for c, _ in head[offset]]
+            if len(cols) != len(words) or any(abs(_center(w)-centers[c-1]) > margin for c, w in zip(cols, words)):
+                return
+            if offset == 0:
+                in_header = H.lookup(values[0]) == (H.ID, "성명")
+                if in_header:
+                    if last_header or (height == 1 and {H.lookup(v) for v in values} != set(fields)):
+                        return
+                    if H.lookup(values[1]) != (H.ID, "생년월일"):
+                        return
+                else:
+                    name, birth = values[0], _norm_birth(values[1])
+                    if not _is_name(name) or not valid_birth(birth or "") or (name, birth) in ids:
+                        return
+                    ids.add((name, birth))
+                    people.append((p, r))
+                last_header = in_header
+            if in_header:
+                if height > 1 and values != [v for _, v in head[offset]]:
+                    return
+            elif any(parse_amount(v, dash_is_zero=True).value is None for v in values[0 if offset else 2:]):
+                return
+            for col, text in zip(cols, values):
+                joined.cells[joined.nrows, col] = Cell(text, SourceRef(first.file, page=p, row=r,
+                                                                       col=col, raw_text=text))
+            offset = (offset + 1) % height
+    if offset or last_header or len(people) < 2:
+        return
+    joined.pdf_people = tuple(people)
+    return joined
+
+
 def repeated_header(words, ncols, column):
     """한 쪽 중간에 다시 인쇄한 항목명이 각 열에 일대일로 들어가면 순서 변경을 그대로 보존한다."""
     if len(words) != ncols or ncols < 7 or H.lookup(words[0]["text"]) != (H.ID, "성명"):
@@ -204,6 +290,20 @@ def flag_pages(grids, res):
     if not res.records:
         return
     flag_titles(grids, res)
+    expected = grids[0].pdf_people if grids else None
+    if expected is not None:
+        actual = [(r.row_source.page, r.row_source.row) for r in res.records if r.row_source]
+        complete = bool(expected) and list(expected) == actual and len(actual) == len(res.records)
+        if not complete:
+            note = "PDF에 읽지 못한 급여표 후보가 있어요. 제목 없이 이어진 쪽의 직원 수와 열 위치를 확인해 주세요."
+        else:
+            note = "PDF에 이어진 급여표가 있어요. 쪽 경계의 직원과 지급·공제 항목 순서를 원본에서 대조해 주세요."
+        res.skipped.append(note)
+        for rec in res.records:
+            # 같은 직원의 같은 배치 확인은 PDF 쪽별 대조 한 번으로 묶는다. 금액 오류 등은 별도다.
+            if complete and rec.layout == "다단 급여대장":
+                rec.questions = [q for q in rec.questions if not q.startswith("여러 줄 급여대장 배치 확인 —")]
+            rec.questions.append(note)
     turns = grids[0].pdf_turns if grids else {}
     if turns:
         mixed = [p for p, angle in turns.items() if not angle]

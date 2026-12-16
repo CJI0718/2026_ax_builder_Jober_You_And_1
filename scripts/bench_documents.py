@@ -52,9 +52,25 @@ class Document:
         return (n, r + 1 + 2*(self.kind == "wrapped"), c) if pdf else f"표{n} {r}행 {c}열"
 
 
-def compose(seed, i, kind, fault="normal"):
+def compose(seed, i, kind, fault="normal", *, people=None):
     rng = random.Random(f"paper-{seed}-{i}")
     data = W.case(rng, i)
+    if people is not None:
+        # 작은 대장 여러 묶음을 이어도 같은 이름·생년월일 조합은 중복되지 않게 한다.
+        if not 10 <= people <= 300:
+            raise ValueError("긴 표의 직원 수는 10~300명으로 정하세요.")
+        known = {(row["성명"], row["생년월일"]) for row in data.rows}
+        batch = 0
+        while len(data.rows) < people:
+            batch += 1
+            for row in W.case(rng, i+batch).rows:
+                birth = row["생년월일"].replace(year=rng.randint(1966, 2005))
+                identity = row["성명"], birth
+                if identity not in known:
+                    known.add(identity)
+                    data.rows.append(dict(row, 생년월일=birth))
+                if len(data.rows) == people:
+                    break
     title = f"가상카페 급여대장 (귀속 {data.period}, 지급일 {data.pay_date})"
     refs = [{} for _ in data.rows]
     cut = rng.randrange(2, len(refs)-1)
@@ -318,6 +334,7 @@ def main():
     cli.add_argument("--seed", type=int, required=True)
     cli.add_argument("--count", type=int, default=1)
     cli.add_argument("--start", type=int, default=0)
+    cli.add_argument("--people", type=int, help="여러 쪽으로 이어지는 문서의 직원 수")
     cli.add_argument("--formats", nargs="+", choices=FORMATS, default=FORMATS)
     cli.add_argument("--kinds", nargs="+", choices=KINDS, default=KINDS)
     cli.add_argument("--faults", nargs="+", choices=FAULTS+SECTIONS, default=FAULTS)
@@ -326,6 +343,8 @@ def main():
     mode.add_argument("--make", action="store_true")
     mode.add_argument("--report", type=Path)
     args = cli.parse_args()
+    if args.people and "pdf" in args.formats:
+        cli.error("직접 조판한 PDF는 쪽을 넘기지 않습니다. 긴 문서는 DOCX를 만든 뒤 Word로 내보내세요.")
     os.environ.update(JOBER_LLM="0", JOBER_AI_HEADERS="0")
     folder = args.folder
     if args.make:
@@ -339,7 +358,7 @@ def main():
                     for i in range(args.start, args.start + args.count):
                         if args.stop_file and args.stop_file.exists():
                             raise SystemExit("STOP")
-                        example = compose(args.seed, i, kind, fault)
+                        example = compose(args.seed, i, kind, fault, people=args.people)
                         ext = "html" if fmt == "hwp" and args.make else fmt
                         path = folder/f"paper-{args.seed}-{i:04}-{kind}-{fault}.{ext}"
                         if args.make:

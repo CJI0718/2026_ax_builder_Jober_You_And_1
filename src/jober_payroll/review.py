@@ -88,7 +88,7 @@ KINDS = [
          "다른 직원과 항목 위치가 같은지 원본을 보고 근거를 남겨 주세요. 실제 금액 오류는 별도로 고쳐야 합니다."),
     Kind("slip_scope", r"연속 인쇄한 명세서의 직원별 구역 확인", OWNER_STAFF, "ack", "직원별 명세서 범위",
          "성명부터 실지급액까지 같은 직원의 지급·공제 내역인지 원본과 대조해 주세요."),
-    Kind("pdf_page", r"PDF 개인 명세서 대조|PDF 다음 쪽에 항목명이 없어요|PDF 회전 쪽 대조", OWNER_STAFF, "ack", "PDF 쪽별 항목 대조",
+    Kind("pdf_page", r"PDF 개인 명세서 대조|PDF 다음 쪽에 항목명이 없어요|PDF 회전 쪽 대조|PDF에 이어진 급여표", OWNER_STAFF, "ack", "PDF 쪽별 항목 대조",
          "해당 쪽의 직원명과 지급·공제 열을 원본과 대조하고 확인한 근거를 남겨 주세요."),
     Kind("pdf_incomplete", r"(?:PDF|TIFF?)에 읽지 못한 급여표 후보가 있어요", OWNER_OFFICE, "none", "누락 가능성이 있는 쪽",
          "직원 수와 항목을 확인하고, 각 쪽에 제목과 항목이 모두 있는 급여대장을 요청해 주세요."),
@@ -940,7 +940,8 @@ def source_span(rec):
             or ("급여표별 제목이 달라요" in q and rec.layout in ("가로표", "카드형")) for q in rec.questions)):
         return f"{pos[0]} {pos[1]}행"
     if ref and ref.page and ref.row and rec.layout == "PDF 가로표" and any(
-            "PDF 회전 쪽 대조" in q or "급여표별 제목이 달라요" in q for q in rec.questions):
+            "PDF 회전 쪽 대조" in q or "급여표별 제목이 달라요" in q
+            or "PDF 다음 쪽에 항목명이 없어요" in q or "PDF에 이어진 급여표" in q for q in rec.questions):
         return f"{ref.page}쪽 {ref.row}행"
     if not ref or not ref.row or not (
             rec.layout in ("연속 명세서", "다단 급여대장", "한 칸 여러 금액", "세로 명세", "번호가 있는 직원 블록")
@@ -954,7 +955,7 @@ def source_span(rec):
         if not a or not a.source or a.source.sheet != ref.sheet or not a.source.row:
             continue
         if a.source.page != ref.page:
-            if rec.layout != "연속 명세서" or not ref.page or not a.source.page or a.source.page < ref.page:
+            if rec.layout not in ("연속 명세서", "다단 급여대장") or not ref.page or not a.source.page or a.source.page < ref.page:
                 return ""
             end_page, end = max((end_page, end), (a.source.page, a.source.row))
             continue

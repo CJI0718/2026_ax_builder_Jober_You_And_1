@@ -52,6 +52,6 @@ try {
     }
     Write-Output "Converted $total pairs"
 } finally {
-    if ($word.Documents.Count -eq 0) { $word.Quit(0) }
+    if ($word.Documents.Count -eq 0) { $word.Quit() }
     $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($word)
 }

@@ -74,6 +74,8 @@ def rehearse(browser, base, run, mobile, sample, shots):
         assert source_span(r) and source_span(r) in rows.nth(i).inner_text()
     selected = len(pending)-1 if sample.kind.endswith(("-nested", "-pipe", "-strike", "-rotate")) else 1
     who = pending[selected]
+    if sample.kind == "pdf-pagebreak":
+        assert source_span(who) == "1쪽 6행~2쪽 1행"
     page.locator("#check-find").fill(who.employee.name)
     assert page.locator(".check-row:visible").count() == 1
     page.locator(".span-ref:visible").click()
@@ -137,7 +139,7 @@ def rehearse(browser, base, run, mobile, sample, shots):
         assert "/m/office/" in page.url
         capture("draft")
     form = desk.locator("form:has(input[name=op][value=ack])").first
-    if outside or sample.kind in ("pdf-cards", "slips") or sample.kind.endswith(("-paragraph", "-pipe", "-nested", "-rotate", "-strike")):
+    if outside or sample.kind in ("pdf-cards", "pdf-pagebreak", "slips") or sample.kind.endswith(("-paragraph", "-pipe", "-nested", "-rotate", "-strike")):
         assert not form.locator("input[name=scope]").count()
     form.locator("input[name=reason]").fill("원본의 직원별 지급·공제 범위 확인")
     if shots:
@@ -167,14 +169,14 @@ def rehearse(browser, base, run, mobile, sample, shots):
 def main():
     cli = ArgumentParser()
     cli.add_argument("--channel", choices=["chrome", "msedge"], default="chrome")
-    cli.add_argument("--kind", choices=["slips", "pages", "paragraph", "nested", "pipe", "strike", "rotate", "employer"], default="slips")
+    cli.add_argument("--kind", choices=["slips", "pages", "paragraph", "nested", "pipe", "strike", "rotate", "employer", "pagebreak"], default="slips")
     cli.add_argument("--format", choices=["xlsx", "pdf", "docx", "hwp", "hwpx"], default="xlsx")
     cli.add_argument("--shots", type=Path)
     args = cli.parse_args()
     if args.kind in ("paragraph", "nested", "pipe", "strike") and args.format not in ("docx", "hwp", "hwpx"):
         cli.error("문단형, 혼합 문서와 취소선은 docx, hwp, hwpx를 지정해 주세요.")
-    if args.kind == "rotate" and args.format != "pdf":
-        cli.error("회전 시험은 pdf를 지정해 주세요.")
+    if args.kind in ("rotate", "pagebreak") and args.format != "pdf":
+        cli.error("회전·쪽 나눔 시험은 pdf를 지정해 주세요.")
     if args.kind == "employer" and args.format == "xlsx":
         cli.error("사업장 구역 시험은 문서나 PDF를 지정해 주세요.")
     if args.shots:
@@ -196,7 +198,13 @@ def main():
             kind = "cards" if args.kind == "slips" else "stacked"
             example = D.compose(17011, 0, kind)
             path = Path(tmp) / f"paper-17011-0000-{kind}-normal.{args.format}"
-            if args.kind == "employer":
+            if args.kind == "pagebreak":
+                from scripts.bench_word import page_break, exported
+                kind = "pagebreak"
+                path = Path(tmp) / "paper-17011-0000-pagebreak-normal.pdf"
+                page_break(path, example, split=6)
+                exported(path, example)
+            elif args.kind == "employer":
                 kind = args.kind
                 example = D.compose(901207, 0, "moved", kind)
                 path = Path(tmp) / f"paper-901207-0000-moved-employer.{args.format}"
