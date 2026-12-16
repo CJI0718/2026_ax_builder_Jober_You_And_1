@@ -224,8 +224,9 @@ def titled_sections(fname, page, lines, rects):
     from .grid import _pdf_grid
     from .formats import Unreadable
 
-    starts = [i for i, words in enumerate(lines)
-              if re.search(r"(급여|임금)대장", "".join(w["text"] for w in words))]
+    # '본 임금대장은 …' 같은 출력처 각주를 새 사업장의 제목으로 세지 않는다.
+    title = re.compile(r"(?:급여|임금)대장(?:$|[（(\[【·:：|]|20\d{2}|귀속|지급일)")
+    starts = [i for i, words in enumerate(lines) if title.search("".join(w["text"] for w in words))]
     if len(starts) < 2:
         return None
     sections = []

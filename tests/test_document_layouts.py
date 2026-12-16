@@ -150,6 +150,17 @@ def test_two_payrolls_on_one_pdf_page(tmp_path, kind, fault):
     assert all(rec.employee.name not in str(view["rows"]) for rec in res.records[:-1])
 
 
+@pytest.mark.parametrize("note", [
+    "고른결노무법인 | 본 임금대장은 사업주가 제공한 근태자료를 기준으로 작성되었습니다.",
+    "※ 본 급여대장은 세무대리인이 출력한 PDF입니다.",
+])
+def test_footer_mentions_of_the_ledger_are_not_section_titles(note):
+    from jober_payroll.printed import titled_sections
+    lines = [[{"text": word} for word in text.split()] for text in
+             ["가상카페 급여대장", "성명 생년월일 기본급", "왕예진 2001-02-28 123", note]]
+    assert titled_sections("합성.pdf", 1, lines, []) is None
+
+
 @pytest.mark.parametrize("missing", [(0,), (1,), (0, 1)])
 def test_never_inherit_first_title_when_same_page_headers_are_unclear(tmp_path, missing):
     from scripts import bench_page_sections as pages
