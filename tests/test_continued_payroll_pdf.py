@@ -109,3 +109,57 @@ def test_raster_page_with_a_short_text_footer_still_goes_to_ocr(tmp_path, monkey
     monkeypatch.setattr(grid, "_scanned_page", scan)
     grid.load_pdf(str(dest))
     assert pages == [2]
+
+
+@pytest.mark.parametrize("ending", ["empty", "space", "picture", "line", "annotation", "middle"])
+def test_blank_word_page_does_not_split_the_preceding_payroll(tmp_path, monkeypatch, ending):
+    fitz = pytest.importorskip("pymupdf")
+    from jober_payroll import grid
+    src, dest = tmp_path / "generated.pdf", tmp_path / "word.pdf"
+    W.page_break(src, D.compose(17011, 0, "flat"), split=5)
+    with fitz.open(src) as pdf:
+        page = pdf.new_page(pno=1 if ending == "middle" else -1)
+        if ending == "space":
+            page.insert_text((30, 40), " ")
+        elif ending == "picture":
+            page.insert_image(fitz.Rect(10, 10, 410, 410), stream=pdf[0].get_pixmap().tobytes())
+        elif ending == "line":
+            page.draw_line((10, 20), (100, 20))
+        elif ending == "annotation":
+            page.add_text_annot((30, 30), "memo")
+        pdf.save(dest)
+    scanned = []
+
+    def scan(path, fname, pno):
+        scanned.append(pno)
+        return grid.Grid(fname, f"p{pno}", kind="ocr")
+
+    monkeypatch.setattr(grid, "_scanned_page", scan)
+    res = pipeline.process_file(str(dest), ai_provider="off")
+    pipeline.finish([res])
+    if ending in ("empty", "space"):
+        stats = D.score(res, W.exported(dest, D.compose(17011, 0, "flat")), "pdf")
+        assert stats["all_sources"] and not scanned
+        assert all(any("빈 쪽" in note for note in rec.notes) for rec in res.records)
+    else:
+        assert scanned and set(scanned) == {2 if ending == "middle" else 3}
+    assert all(r.status == Status.REVIEW for r in res.records)
+
+
+@pytest.mark.parametrize("kind,split", [("stacked", 14), ("cards", 30), ("flat", 5)])
+def test_final_amount_before_multiple_blank_pages(tmp_path, monkeypatch, kind, split):
+    fitz = pytest.importorskip("pymupdf")
+    from jober_payroll import grid
+    src, dest = tmp_path / "source.pdf", tmp_path / "tail.pdf"
+    sample = D.compose(905453, 0, kind)
+    W.page_break(src, sample, split=split)
+    with fitz.open(src) as pdf:
+        pdf.new_page().insert_text((30, 40), " ")
+        pdf.new_page()
+        pdf.save(dest)
+    monkeypatch.setattr(grid, "_scanned_page", lambda *args: pytest.fail("글자 PDF의 마지막 금액을 OCR로 처리함"))
+    res = pipeline.process_file(str(dest), ai_provider="off")
+    pipeline.finish([res])
+    assert D.score(res, W.exported(dest, sample), "pdf")["all_sources"]
+    assert all(r.status == Status.REVIEW for r in res.records)
+    assert res.records[-1].net.source.page == 2

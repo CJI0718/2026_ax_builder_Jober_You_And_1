@@ -301,19 +301,37 @@ def text_page(page):
     return drop_watermark(upright), angle
 
 
+def _empty_print_page(page):
+    """Word가 표 다음에 공백 문자 하나만 인쇄한 쪽. 워터마크를 거르기 전의 원본으로 판정한다."""
+    if page.page_obj.attrs.get("Annots") or any(items for kind, items in page.objects.items() if kind != "char"):
+        return False
+    return all(not ch["text"].strip() for ch in page.chars)
+
+
 def load_pdf(path):
     import pdfplumber
     from . import printed
     fname = os.path.basename(path)
     grids, pages_lines, ocr_lines = [], [], []      # ocr_lines: 글자 쪽은 글자 줄, 스캔 쪽은 OCR 줄
     turns = {}
+    blank_count = 0
     with pdfplumber.open(path) as pdf:
+        end = len(pdf.pages)
+        while end > 2 and _empty_print_page(pdf.pages[end-1]):
+            end -= 1
         for pno, page in enumerate(pdf.pages, 1):
+            # 이미 두 쪽 이상 이어진 글자 급여표만 해당한다. 중간 쪽·스캔·선·주석은 건너뛰지 않는다.
+            if pno == end + 1 and all(pages_lines):
+                head = printed.opening(grids[0], pages_lines)
+                if (printed.is_continuation(head, pages_lines) or
+                        (head.print_layout == "card" and printed.continuous_cards(head, pages_lines) is not None)):
+                    blank_count = len(pdf.pages) - end
+                    break
             page, turn = text_page(page)
             if turn is not None:
                 turns[pno] = turn
             words = page.extract_words(keep_blank_chars=False, use_text_flow=False)
-            if len(words) < 5 and not (grids and pno == len(pdf.pages) and not page.images
+            if len(words) < 5 and not (grids and pno == end and not page.images
                                        and printed.short_tail(grids[0], words)):
                 sg = _scanned_page(path, fname, pno)
                 grids.append(sg)
@@ -339,6 +357,8 @@ def load_pdf(path):
         grids = _assemble_pdf(fname, grids, pages_lines, ocr_lines)
         if grids and candidate:
             grids[0].pdf_people = ()
+    if blank_count and len(grids) == 1:
+        grids[0].notes = [*grids[0].notes, f"PDF 끝에 빈 쪽이 {blank_count}장 있어 앞쪽 급여표만 읽었어요."]
     if grids and turns:
         grids[0].pdf_turns = turns
     return grids
