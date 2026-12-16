@@ -688,7 +688,8 @@ def apply_pre(records: list[PayrollRecord], store: Store | None):
             if not _target_match(a, rec):
                 continue
             if (not _same_version(a, rec)
-                    or ("file" in a["target"] and a["op"] in TITLE_ACTIONS and individual_title(rec))):
+                    or ("file" in a["target"] and (a["op"] in TITLE_ACTIONS or a["op"] == "ack")
+                        and individual_title(rec))):
                 rec.stale.append(a)
                 continue
             if a["op"] != "ack" and _apply_op(rec, a):
@@ -762,6 +763,9 @@ def apply_post(records: list[PayrollRecord], store: Store | None):
                 continue
             code = a["args"]["code"]
             exact = a["args"].get("question")
+            # 한 파일 안에서 회사나 날짜가 다르면 배치 등을 확인한 옛 일괄 기록도 재사용하지 않는다.
+            if "file" in a["target"] and individual_title(rec):
+                continue
             if code in INDIVIDUAL_ACK and ("rid" not in a["target"] or not exact):
                 continue
             keep, closed = [], False

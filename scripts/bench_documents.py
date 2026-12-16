@@ -22,6 +22,7 @@ from jober_payroll.schema import Status
 KINDS = ("flat", "repeat", "moved", "continue", "wrapped", "stacked", "cards", "groups")
 FAULTS = ("normal", "net", "pending")
 SECTIONS = ("same", "employer", "month", "payday", "nodate")
+SUBTITLES = ("unit", "department", "dateline", "afterpipe", "twoline")
 FORMATS = ("docx", "hwpx", "hwp", "pdf")
 ROOT = Path(__file__).resolve().parents[1]
 IDS = ["성명", "생년월일"]
@@ -42,6 +43,8 @@ class Document:
 
     def expected(self, i, key, pdf):
         n, r, c = self.refs[i][key]
+        if self.kind == "afterpipe" and n == 2:
+            return f"문단 {r+2}행 {c}열"
         if self.kind == "paragraph":
             return f"문단 {r+1}행 {c}열"
         if self.kind == "pipe" and n == 2:
@@ -53,6 +56,12 @@ class Document:
 
 
 def compose(seed, i, kind, fault="normal", *, people=None):
+    if kind in SUBTITLES:
+        if fault not in SECTIONS:
+            raise ValueError("구역별 제목을 사용하는 조건을 고르세요.")
+        sample = compose(seed, i, "stacked" if kind == "twoline" else "moved", fault, people=people)
+        sample.kind = kind
+        return sample
     rng = random.Random(f"paper-{seed}-{i}")
     data = W.case(rng, i)
     if people is not None:
@@ -145,6 +154,25 @@ def cells(row):
             yield ci, width, val
 
 
+def _intro(example, n):
+    """각 표의 제목, 제목 다음 문단, 본문을 실제 표로 쓸지 여부."""
+    title = example.title if n == 0 else ""
+    if n and example.headings:
+        title = example.headings[n]
+    lines = []
+    if example.kind in ("unit", "twoline"):
+        lines = ["(단위 : 원)"]
+    if example.kind == "department" and n:
+        lines = ["부서명 영업부", "금액 단위 원"]
+    if example.kind == "dateline":
+        title, dates = title.split(" (")
+        lines = dates.rstrip(")").split(", ")
+    as_text = example.kind == "afterpipe" and n == 1
+    if as_text:
+        lines = [" | ".join(row) for row in example.tables[n]]
+    return title, lines, as_text
+
+
 def word(path, example):
     from docx import Document as Word
     from docx.shared import Pt, Mm
@@ -155,10 +183,14 @@ def word(path, example):
     sec.page_width, sec.page_height = Mm(297), Mm(210)
     sec.left_margin = sec.right_margin = Mm(14)
     doc.styles["Normal"].font.size = Pt(9)
-    doc.add_heading(example.title, level=1)
     for i, rows in enumerate(example.tables):
-        if i and example.headings:
-            doc.add_heading(example.headings[i], level=1)
+        title, lines, as_text = _intro(example, i)
+        if title:
+            doc.add_heading(title, level=1)
+        for line in lines:
+            doc.add_paragraph(line)
+        if as_text:
+            continue
         tab = doc.add_table(rows=len(rows), cols=len(rows[0]))
         tab.style = "Table Grid"
         for row, values in zip(tab.rows, rows):
@@ -183,16 +215,19 @@ def hwpx(path, example):
         root.remove(root[1])
         root.remove(holder)
         for i, node in enumerate(p.iter("{*}t")):
-            node.text = example.title if not i else ""
+            node.text = _intro(example, 0)[0] if not i else ""
         for n, rows in enumerate(example.tables):
-            if n and example.headings:
+            title, lines, as_text = _intro(example, n)
+            for text in ([title] if n and title else []) + lines:
                 paragraph = deepcopy(p)
                 for run in paragraph.findall("{*}run"):
                     for child in list(run):
                         if child.tag.rsplit("}", 1)[-1] != "t":
                             run.remove(child)
-                next(paragraph.iter("{*}t")).text = example.headings[n]
+                next(paragraph.iter("{*}t")).text = text
                 root.append(paragraph)
+            if as_text:
+                continue
             part = deepcopy(holder)
             tbl = next(part.iter("{*}tbl"))
             tbl.attrib.update({"rowCnt": str(len(rows)), "colCnt": str(len(rows[0])), "id": str(81001+n)})
@@ -222,10 +257,12 @@ def hwpx(path, example):
 
 
 def html(path, example):
-    parts = ['<html><head><meta charset="utf-8"></head><body><p>'+escape(example.title)+'</p>']
+    parts = ['<html><head><meta charset="utf-8"></head><body>']
     for i, rows in enumerate(example.tables):
-        if i and example.headings:
-            parts.append("<p>"+escape(example.headings[i])+"</p>")
+        title, lines, as_text = _intro(example, i)
+        parts.extend("<p>"+escape(text)+"</p>" for text in [title, *lines] if text)
+        if as_text:
+            continue
         parts.append('<table border="1">')
         for row in rows:
             parts.append("<tr>")
@@ -336,13 +373,15 @@ def main():
     cli.add_argument("--start", type=int, default=0)
     cli.add_argument("--people", type=int, help="여러 쪽으로 이어지는 문서의 직원 수")
     cli.add_argument("--formats", nargs="+", choices=FORMATS, default=FORMATS)
-    cli.add_argument("--kinds", nargs="+", choices=KINDS, default=KINDS)
+    cli.add_argument("--kinds", nargs="+", choices=KINDS+SUBTITLES, default=KINDS)
     cli.add_argument("--faults", nargs="+", choices=FAULTS+SECTIONS, default=FAULTS)
     cli.add_argument("--stop-file", type=Path)
     mode = cli.add_mutually_exclusive_group(required=True)
     mode.add_argument("--make", action="store_true")
     mode.add_argument("--report", type=Path)
     args = cli.parse_args()
+    if set(args.kinds).intersection(SUBTITLES) and ("pdf" in args.formats or not set(args.faults) <= set(SECTIONS)):
+        cli.error("제목 아래 문단 시험은 한글·Word의 구역별 조건만 지원합니다.")
     if args.people and "pdf" in args.formats:
         cli.error("직접 조판한 PDF는 쪽을 넘기지 않습니다. 긴 문서는 DOCX를 만든 뒤 Word로 내보내세요.")
     os.environ.update(JOBER_LLM="0", JOBER_AI_HEADERS="0")

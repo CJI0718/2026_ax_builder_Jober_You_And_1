@@ -96,6 +96,26 @@ def test_each_printed_title_only_applies_to_its_employees(tmp_path, ext, kind, f
     assert all(o.employee.name not in str(win["rows"]) for o in res.records[:-1])
 
 
+@pytest.mark.parametrize("ext", ["docx", "hwpx"])
+@pytest.mark.parametrize("kind", D.SUBTITLES)
+@pytest.mark.parametrize("fault", D.SECTIONS)
+def test_titles_before_units_dates_and_paragraphs(tmp_path, ext, kind, fault):
+    path, result, example = read(tmp_path, ext, kind, fault)
+    stats = D.score(result, example, ext)
+    assert stats["all_sources"] and not stats["unsafe"], stats
+    for i, rec in enumerate(result.records):
+        assert review.individual_title(rec) == (fault != "same")
+        if fault != "same" or kind in ("twoline", "afterpipe"):
+            assert rec.status == Status.REVIEW
+        else:
+            assert rec.status == Status.CONFIRMED
+        assert rec.row_source.sheet == ("문서 1구역" if i < example.affected else "문서 2구역")
+    last = result.records[-1]
+    window = review.original_window(path, last, result.tables)
+    assert last.row_source in window["positions"] and last.net.source in window["positions"]
+    assert all(o.employee.name not in str(window["rows"]) for o in result.records[:-1])
+
+
 def test_ignore_legacy_file_date_or_blanket_ack_for_mixed_titles(tmp_path):
     from types import SimpleNamespace
     path, res, ex = read(tmp_path, "docx", "repeat", "month")
@@ -108,6 +128,31 @@ def test_ignore_legacy_file_date_or_blanket_ack_for_mixed_titles(tmp_path):
     pipeline.finish([result], store=recorded)
     assert D.score(result, ex, "docx")["all_sources"]
     assert all(r.status == Status.REVIEW and r.stale and not r.actions for r in result.records)
+
+
+@pytest.mark.parametrize("fault", ["employer", "month", "same"])
+def test_layout_ack_cannot_cross_different_titles_even_after_individual_title_review(tmp_path, fault):
+    from types import SimpleNamespace
+    path, res, ex = read(tmp_path, "hwpx", "twoline", fault)
+    actions = []
+    for r in res.records:
+        for q in r.questions:
+            if review.classify(q).code == "doc_title":
+                actions.append(dict(id=len(actions), op="ack", target=dict(rid=r.record_id, sha=res.sha),
+                                    args=dict(code="doc_title", question=q), reason="소속 대조", by="담당", at="시험"))
+    actions.append(dict(id=len(actions), op="ack", target=dict(file=res.file, sha=res.sha),
+                        args=dict(code="block_layout"), reason="모든 줄 대조", by="담당", at="시험"))
+    saved = SimpleNamespace(actions=actions, rules=[], profiles={})
+    result = pipeline.process_file(path, store=saved, ai_provider="off")
+    pipeline.finish([result], store=saved)
+    assert D.score(result, ex, "hwpx")["all_sources"]
+    for r in result.records:
+        if fault == "same":
+            assert not r.stale and r.status == Status.CONFIRMED
+        else:
+            assert review.individual_title(r) and r.stale and r.status == Status.REVIEW
+            assert [review.classify(q).code for q in r.questions] == ["block_layout"]
+            assert len(r.actions) == 1 and r.actions[0]["args"]["code"] == "doc_title"
 
 
 def test_section_missing_all_employees_keeps_other_sections_under_review(tmp_path):

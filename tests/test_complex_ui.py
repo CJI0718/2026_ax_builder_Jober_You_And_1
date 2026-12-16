@@ -95,6 +95,33 @@ def test_paragraphs_require_individual_review(company, tmp_path):
     assert all(run.STATE["index"][r.record_id][1].status == Status.REVIEW for r in records if r != rec)
 
 
+def test_one_employer_cannot_confirm_layout_for_another(company, tmp_path):
+    from types import SimpleNamespace
+    from scripts import bench_documents as D
+    run, _, client, _ = company
+    ex = D.compose(901207, 0, "twoline", "employer")
+    path = tmp_path / "사업장두곳.docx"
+    D.word(path, ex)
+    records = upload(company, SimpleNamespace(data=ex.data, path=path))
+    assert {r.workplace for r in records} == {"가상카페", "가상제과"}
+    rid = records[-1].record_id
+    url = "/review/"+rid+"/act"
+    for code in ("doc_title", "block_layout"):
+        rec = run.STATE["index"][rid][1]
+        assert rec.status == Status.REVIEW
+        question = next(q for q in rec.questions if review.classify(q).code == code)
+        data = dict(op="ack", code=code, question=question, reason="개인별 원본 대조",
+                    revision=run._review_revision(rec))
+        page = client.get("/review/"+rid)
+        assert page.status_code == 200 and 'name="scope"' not in page.get_data(as_text=True)
+        refused = client.post(url, data=dict(data, scope="file"))
+        assert refused.status_code == 302 and "k=err" in refused.location
+        assert all(run.STATE["index"][r.record_id][1].status == Status.REVIEW for r in records)
+        assert client.post(url, data=data).status_code == 302
+    assert run.STATE["index"][rid][1].status == Status.CONFIRMED
+    assert all(run.STATE["index"][r.record_id][1].status == Status.REVIEW for r in records[:-1])
+
+
 def test_unread_scan_asks_for_clear_original(company, monkeypatch):
     from jober_payroll.grid import Grid, Cell
     from jober_payroll.schema import SourceRef

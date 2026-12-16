@@ -84,24 +84,29 @@ class _Builder:
         return self.g
 
     def documents(self):
-        """새 급여 제목 바로 뒤에서 직원 표가 다시 시작할 때만 구역을 나눈다."""
+        """급여 제목 아래의 단위·날짜 문단을 같은 구역으로 묶고 직원 머리글을 대조한다."""
         from bisect import bisect_right
         from dataclasses import replace
         from . import headers as H
         g = self.done()
-        if self.tables < 2 or len(self.paragraphs) < 2:
+        if len(self.paragraphs) < 2 or (self.tables < 2 and g.print_layout != "mixed"):
             return [g]
         starts = []
+        title = None
         for r in self.paragraphs:
-            if not re.search(r"(급여|임금)\s*(대장|지급명세|명세)", str(g.get(r, 1))):
+            if re.search(r"(급여|임금)\s*(대장|지급명세|명세)", str(g.get(r, 1))):
+                title = r
+            if title is None:
                 continue
-            # 표 개체 앞에는 _Builder.table이 한 줄을 띄운다.
-            if g.row_values(r+1) or not g.row_values(r+2):
+            # 표 앞에는 빈 줄이 하나 있다. 구분자가 있는 문단형 머리글은 바로 이어진다.
+            if r+1 in self.paragraphs and (r+1, 2) not in g.cells:
                 continue
-            fields = {H.lookup(v) for _, v in g.row_values(r+2)}
+            header = r+1 if r+1 in self.paragraphs else r+2
+            fields = {H.lookup(v) for _, v in g.row_values(header)}
             if (H.ID, "성명") in fields and any(
                     f and (f[0] in (H.PAY, H.DED, H.GROSS, H.NET) or f == (H.ID, "생년월일")) for f in fields):
-                starts.append(r)
+                starts.append(title)
+            title = None
         if len(starts) < 2:
             return [g]
         # 표 번호와 문단 번호는 원본 기준이다. 직원의 행·열 인덱스만 구역 안에서 센다.

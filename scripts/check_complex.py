@@ -51,6 +51,7 @@ def rehearse(browser, base, run, mobile, sample, shots):
         assert people and outside and all(r.status.value == "보류" for r in outside)
     strike = sample.kind.endswith("-strike")
     pending = [r for r in people if r.status.value == "보류"]
+    reasons = 2 if sample.kind.endswith(("-twoline-employer", "-afterpipe-employer")) else 1
     assert len(pending) == (1 if strike else len(people))
     check = base+f"/c/{wp}/{period}/check"
     m = mobile.M()
@@ -127,8 +128,11 @@ def rehearse(browser, base, run, mobile, sample, shots):
             assert not any(r.employee.name in page.locator("body").inner_text() for r in outside)
         capture("owner")
         card = page.locator(".moffice")
-        card.locator("summary").first.click()
-        assert card.locator("a.source-item").count() == len(pending)
+        groups = card.locator("details")
+        assert groups.count() == reasons
+        for group in groups.all():
+            assert group.locator("a.source-item").count() == len(pending)
+        groups.first.locator("summary").click()
         if strike:
             assert "취소선" in card.inner_text()
         capture("expanded")
@@ -166,7 +170,19 @@ def rehearse(browser, base, run, mobile, sample, shots):
         page.get_by_text("메일 초안 보기", exact=True).first.click()
         assert "/m/office/" in page.url
         capture("draft")
-    form = desk.locator("form:has(input[name=op][value=ack])").first
+    forms = desk.locator("form:has(input[name=op][value=ack])")
+    form = forms.first
+    if reasons == 2:
+        assert forms.count() == 2 and not forms.locator("input[name=scope]").count()
+        assert len(set(forms.locator("input[name=code]").evaluate_all("nodes => nodes.map(n => n.value)"))) == 2
+        form.locator("input[name=reason]").fill("해당 직원의 첫 번째 확인 사유 대조")
+        form.locator("button").click()
+        desk.wait_for_load_state("load")
+        assert run.STATE["index"][who.record_id][1].status.value == "보류"
+        assert forms.count() == 1
+        page.goto(base+"/m")
+        assert sorted(group.locator("a.source-item").count() for group in groups.all()) == [len(pending)-1, len(pending)]
+        capture("partial")
     if outside or long_pdf or sample.kind in ("pdf-cards", "pdf-pagebreak", "slips") or sample.kind.endswith(("-paragraph", "-pipe", "-nested", "-rotate", "-strike")):
         assert not form.locator("input[name=scope]").count()
     form.locator("input[name=reason]").fill("원본의 직원별 지급·공제 범위 확인")
@@ -185,7 +201,9 @@ def rehearse(browser, base, run, mobile, sample, shots):
     page.goto(base+"/m")
     if len(pending) > 1:
         page.locator(".moffice summary").first.click()
-    assert page.locator(".moffice a.source-item").count() == len(pending)-1
+    assert groups.count() == reasons
+    for group in groups.all():
+        assert group.locator("a.source-item").count() == len(pending)-1
     if long_pdf:
         assert page.locator(".moffice a.source-item").filter(has_text=who.employee.name).count() == 6
         assert not page.locator(".moffice a.source-item").filter(has_text=source_span(who)).count()
@@ -202,10 +220,12 @@ def rehearse(browser, base, run, mobile, sample, shots):
 
 
 def main():
+    from scripts import bench_documents as D
     cli = ArgumentParser()
     cli.add_argument("--channel", choices=["chrome", "msedge"], default="chrome")
     cli.add_argument("--kind", choices=["slips", "pages", "paragraph", "nested", "pipe", "strike", "rotate", "employer", "pagebreak", "lastpage"], default="slips")
     cli.add_argument("--word-folder", type=Path, help="시드 905267, 62명 자료를 Word로 내보낸 폴더")
+    cli.add_argument("--subtitle", choices=D.SUBTITLES, help="두 사업장 시험에서 제목 아래 문단·표 배치")
     cli.add_argument("--format", choices=["xlsx", "pdf", "docx", "hwp", "hwpx"], default="xlsx")
     cli.add_argument("--shots", type=Path)
     args = cli.parse_args()
@@ -217,6 +237,8 @@ def main():
         cli.error("62명짜리 PDF를 담은 --word-folder를 지정해 주세요.")
     if args.kind == "employer" and args.format == "xlsx":
         cli.error("사업장 구역 시험은 문서나 PDF를 지정해 주세요.")
+    if args.subtitle and (args.kind != "employer" or args.format not in ("docx", "hwpx", "hwp")):
+        cli.error("제목 아래 문단은 한글·Word의 employer 시험을 고르세요.")
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -232,7 +254,6 @@ def main():
             sample = generate(tmp, 171101, 13, args.kind)
         else:
             from types import SimpleNamespace
-            from scripts import bench_documents as D
             kind = "cards" if args.kind == "slips" else "stacked"
             example = D.compose(17011, 0, kind)
             path = Path(tmp) / f"paper-17011-0000-{kind}-normal.{args.format}"
@@ -248,9 +269,10 @@ def main():
                 page_break(path, example, split=6)
                 exported(path, example)
             elif args.kind == "employer":
-                kind = args.kind
-                example = D.compose(901207, 0, "moved", kind)
-                path = Path(tmp) / f"paper-901207-0000-moved-employer.{args.format}"
+                layout = args.subtitle or "moved"
+                kind = f"{layout}-employer" if args.subtitle else args.kind
+                example = D.compose(901207, 0, layout, "employer")
+                path = Path(tmp) / f"paper-901207-0000-{layout}-employer.{args.format}"
                 if args.format == "hwp":
                     D.html(path.with_suffix(".html"), example)
                 else:

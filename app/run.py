@@ -1425,6 +1425,8 @@ def review_act(rid):
            "period": rec.period, "status_before": before.value}
     extra = ""
     try:
+        if scope_file and op == "ack" and RV.individual_title(rec):
+            raise ValueError("급여표마다 사업장이나 날짜가 달라요. 직원별로 근거를 확인해 주세요.")
         if scope_file and op in RV.TITLE_ACTIONS and RV.individual_title(rec):
             raise ValueError("급여표마다 제목이 달라요. 현재 직원의 사업장과 날짜만 입력해 주세요.")
         if op == "set_amount":

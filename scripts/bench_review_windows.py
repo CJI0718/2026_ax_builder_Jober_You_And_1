@@ -52,7 +52,7 @@ def main():
     cli.add_argument("--count", type=int, required=True)
     cli.add_argument("--people", type=int)
     cli.add_argument("--formats", nargs="+", required=True, choices=D.FORMATS)
-    cli.add_argument("--kinds", nargs="+", default=D.KINDS, choices=D.KINDS)
+    cli.add_argument("--kinds", nargs="+", default=D.KINDS, choices=D.KINDS+D.SUBTITLES)
     cli.add_argument("--faults", nargs="+", default=D.FAULTS, choices=D.FAULTS+D.SECTIONS)
     cli.add_argument("--stop-file", type=Path)
     cli.add_argument("--report", type=Path, required=True)
