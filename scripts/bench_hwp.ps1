@@ -23,7 +23,7 @@ try {
         $file = [IO.Path]::ChangeExtension($item.FullName, '.hwp')
         if (Test-Path -LiteralPath $file) { continue }
         $html = [IO.File]::ReadAllText($item.FullName, [Text.Encoding]::UTF8)
-        if ($html.Length -gt 50000 -or $html -match '<(?!/?(html|head|body|td|tr|table|br|p|meta)\b)|href=|src=|url\(') {
+        if ($html.Length -gt 50000 -or $html -match '<(?!/?(html|head|body|td|tr|table|br|p|meta|strike|b|u)\b)|href=|src=|url\(') {
             throw 'Expected a synthetic table only'
         }
         # SetTextFile accepts a Unicode string and handles code-page conversion itself.

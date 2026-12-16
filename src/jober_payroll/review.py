@@ -173,6 +173,8 @@ KINDS = [
          "대상이 아니면 이 직원을 제외하세요."),
     Kind("hidden_col", r"숨긴 열의 금액", OWNER_STAFF, "ack", "숨긴 열 금액",
          "원본 엑셀에서 숨긴 열의 금액도 읽었어요. 이번 달 지급·공제에 들어가는 열이 맞는지 확인하세요."),
+    Kind("doc_strike", r"문서 원본에 취소선", OWNER_STAFF, "ack", "문서 취소선 확인",
+         "한글·Word 원본의 해당 칸을 확인하세요. 이번 급여 대상이 맞으면 한 명씩 근거를 남기고, 금액이 바뀌었다면 최종본을 요청하세요."),
     Kind("strike", r"취소선", OWNER_STAFF, "ack", "취소선 표시",
          "원본에서 취소선을 그은 행·칸이에요. 보통 '빼라'는 표시예요. 대상이 아니면 제외하고, 대상이면 근거를 적고 '확인 처리'로 닫으세요."),
     Kind("color_mark", r"색으로 표시된 칸", OWNER_STAFF, "ack", "색 표시 칸",
@@ -197,6 +199,7 @@ INDIVIDUAL_ACK = {
     "formula_link": "다른 직원을 참조한 수식은 직원별로 각 칸의 근거를 확인해 주세요.",
     "slip_scope": "직원마다 명세서의 시작과 끝이 달라요. 원본 범위를 한 명씩 확인해 주세요.",
     "pdf_page": "PDF의 쪽마다 직원과 항목 위치가 다를 수 있어요. 원본과 한 명씩 대조해 주세요.",
+    "doc_strike": "문서에서 취소선을 표시한 직원과 항목을 한 명씩 대조해 주세요.",
     "paragraph": "직원마다 문단의 칸이 다를 수 있어요. 한 명씩 항목 순서를 확인해 주세요.",
     "mixed_doc": "원본 표와 문단에서 직원별로 각 칸을 확인해 주세요.",
     "ocr_scan": "스캔본은 직원마다 잘못 읽은 칸이 다를 수 있어요. 이름과 금액을 한 명씩 대조해 주세요.",
@@ -919,8 +922,11 @@ def source_span(rec):
     if ref and (pos := re.match(r"문단 \d+행", ref.cell or "")):
         return pos[0]
     if ref and (pos := _table_cell(ref)) and ("안쪽" in pos[0] or any(
-            "급여표의 바깥 틀이나 문단" in q for q in rec.questions)):
+            "급여표의 바깥 틀이나 문단" in q or "문서 원본에 취소선" in q for q in rec.questions)):
         return f"{pos[0]} {pos[1]}행"
+    if ref and ref.page and ref.row and rec.layout == "PDF 가로표" and any(
+            "PDF 회전 쪽 대조" in q for q in rec.questions):
+        return f"{ref.page}쪽 {ref.row}행"
     if not ref or not ref.row or not (
             rec.layout in ("연속 명세서", "다단 급여대장", "한 칸 여러 금액", "세로 명세", "번호가 있는 직원 블록")
             or (rec.layout == "카드형" and ref.page) or rec.layout.startswith("LLM배치")):
@@ -1093,6 +1099,8 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
                 state, lab = "unread", "이 숫자 칸은 데이터에 넣지 않았어요"
                 unread += 1
             cells.append({"v": _fmt(v), "state": state, "label": lab or "", "id": f"cell-{r}-{c}"})
+            if grid.kind in ("docx", "hwp", "hwpx") and (cell := grid.cell(r, c)) and cell.strike:
+                cells[-1]["strike"] = True
         row = {"r": r, "cells": cells, "is_rec": r in rec_rows}
         if grid.kind in ("docx", "hwpx", "hwp", "pdf"):
             ref = next((grid.cell(r, c).ref for c in cset if grid.cell(r, c)), None)

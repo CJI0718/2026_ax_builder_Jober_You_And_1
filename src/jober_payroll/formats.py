@@ -56,7 +56,7 @@ class _Builder:
         self.g.cells[(self.r, 1)] = Cell(text, SourceRef(self.g.file, sheet=self.g.sheet, cell=f"문단 {self.paragraphs[self.r]}행",
                                                          row=self.r, col=1, raw_text=text))
 
-    def table(self, cells, *, nested=False):
+    def table(self, cells, *, nested=False, strikes=()):
         """cells: {(행0, 열0): 글자} — 0부터 시작. 빈 칸은 빠져도 된다."""
         if not cells:
             return
@@ -73,7 +73,7 @@ class _Builder:
                 continue
             r, c = base + rr + 1, cc + 1
             self.g.cells[(r, c)] = Cell(v, SourceRef(self.g.file, sheet=self.g.sheet, cell=f"{t} {rr + 1}행 {cc + 1}열",
-                                                     row=r, col=c, raw_text=v))
+                                                     row=r, col=c, raw_text=v), strike=(rr, cc) in strikes)
         self.r = base + max(rr for rr, _ in cells) + 1
 
     def done(self):
@@ -164,12 +164,35 @@ def load_xls(path):
 
 # ───────────────────────── .docx
 
+def _word_marks(body):
+    """확정 전 변경·숨김 내용은 읽지 않고, 본문에 직접 지정한 취소선은 표의 원본 칸에 연결한다."""
+    from docx.oxml.ns import qn
+    revisions = ("ins", "del", "moveFrom", "moveTo", "delText", "cellIns", "cellDel")
+    if next(body.iter(*(qn("w:"+name) for name in revisions)), None) is not None:
+        raise Unreadable("Word 변경 내용이 남아 있어요. 작성처에서 변경 사항을 검토하고 확정한 사본을 요청해 주세요.")
+    strikes = set()
+    for mark in body.iter(qn("w:vanish"), qn("w:strike"), qn("w:dstrike")):
+        if mark.get(qn("w:val"), "1").lower() in ("0", "off", "false"):
+            continue
+        run = next(mark.iterancestors(qn("w:r")), None)
+        if run is None or not any((t.text or "").strip() for t in run.iter(qn("w:t"))):
+            continue
+        if mark.tag == qn("w:vanish"):
+            raise Unreadable("Word 본문에 숨김 글자가 있어요. 표시되는 직원과 금액만 남긴 최종본을 요청해 주세요.")
+        cell = next(run.iterancestors(qn("w:tc")), None)
+        if cell is None:
+            raise Unreadable("Word 문단에 취소선이 있어요. 최종 내역만 남긴 사본을 요청해 주세요.")
+        strikes.add(cell)
+    return strikes
+
+
 def load_docx(path):
     import docx
     from docx.table import Table
     from docx.text.paragraph import Paragraph
     fname = os.path.basename(path)
     doc = docx.Document(path)
+    marked = _word_marks(doc.element.body)
     b = _Builder(fname, "문서", "docx")
     for el in doc.element.body.iterchildren():
         tag = el.tag.rsplit("}", 1)[-1]
@@ -183,7 +206,7 @@ def load_docx(path):
                         or tbl.cell(0, 0).text.strip()):
                     raise Unreadable(_NESTED_ERROR)
                 tbl = Table(nested[0], doc)
-            cells, seen = {}, set()
+            cells, seen, strikes = {}, set(), set()
             for ri, row in enumerate(tbl.rows):
                 for ci, cell in enumerate(row.cells, start=getattr(row, "grid_cols_before", 0)):
                     # 병합 칸은 처음 한 번만. id()가 아니라 요소 자체를 담는다 (임시 객체 id는 재사용돼 일반 칸을 빠뜨렸음)
@@ -191,7 +214,9 @@ def load_docx(path):
                         continue
                     seen.add(cell._tc)
                     cells[(ri, ci)] = cell.text
-            b.table(cells, nested=bool(nested))
+                    if cell._tc in marked:
+                        strikes.add((ri, ci))
+            b.table(cells, nested=bool(nested), strikes=strikes)
     for s in doc.sections:                           # 머리말에 회사명이 있는 양식
         for p in s.header.paragraphs:
             b.para(p.text)
@@ -208,6 +233,11 @@ def load_hwpx(path):
     fname = os.path.basename(path)
     b = _Builder(fname, "문서", "hwpx")
     with zipfile.ZipFile(path) as z:
+        struck = set()
+        if "Contents/header.xml" in z.namelist():
+            header = etree.fromstring(z.read("Contents/header.xml"))
+            struck = {style.get("id") for style in header.iter("{*}charPr") if style.get("id") is not None
+                      and any(v.get("shape", "NONE").upper() != "NONE" for v in style.findall("{*}strikeout"))}
         secs = sorted((n for n in z.namelist() if re.match(r"Contents/section\d+\.xml$", n)),
                       key=lambda n: int(re.search(r"(\d+)", n.rsplit("/", 1)[-1]).group(1)))
         if not secs:
@@ -215,7 +245,7 @@ def load_hwpx(path):
         for n in secs:
             root = etree.fromstring(z.read(n))
             for p in root.iterchildren(_HP + "p"):
-                _hwpx_para(p, b)
+                _hwpx_para(p, b, struck)
     return [b.done()]
 
 
@@ -230,7 +260,16 @@ def _hwpx_text(el):
     return "".join(chunks)
 
 
-def _hwpx_para(p, b):
+def _hwpx_para(p, b, struck=()):
+    marked = set()
+    if struck:
+        for run in p.iter(_HP+"run"):
+            if run.get("charPrIDRef") not in struck or not any(_hwpx_text(t).strip() for t in run.findall(_HP+"t")):
+                continue
+            cell = next(run.iterancestors(_HP+"tc"), None)
+            if cell is None:
+                raise Unreadable("한글 문단에 취소선이 있어요. 최종 내역만 남긴 사본을 요청해 주세요.")
+            marked.add(cell)
     own = []
     for node in p.iter():
         if node.tag == _HP + "tbl":
@@ -248,7 +287,7 @@ def _hwpx_para(p, b):
                            if next(t.iterancestors(_HP + "tbl")) is tbl)):
                 raise Unreadable(_NESTED_ERROR)
             tbl = nested[0]
-        cells = {}
+        cells, strikes = {}, set()
         for tc in tbl.iter(_HP + "tc"):
             if next((a for a in tc.iterancestors(_HP + "tbl")), None) is not tbl:
                 continue
@@ -256,14 +295,18 @@ def _hwpx_para(p, b):
             if addr is None:
                 continue
             sub = tc.find(_HP + "subList")
-            cells[(int(addr.get("rowAddr")), int(addr.get("colAddr")))] = " ".join(
+            pos = int(addr.get("rowAddr")), int(addr.get("colAddr"))
+            if tc in marked:
+                strikes.add(pos)
+            cells[pos] = " ".join(
                 _hwpx_text(pp) for pp in (sub.iterchildren(_HP + "p") if sub is not None else []))
-        b.table(cells, nested=bool(nested))
+        b.table(cells, nested=bool(nested), strikes=strikes)
 
 
 # ───────────────────────── .hwp (한글 5.0 바이너리)
 
 _T_PARA_TEXT, _T_LIST_HEADER, _T_TABLE = 67, 72, 77
+_T_CHAR_SHAPE, _T_PARA_CHAR_SHAPE = 21, 68
 _CHAR_CTRL = {0, 10, 13} | set(range(24, 32))      # 1글자짜리 제어 문자 (줄바꿈 등)
 
 
@@ -298,6 +341,18 @@ def _para_text(payload):
     return "".join(out)
 
 
+def _hwp_strikes(data):
+    """HWP 5.0 문서 정보의 글자 모양 순번. 가운데 선을 사용한 취소선과 모양 지정 취소선을 구별한다."""
+    found = set()
+    shapes = (v for tag, _, v in _records(data) if tag == _T_CHAR_SHAPE)
+    for i, shape in enumerate(shapes):
+        if len(shape) >= 50:
+            flags = struct.unpack_from("<I", shape, 46)[0]
+            if (flags >> 18) & 7 and ((flags >> 2) & 3 == 2 or (flags >> 26) & 15):
+                found.add(i)
+    return found
+
+
 def load_hwp(path):
     import olefile
     fname = os.path.basename(path)
@@ -311,13 +366,17 @@ def load_hwp(path):
         if flags & 0x04:
             raise Unreadable("배포용 한글 파일이라 내용을 읽을 수 없어요 (원본 파일을 요청하세요)")
         compressed = bool(flags & 0x01)
+        struck = set()
+        if ole.exists("DocInfo"):
+            info = ole.openstream("DocInfo").read()
+            struck = _hwp_strikes(zlib.decompress(info, -15) if compressed else info)
         secs = sorted((e for e in ole.listdir() if len(e) == 2 and e[0] == "BodyText" and e[1].startswith("Section")),
                       key=lambda e: int(e[1][7:]))
         b = _Builder(fname, "문서", "hwp")
         for e in secs:
             raw = ole.openstream(e).read()
             data = zlib.decompress(raw, -15) if compressed else raw
-            _hwp_section(data, b)
+            _hwp_section(data, b, struck)
         return [b.done()]
     finally:
         ole.close()
@@ -333,19 +392,20 @@ def _cell_addr(payload, nrows, ncols):
     return None
 
 
-def _hwp_section(data, b):
+def _hwp_section(data, b, struck=()):
     stack = []
+    paragraph = b""
 
     def finish_table():
         table = stack.pop()
         if stack:
-            stack[-1]["inner"] = table["cells"]
+            stack[-1]["inner"] = table
         elif "inner" in table:
             if any(v.strip() for v in table["cells"].values()):
                 raise Unreadable(_NESTED_ERROR)
-            b.table(table["inner"], nested=True)
+            b.table(table["inner"]["cells"], nested=True, strikes=table["inner"]["strikes"])
         else:
-            b.table(table["cells"])
+            b.table(table["cells"], strikes=table["strikes"])
 
     for tag, level, payload in _records(data):
         while stack and level < stack[-1]["level"]:
@@ -355,13 +415,14 @@ def _hwp_section(data, b):
             if table and (len(stack) > 1 or "inner" in table or table["nrows"] != 1 or table["ncols"] != 1):
                 raise Unreadable(_NESTED_ERROR)
             nrows, ncols = struct.unpack_from("<HH", payload, 4) if len(payload) >= 8 else (0, 0)
-            stack.append({"level": level, "nrows": nrows, "ncols": ncols, "cells": {}, "cur": None})
+            stack.append({"level": level, "nrows": nrows, "ncols": ncols, "cells": {}, "cur": None, "strikes": set()})
         elif tag == _T_LIST_HEADER and table is not None and level == table["level"]:
             addr = _cell_addr(payload, table["nrows"], table["ncols"])
             table["cur"] = addr
             if addr is not None:
                 table["cells"].setdefault(addr, "")
         elif tag == _T_PARA_TEXT:
+            paragraph = payload
             t = _para_text(payload)
             if table is not None and level > table["level"]:
                 if table["cur"] is not None:
@@ -369,6 +430,16 @@ def _hwp_section(data, b):
                     table["cells"][table["cur"]] = (prev + " " + t).strip()
             elif table is None:
                 b.para(t)
+        elif tag == _T_PARA_CHAR_SHAPE and struck and paragraph:
+            # UTF-16 단위의 시작 위치와 글자 모양 번호. 빈 줄·문단 끝에만 지정된 모양은 제외한다.
+            spans = list(struct.iter_unpack("<II", payload))
+            for (start, shape), (end, _) in zip(spans, spans[1:] + [(len(paragraph)//2, 0)]):
+                if shape not in struck or not _para_text(paragraph[start*2:end*2]).strip():
+                    continue
+                if table is None or table["cur"] is None:
+                    raise Unreadable("한글 문단에 취소선이 있어요. 최종 내역만 남긴 사본을 요청해 주세요.")
+                table["strikes"].add(table["cur"])
+            paragraph = b""
     while stack:
         finish_table()
 

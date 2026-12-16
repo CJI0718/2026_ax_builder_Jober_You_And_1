@@ -26,7 +26,7 @@
 {% if spans %}
 <div class="span-guide">
   <div>
-    <b>여러 줄로 읽은 내역 {{ spans|length }}건 중 {{ matched }}건이 지급·공제·실지급액 검산을 통과했어요.</b>
+    <b>원본 위치를 표시한 내역 {{ spans|length }}건 중 {{ matched }}건이 지급·공제·실지급액 검산을 통과했어요.</b>
     <div>직원별 원본 범위를 대조해 다른 사람의 금액이 섞이지 않았는지 확인하세요.</div>
   </div>
   <a class="btn small ghost" href="{{ url_for('co_check', wp=wp, period=period, topic=request.args.get('topic'), order='name' if source_order else 'source') }}">{{ '이름순 보기' if source_order else '원본순 보기' }}</a>

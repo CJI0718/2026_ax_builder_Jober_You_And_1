@@ -42,7 +42,8 @@ def evidence(path, rec, tables, marks=()):
         entries.append(dict(label=label, value=value, address=address, changed=changed, warning=warning))
 
     # 성명과 사번·부서가 한 칸에 들어 있는 양식이 있어 성명 부분만 쓴다.
-    add("성명", rec.employee.name, _address(rec.row_source))
+    struck = cells.get(positions.get(rec.row_source), {}).get("strike", False)
+    add("성명 · 취소선" if struck else "성명", rec.employee.name, _address(rec.row_source), warning=struck)
     for key, refs in rec.identity_conflicts.items():
         for ref in refs:
             add(key, "직원 정보 대조 필요", _address(ref), warning=True)
@@ -74,6 +75,8 @@ def evidence(path, rec, tables, marks=()):
             add(cell["label"], "원본 표기 확인 필요" if not amount.edit else "원본 표기 확인 후 수정", address,
                 warning=not amount.edit, changed=bool(amount.edit) or pos in marked)
             continue
-        add(cell["label"], cell["v"] or "빈칸", address, changed=pos in marked)
+        struck = cell.get("strike", False)
+        add(cell["label"] + (" · 취소선" if struck else ""), cell["v"] or "빈칸", address,
+            changed=pos in marked, warning=struck)
     return dict(sheet=win["sheet"], entries=entries, row=rec.row_source.row, file=rec.file, span=review.source_span(rec),
                 marked=sum(e["changed"] for e in entries), source=_address(rec.row_source))

@@ -135,6 +135,20 @@ def flag_document(grids, res):
     from collections import defaultdict
     notes = []
     for g in grids:
+        strikes = {cell.ref.cell for cell in g.cells.values() if cell.strike}
+        if strikes:
+            linked = set()
+            for rec in res.records:
+                values = [rec.gross, rec.deduction_total, rec.net, *(a.amount for a in rec.items)]
+                refs = [rec.row_source, *(v.source for v in values if v)]
+                hits = {ref.cell for ref in refs if ref} & strikes
+                if hits:
+                    linked.update(hits)
+                    where = ", ".join(sorted(hits)[:4])
+                    rec.questions.append(f"문서 원본에 취소선이 있어요. {where}의 직원과 금액이 이번 달 지급 대상인지 확인해 주세요.")
+            if strikes - linked:
+                where = ", ".join(sorted(strikes - linked)[:4])
+                notes.append(f"문서 원본에 취소선이 있어요. {where}에서 어느 직원의 어떤 항목을 제외하는지 확인해 주세요.")
         if g.print_layout == "paragraph":
             notes.append("문단으로 작성된 급여대장 — 탭이나 세로줄로 구분한 직원별 항목 순서를 대조해 주세요.")
         if g.print_layout in ("mixed", "nested"):

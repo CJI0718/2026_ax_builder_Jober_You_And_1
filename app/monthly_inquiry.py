@@ -6,7 +6,7 @@ import re
 from jober_payroll import review
 from jober_payroll.schema import Status
 
-_OFFICE = {"total_row", "scale", "fraction", "ocr_scan", "color_mark", "hidden_col", "slip_scope", "pdf_page", "paragraph", "mixed_doc"}
+_OFFICE = {"total_row", "scale", "fraction", "ocr_scan", "color_mark", "hidden_col", "slip_scope", "pdf_page", "paragraph", "mixed_doc", "doc_strike"}
 _SPANS = {"slip_scope", "block_layout", "pdf_page", "paragraph", "mixed_doc"}
 _GROUP = dict.fromkeys(("pay_sum", "ded_sum", "net", "total_row", "no_gross"), "sum")
 _TOPICS = {
@@ -16,6 +16,7 @@ _TOPICS = {
     "paragraph": ("문단별 항목 순서", "탭이나 세로줄로 구분한 급여 항목의 순서가 맞는지 확인해 주세요."),
     "mixed_doc": ("표와 문단의 직원 범위", "아래 위치의 성명과 지급·공제 항목이 맞는지 대조해 주세요."),
     "doc_incomplete": ("일부 표에 합계 누락", "지급총액과 공제총액, 실지급액이 빠지지 않은 원본을 부탁드립니다."),
+    "doc_strike": ("취소선이 있는 칸", "표시한 직원이나 금액을 이번 달 급여에서 제외하는지 확인해 주세요."),
     "ocr_scan": ("스캔 원본 요청", "직원 수와 금액을 확인할 수 있도록 글자를 선택할 수 있는 PDF나 원본 급여대장을 부탁드립니다."),
     "block_layout": ("여러 줄에 걸친 급여", "직원별로 지급·공제 항목이 아래 행에 모두 포함되었는지 확인해 주세요."),
     "pending_adjustment": ("정산 대기 금액", "표에 남은 정산 금액의 대상 직원과 귀속월을 확인하고 수정본을 부탁드립니다."),
@@ -78,6 +79,9 @@ def _detail(rec, code, label, q):
         return "급여대장", "", f"{page[1]}쪽" if page else ", ".join(re.findall(r"\d+쪽", q))
     if code == "doc_incomplete":
         return "급여대장", "", ", ".join(re.findall(r"표\d+(?: 안쪽)?", q))
+    if code == "doc_strike":
+        where = re.findall(r"표\d+(?: 안쪽)? \d+행 \d+열", q)
+        return title, "", ", ".join(where) or src
     if code == "pending_adjustment":
         where = re.search(r"(\d+행(?:, \d+행)*)에 정산 대기", q)
         return "급여대장", "", where[1] if where else ""
@@ -148,7 +152,7 @@ def topics(records, skip):
                 fact = ""
             key = (origin, who, fact, loc)
             entry = group["entries"].setdefault(key, dict(who=who, fact=fact, loc=loc, origin=origin, rid=rec.record_id))
-            if code in _SPANS and review.source_span(rec):
+            if (code in _SPANS or code == "doc_strike") and review.source_span(rec):
                 entry["multirow"] = True
             if code in review.HEADER_ASK:
                 ids = group.setdefault("affected", {}).setdefault(key, set())
