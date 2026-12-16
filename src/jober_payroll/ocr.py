@@ -82,7 +82,9 @@ def _prepare(image_path: str, angle: float | None = None, *, low_resolution=Fals
         im = im.rotate(angle, resample=Image.BICUBIC, expand=True, fillcolor="white")
     scale = 1.0
     if im.width < MIN_WIDTH:
-        width = 2700 if low_resolution else TARGET_WIDTH
+        width = TARGET_WIDTH
+        if low_resolution:
+            width = 3600 if im.width < 1100 and im.width >= im.height else 2700
         scale = width / im.width
         im = im.resize((width, int(im.height * scale)), Image.LANCZOS)
     fd, tmp = tempfile.mkstemp(suffix=".png")

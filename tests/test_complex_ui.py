@@ -93,3 +93,14 @@ def test_paragraphs_require_individual_review(company, tmp_path):
     assert c.post(url, data=buf).status_code == 302
     assert run.STATE["index"][rec.record_id][1].status == Status.CONFIRMED
     assert all(run.STATE["index"][r.record_id][1].status == Status.REVIEW for r in records if r != rec)
+
+
+def test_unread_scan_asks_for_clear_original(company, monkeypatch):
+    from jober_payroll.grid import Grid, Cell
+    from jober_payroll.schema import SourceRef
+    run, *_ = company
+    frame = Grid("시험.png", "p1", kind="ocr")
+    monkeypatch.setattr(review, "_grids", lambda _: [frame])
+    assert "선명한 원본" in run._ocr_issue("시험.png")
+    frame.cells[1, 1] = Cell("OCR 불가: 테스트", SourceRef(frame.file, page=1, row=1, col=1))
+    assert "이 서버" in run._ocr_issue("시험.png")

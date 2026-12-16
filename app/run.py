@@ -256,12 +256,16 @@ def upload_ai_notice():
     return ""
 
 
-def _ocr_blocked(path):
-    """스캔본 글자 인식이 막혔는지. 깨진 파일(열 수 없는 PDF 등)이면 화면이 멈추지 않게 False."""
+def _ocr_issue(path):
+    """OCR 실행 불가와 실행 후 직원 표를 찾지 못한 경우를 구분한다."""
     try:
-        return any(str(c.value).startswith("OCR 불가") for g in RV._grids(path) for c in g.cells.values())
+        scans = [g for g in RV._grids(path) if g.kind == "ocr"]
+        if any(str(c.value).startswith("OCR 불가") for g in scans for c in g.cells.values()):
+            return "스캔본·사진은 이 서버에서 읽을 수 없어요. 글자를 선택할 수 있는 PDF나 원본 급여대장을 요청해 주세요."
+        if scans:
+            return "스캔에서 직원 표를 찾지 못했어요. 글자를 선택할 수 있는 PDF나 항목명과 금액이 선명한 원본을 요청해 주세요."
     except Exception:
-        return False
+        return None
 
 
 def _unread():
@@ -297,8 +301,8 @@ def _unread():
             why = "문단마다 항목의 수나 순서가 달라요. 탭이나 세로줄을 확인하거나 칸이 나뉜 표를 요청해 주세요."
         elif any("파일 열기 실패" in err for err in res.errors):
             why = "파일을 열지 못했어요. 실제 형식과 확장자, 암호 설정이나 파일 손상 여부를 확인해 주세요."
-        elif _ocr_blocked(STATE["paths"][k]):
-            why = "스캔본·사진은 이 서버에서 읽을 수 없어요 (글자 인식은 Windows에서만 돼요)"
+        elif issue := _ocr_issue(STATE["paths"][k]):
+            why = issue
         else:
             why = "직원 표를 찾지 못했어요" + ("" if "LLM 보조" in log else " (AI 보조가 꺼져 있어요)")
         out.append((res.file, why))

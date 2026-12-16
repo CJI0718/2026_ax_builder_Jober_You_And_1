@@ -160,3 +160,56 @@ def test_only_a_single_low_resolution_full_page_scan_uses_its_native_grid():
     assert _scan_resolution(page) is None
     images[:] = [dict(scan, width=1755, height=1240)]
     assert _scan_resolution(page) is None
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_scan_retry_uses_one_whole_page_only(tmp_path, monkeypatch, complete):
+    from jober_payroll import grid
+    from jober_payroll.schema import SourceRef
+    import pymupdf
+    path = tmp_path/"재판독.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.save(path)
+    attempts = []
+
+    def simulated(name, page, image, **kwargs):
+        g = grid.Grid(name, "p1", ncols=7, nrows=2, kind="ocr")
+        first = not attempts
+        labels = ("누락" if first else "성명", "생년월일", "기본급", "소득세", "지급총액", "공제총액",
+                  "실지급액" if complete or first else "불명")
+        for c, label in enumerate(labels, 1):
+            g.cells[1, c] = grid.Cell(label, SourceRef(name, page=1, row=1, col=c))
+        g.cells[2, 3] = grid.Cell("10" if first else "20", SourceRef(name, page=1, row=2, col=3))
+        attempts.append(g)
+        return g
+
+    monkeypatch.setattr(grid, "ocr_grid", simulated)
+    actual = grid._scanned_page(path, path.name, 1)
+    assert len(attempts) == 2
+    assert actual is attempts[int(complete)]
+    assert actual.get(2, 3) == ("20" if complete else "10")
+
+
+@pytest.mark.parametrize("ext", ["tiff", "tif"])
+def test_partial_tiff_cannot_accept_only_first_scan(tmp_path, monkeypatch, ext):
+    from jober_payroll import grid
+    from PIL import Image
+    from jober_payroll.formats import load_docx
+    original, _, _ = read(tmp_path, "docx", "flat")
+    frame = load_docx(original)[0]
+    frame.kind, frame.sheet = "ocr", "p1"
+    from dataclasses import replace
+    for pos, cell in list(frame.cells.items()):
+        frame.cells[pos] = replace(cell, ref=replace(cell.ref, sheet="", page=1))
+    path = tmp_path/("두쪽."+ext)
+    Image.new("RGB", (100, 100), "black").save(path, save_all=True,
+                                              append_images=[Image.new("RGB", (100, 100), "white")])
+    monkeypatch.setattr(grid, "ocr_grid", lambda name, p, image: frame if p == 1 else grid.Grid(name, "p2", kind="ocr"))
+    result = pipeline.process_file(str(path), ai_provider="off")
+    pipeline.finish([result])
+    assert result.records
+    for rec in result.records:
+        assert rec.status == Status.REVIEW
+        assert {"pdf_incomplete", "ocr_scan"} <= {review.classify(q).code for q in rec.questions}
+        assert any("p2에 빠진" in q for q in rec.questions)

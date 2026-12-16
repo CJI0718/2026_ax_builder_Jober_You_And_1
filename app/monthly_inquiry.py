@@ -14,6 +14,7 @@ _TOPICS = {
     "pdf_page": ("PDF 쪽별 항목 대조", "각 쪽의 직원명과 지급·공제 열이 맞는지 확인해 주세요."),
     "pdf_incomplete": ("읽지 못한 쪽", "모든 직원이 포함되도록 각 쪽에 항목명이 표시된 파일을 부탁드립니다."),
     "paragraph": ("문단별 항목 순서", "탭이나 세로줄로 구분한 급여 항목의 순서가 맞는지 확인해 주세요."),
+    "ocr_scan": ("스캔 원본 요청", "직원 수와 금액을 확인할 수 있도록 글자를 선택할 수 있는 PDF나 원본 급여대장을 부탁드립니다."),
     "block_layout": ("여러 줄에 걸친 급여", "직원별로 지급·공제 항목이 아래 행에 모두 포함되었는지 확인해 주세요."),
     "pending_adjustment": ("정산 대기 금액", "표에 남은 정산 금액의 대상 직원과 귀속월을 확인하고 수정본을 부탁드립니다."),
     "partial_block": ("누락된 급여 항목", "지급·공제 항목과 총액이 직원별로 한 줄에 표시된 자료를 부탁드립니다."),
@@ -35,7 +36,7 @@ _TOPICS = {
     "block_month": ("귀속월 확인", "이번 달 급여인지 소급분인지 알려 주세요."),
     "masked_name": ("직원 이름 확인", "성명을 확인할 수 있는 원본을 부탁드립니다."),
 }
-_ORIGINAL = {"scale", "fraction", "ocr_scan", "no_formula_result", "unread_pdf", "unread_sheet", "unit_conflict"}
+_ORIGINAL = {"scale", "fraction", "no_formula_result", "unread_pdf", "unread_sheet", "unit_conflict"}
 
 
 def office_question(rec, q):
@@ -64,6 +65,10 @@ def _detail(rec, code, label, q):
         return ("표 합계", m[2] if m else label, m[1] if m else _loc(rec.row_source))
     title = rec.employee.name or "성명 확인"
     src = _loc(rec.row_source)
+    if code == "ocr_scan":
+        # 불확실한 OCR 이름을 사무소에 그대로 전달하지 않는다.
+        page = rec.row_source.page if rec.row_source else None
+        return "급여대장", "", f"{page}쪽" if page else ""
     if code in _SPANS and (span := review.source_span(rec)):
         return title, "", span
     if code == "pdf_incomplete":

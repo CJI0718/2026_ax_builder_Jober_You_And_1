@@ -87,24 +87,29 @@ def carry_header(prev, g):
 
 def flag_pages(grids, res):
     """끝 쪽이 해석되지 않은 상황에서 일부 직원만 정상으로 보이지 않게 한다."""
-    if not res.records or len(grids) < 2:
+    if not res.records:
         return
-    covered = {r.row_source.page for r in res.records if r.row_source and r.row_source.page}
-    if {g.kind for g in grids} >= {"ocr", "pdf"}:
-        note = "글자 표와 스캔본(OCR)이 섞여 있어요. 각 쪽에서 읽은 직원 수와 중복 여부를 대조해 주세요."
-        res.skipped.append(note)
+    kinds = {g.kind for g in grids}
+    if "ocr" in kinds:
+        note = "스캔본(OCR)의 직원 수와 이름, 지급·공제 금액을 원본과 대조해 주세요."
+        if "pdf" in kinds:
+            note = "글자 표와 스캔본(OCR)이 섞여 있어요. 각 쪽에서 읽은 직원 수와 중복 여부를 대조해 주세요."
+            res.skipped.append(note)
         for rec in res.records:
             if not any("스캔본(OCR)" in q for q in rec.questions):
                 rec.questions.append(note)
+    if len(grids) < 2:
+        return
+    covered = {r.row_source.page for r in res.records if r.row_source and r.row_source.page}
     for g in grids:
         if g.print_layout == "continued":
             note = f"PDF 다음 쪽에 항목명이 없어요. {g.sheet}의 지급·공제 열 순서를 앞쪽과 대조해 주세요."
         elif (g.kind in ("pdf", "ocr") and re.fullmatch(r"p\d+", g.sheet)
               and int(g.sheet[1:]) not in covered and (
-                  g.print_layout or (g.kind == "ocr" and g.cells) or any(len(g.row_values(r)) >= 6 and sum(
+                  g.print_layout or (g.kind == "ocr" and (g.cells or res.kind in ("tif", "tiff"))) or any(len(g.row_values(r)) >= 6 and sum(
                       parse_amount(v).value is not None for _, v in g.row_values(r)) >= 5
                       for r in range(1, g.nrows+1)))):
-            note = f"PDF에 읽지 못한 급여표 후보가 있어요. {g.sheet}에 빠진 직원이 있는지 확인해 주세요."
+            note = f"{res.kind.upper()}에 읽지 못한 급여표 후보가 있어요. {g.sheet}에 빠진 직원이 있는지 확인해 주세요."
         else:
             continue
         res.skipped.append(note)

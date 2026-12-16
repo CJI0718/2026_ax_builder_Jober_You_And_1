@@ -320,8 +320,24 @@ def _scan_resolution(page):
         return
     x = image["width"] * 72 / rect.width
     y = image["height"] * 72 / rect.height
-    if 70 <= x <= 120.5 and abs(x-y) <= 1 and image["width"] < 2200:
+    if 70 <= x < 140 and abs(x-y) <= 1 and image["width"] < 2200:
         return round((x+y) / 2)
+
+
+def _scan_header(g):
+    """첫 판독에 성명이 빠진 금액표인지, 대체 판독에서 직원 표 전체를 찾았는지 구별한다."""
+    from . import headers as H
+    missing = False
+    for r in range(1, min(20, g.nrows)+1):
+        fields = [H.lookup(v) for _, v in g.row_values(r)]
+        roles = {f[0] for f in fields if f}
+        if (H.ID, "성명") in fields:
+            complete = ({H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET} <= roles
+                        and (H.ID, "생년월일") in fields and fields.count((H.ID, "성명")) == 1)
+            return "complete" if complete and r < g.nrows else "other"
+        if H.PAY in roles and H.DED in roles and roles.intersection({H.NET, H.GROSS, H.DEDTOT}):
+            missing = True
+    return "missing" if missing else "other"
 
 
 def _scanned_page(path, fname, pno, dpi=300):
@@ -333,9 +349,16 @@ def _scanned_page(path, fname, pno, dpi=300):
             page = d[pno - 1]
             native = _scan_resolution(page)
             page.get_pixmap(dpi=native or dpi).save(tmp)
-        result = ocr_grid(fname, pno, tmp, low_resolution=bool(native))
-        if native:
-            result.notes.append(f"낮은 해상도({native}dpi)의 스캔본을 확대했어요. 원본의 이름과 숫자를 확인해 주세요.")
+            result = ocr_grid(fname, pno, tmp, low_resolution=bool(native))
+            if native:
+                result.notes.append(f"낮은 해상도({native}dpi)의 스캔본을 확대했어요. 원본의 이름과 숫자를 확인해 주세요.")
+            elif dpi > 150 and _scan_header(result) == "missing":
+                # 추정한 성명 열을 끼워 넣거나 두 판독의 값을 섞지 않는다.
+                page.get_pixmap(dpi=150).save(tmp)
+                retry = ocr_grid(fname, pno, tmp)
+                if _scan_header(retry) == "complete":
+                    result = retry
+                    result.notes.append("첫 판독에서 성명 열이 빠져 다른 해상도로 한 쪽 전체를 다시 읽었어요. 직원 수를 대조해 주세요.")
         return result
     finally:
         os.remove(tmp)
