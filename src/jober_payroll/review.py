@@ -94,6 +94,10 @@ KINDS = [
          "직원 수와 항목을 확인하고, 각 쪽에 제목과 항목이 모두 있는 급여대장을 요청해 주세요."),
     Kind("paragraph", r"문단으로 작성된 급여대장", OWNER_STAFF, "ack", "문단별 항목 순서 확인",
          "빈 문단을 제외한 순서로 표시했어요. 직원 한 명의 원본 문단과 각 항목 순서를 대조해 주세요."),
+    Kind("mixed_doc", r"급여표의 바깥 틀이나 문단", OWNER_STAFF, "ack", "표와 문단의 직원 범위",
+         "표 안의 표 또는 문단으로 이어진 급여표입니다. 원본의 직원과 항목 순서를 한 명씩 대조해 주세요."),
+    Kind("doc_incomplete", r"문서의 일부 급여표에 합계", OWNER_OFFICE, "none", "일부 표에 합계 누락",
+         "지급총액, 공제총액, 실지급액이 모두 표시된 대장을 요청해 주세요."),
     Kind("pending_adjustment", r"정산 대기 금액이 있어요", OWNER_OFFICE, "none", "정산 대기 금액",
          "대상 직원과 귀속월이 확인되면 정산 결과를 반영한 급여대장으로 교체해 주세요."),
     Kind("partial_block", r"여러 줄 급여대장에서 일부 줄만 읽었어요", OWNER_OFFICE, "none", "누락된 급여 항목",
@@ -194,6 +198,7 @@ INDIVIDUAL_ACK = {
     "slip_scope": "직원마다 명세서의 시작과 끝이 달라요. 원본 범위를 한 명씩 확인해 주세요.",
     "pdf_page": "PDF의 쪽마다 직원과 항목 위치가 다를 수 있어요. 원본과 한 명씩 대조해 주세요.",
     "paragraph": "직원마다 문단의 칸이 다를 수 있어요. 한 명씩 항목 순서를 확인해 주세요.",
+    "mixed_doc": "원본 표와 문단에서 직원별로 각 칸을 확인해 주세요.",
     "ocr_scan": "스캔본은 직원마다 잘못 읽은 칸이 다를 수 있어요. 이름과 금액을 한 명씩 대조해 주세요.",
 }
 # 금액은 맞지만 법정 기재사항 5(계산방법·시간 수)만 원본에 없어 보류한 사유. 사장님이 '그냥 보내기'로 닫을 수 있다
@@ -904,15 +909,18 @@ def _attendance_row(grids, rec, positions):
 
 
 def _table_cell(ref):
-    match = re.fullmatch(r"(표\d+) (\d+)행 \d+열", ref.cell or "") if ref else None
+    match = re.fullmatch(r"(표\d+(?: 안쪽)?) (\d+)행 \d+열", ref.cell or "") if ref else None
     return (match[1], int(match[2])) if match else None
 
 
 def source_span(rec):
     """여러 줄인 경우 실제 파일의 표 또는 쪽 안에서만 범위를 표시한다."""
     ref = rec.row_source
-    if ref and ref.row and (ref.cell or "").startswith("문단 "):
-        return f"문단 {ref.row}행"
+    if ref and (pos := re.match(r"문단 \d+행", ref.cell or "")):
+        return pos[0]
+    if ref and (pos := _table_cell(ref)) and ("안쪽" in pos[0] or any(
+            "급여표의 바깥 틀이나 문단" in q for q in rec.questions)):
+        return f"{pos[0]} {pos[1]}행"
     if not ref or not ref.row or not (
             rec.layout in ("연속 명세서", "다단 급여대장", "한 칸 여러 금액", "세로 명세", "번호가 있는 직원 블록")
             or (rec.layout == "카드형" and ref.page) or rec.layout.startswith("LLM배치")):
@@ -1073,8 +1081,8 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
             pos = _table_cell(ref)
             if pos:
                 row["location"] = f"{pos[0]} {pos[1]}행"
-            elif grid.print_layout == "paragraph":
-                row["location"] = f"문단 {r}행"
+            elif ref and (pos := re.match(r"문단 \d+행", ref.cell or "")):
+                row["location"] = pos[0]
             elif ref and ref.page:
                 row["location"] = f"{ref.page}쪽 {ref.row}행"
         out_rows.append(row)

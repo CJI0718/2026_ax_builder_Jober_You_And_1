@@ -31,6 +31,9 @@ class Unreadable(ValueError):
     pass
 
 
+_NESTED_ERROR = "겹친 표의 직원 범위를 구별하기 어려워요. 바깥 틀을 빼고 직원별 급여표만 저장해 주세요."
+
+
 # ───────────────────────── 공통: 문단·표 목록 → 격자
 
 class _Builder:
@@ -39,6 +42,7 @@ class _Builder:
         self.r = 0
         self.tables = 0
         self.lines = {}
+        self.paragraphs = {}
 
     def para(self, text):
         raw = text or ""
@@ -46,17 +50,20 @@ class _Builder:
         if not text:
             return
         self.r += 1
+        self.paragraphs[self.r] = len(self.paragraphs) + 1
         if any(sep in raw for sep in ("\t", "|", "｜")):
             self.lines[self.r] = raw
-        self.g.cells[(self.r, 1)] = Cell(text, SourceRef(self.g.file, sheet=self.g.sheet, cell=f"문단 {self.r}행",
+        self.g.cells[(self.r, 1)] = Cell(text, SourceRef(self.g.file, sheet=self.g.sheet, cell=f"문단 {self.paragraphs[self.r]}행",
                                                          row=self.r, col=1, raw_text=text))
 
-    def table(self, cells):
+    def table(self, cells, *, nested=False):
         """cells: {(행0, 열0): 글자} — 0부터 시작. 빈 칸은 빠져도 된다."""
         if not cells:
             return
         self.tables += 1
-        t = self.tables
+        t = f"표{self.tables}" + (" 안쪽" if nested else "")
+        if nested:
+            self.g.print_layout = "nested"
         if self.r:
             self.r += 1                     # 표 앞 빈 줄
         base = self.r
@@ -65,19 +72,19 @@ class _Builder:
             if not v:
                 continue
             r, c = base + rr + 1, cc + 1
-            self.g.cells[(r, c)] = Cell(v, SourceRef(self.g.file, sheet=self.g.sheet, cell=f"표{t} {rr + 1}행 {cc + 1}열",
+            self.g.cells[(r, c)] = Cell(v, SourceRef(self.g.file, sheet=self.g.sheet, cell=f"{t} {rr + 1}행 {cc + 1}열",
                                                      row=r, col=c, raw_text=v))
         self.r = base + max(rr for rr, _ in cells) + 1
 
     def done(self):
         self.g.nrows = self.r
         self.g.ncols = max((c for _, c in self.g.cells), default=0)
-        if not self.tables and self.lines:
+        if self.lines:
             self._read_delimited()
         return self.g
 
     def _read_delimited(self):
-        """표 개체가 없는 문서만. 문단 안의 값 순서와 모든 행의 칸 수가 일치해야 한다."""
+        """표와 섞여도 구분자가 있는 문단끼리만 읽는다. 순서와 모든 행의 칸 수를 대조한다."""
         from . import headers as H
         from .extract import _is_name, _norm_birth
         from .normalize import parse_amount, valid_birth
@@ -100,6 +107,10 @@ class _Builder:
             rows = {top: heading}
             data = 0
             for r in range(top + 1, self.r + 1):
+                if r not in self.paragraphs:
+                    if any(j > r and max(v.count(s) for s in ("\t", "|", "｜")) >= 6 for j, v in self.lines.items()):
+                        raise Unreadable("문단형 급여표 사이에 다른 표가 있어요. 표별로 나누어 주세요.")
+                    break
                 line = self.lines.get(r, self.g.get(r, 1))
                 values = [v.strip() for v in line.split(delim)]
                 if r == self.r and pending_note(list(enumerate(values, 1))):
@@ -112,18 +123,18 @@ class _Builder:
                         or not valid_birth(_norm_birth(values[birth]) or "")
                         or any(parse_amount(v, dash_is_zero=True).value is None
                                for c, v in enumerate(values) if c not in (name, birth))):
-                    raise Unreadable(f"문단 {r}행에서 직원과 금액의 순서를 확인하기 어려워요. 칸이 나뉜 표를 요청해 주세요.")
+                    raise Unreadable(f"문단 {self.paragraphs[r]}행에서 직원과 금액의 순서를 확인하기 어려워요. 칸이 나뉜 표를 요청해 주세요.")
                 rows[r] = values
                 data += 1
             if not data:
-                return
+                raise Unreadable("문단의 항목명 다음에 직원별 금액이 없어요.")
             for r, values in rows.items():
                 for c, v in enumerate(values, 1):
                     ref = SourceRef(self.g.file, sheet=self.g.sheet, row=r, col=c, raw_text=v,
-                                    cell=f"문단 {r}행 {c}열")
+                                    cell=f"문단 {self.paragraphs[r]}행 {c}열")
                     self.g.cells[r, c] = Cell(v, ref)
-            self.g.ncols = len(heading)
-            self.g.print_layout = "paragraph"
+            self.g.ncols = max(self.g.ncols, len(heading))
+            self.g.print_layout = "mixed" if self.tables else "paragraph"
             return
 
 
@@ -166,6 +177,12 @@ def load_docx(path):
             b.para(Paragraph(el, doc).text)
         elif tag == "tbl":
             tbl = Table(el, doc)
+            nested = list(el.iterdescendants(el.tag))
+            if nested:
+                if (len(nested) != 1 or len(tbl.rows) != 1 or len(tbl.rows[0].cells) != 1
+                        or tbl.cell(0, 0).text.strip()):
+                    raise Unreadable(_NESTED_ERROR)
+                tbl = Table(nested[0], doc)
             cells, seen = {}, set()
             for ri, row in enumerate(tbl.rows):
                 for ci, cell in enumerate(row.cells, start=getattr(row, "grid_cols_before", 0)):
@@ -174,7 +191,7 @@ def load_docx(path):
                         continue
                     seen.add(cell._tc)
                     cells[(ri, ci)] = cell.text
-            b.table(cells)
+            b.table(cells, nested=bool(nested))
     for s in doc.sections:                           # 머리말에 회사명이 있는 양식
         for p in s.header.paragraphs:
             b.para(p.text)
@@ -223,7 +240,14 @@ def _hwpx_para(p, b):
     b.para("".join(own))
     for tbl in p.iter(_HP + "tbl"):
         if any(a.tag == _HP + "tbl" for a in tbl.iterancestors()):
-            continue                                  # 표 안의 표는 바깥 표 칸 글자로만
+            continue
+        nested = list(tbl.iterdescendants(_HP + "tbl"))
+        if nested:
+            if (len(nested) != 1 or tbl.get("rowCnt") != "1" or tbl.get("colCnt") != "1"
+                    or any(_hwpx_text(t).strip() for t in tbl.iter(_HP + "t")
+                           if next(t.iterancestors(_HP + "tbl")) is tbl)):
+                raise Unreadable(_NESTED_ERROR)
+            tbl = nested[0]
         cells = {}
         for tc in tbl.iter(_HP + "tc"):
             if next((a for a in tc.iterancestors(_HP + "tbl")), None) is not tbl:
@@ -234,7 +258,7 @@ def _hwpx_para(p, b):
             sub = tc.find(_HP + "subList")
             cells[(int(addr.get("rowAddr")), int(addr.get("colAddr")))] = " ".join(
                 _hwpx_text(pp) for pp in (sub.iterchildren(_HP + "p") if sub is not None else []))
-        b.table(cells)
+        b.table(cells, nested=bool(nested))
 
 
 # ───────────────────────── .hwp (한글 5.0 바이너리)
@@ -310,13 +334,28 @@ def _cell_addr(payload, nrows, ncols):
 
 
 def _hwp_section(data, b):
-    table = None                                     # {'level','nrows','ncols','cells','cur'}
+    stack = []
+
+    def finish_table():
+        table = stack.pop()
+        if stack:
+            stack[-1]["inner"] = table["cells"]
+        elif "inner" in table:
+            if any(v.strip() for v in table["cells"].values()):
+                raise Unreadable(_NESTED_ERROR)
+            b.table(table["inner"], nested=True)
+        else:
+            b.table(table["cells"])
+
     for tag, level, payload in _records(data):
-        if table is not None and level < table["level"]:
-            b.table(table["cells"]); table = None
-        if tag == _T_TABLE and table is None:
+        while stack and level < stack[-1]["level"]:
+            finish_table()
+        table = stack[-1] if stack else None
+        if tag == _T_TABLE:
+            if table and (len(stack) > 1 or "inner" in table or table["nrows"] != 1 or table["ncols"] != 1):
+                raise Unreadable(_NESTED_ERROR)
             nrows, ncols = struct.unpack_from("<HH", payload, 4) if len(payload) >= 8 else (0, 0)
-            table = {"level": level, "nrows": nrows, "ncols": ncols, "cells": {}, "cur": None}
+            stack.append({"level": level, "nrows": nrows, "ncols": ncols, "cells": {}, "cur": None})
         elif tag == _T_LIST_HEADER and table is not None and level == table["level"]:
             addr = _cell_addr(payload, table["nrows"], table["ncols"])
             table["cur"] = addr
@@ -330,8 +369,8 @@ def _hwp_section(data, b):
                     table["cells"][table["cur"]] = (prev + " " + t).strip()
             elif table is None:
                 b.para(t)
-    if table is not None:
-        b.table(table["cells"])
+    while stack:
+        finish_table()
 
 
 # ───────────────────────── 사진·스캔 (OCR)

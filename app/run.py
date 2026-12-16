@@ -299,6 +299,8 @@ def _unread():
             why = "보호된 문서라 읽을 수 없어요. 작성처에 열람 가능한 급여대장을 요청해 주세요."
         elif any(err.startswith("파일 열기 실패: 문단") for err in res.errors):
             why = "문단마다 항목의 수나 순서가 달라요. 탭이나 세로줄을 확인하거나 칸이 나뉜 표를 요청해 주세요."
+        elif any(err.startswith("파일 열기 실패: 겹친 표") for err in res.errors):
+            why = "겹친 표의 직원 범위를 구별하기 어려워요. 바깥 틀을 빼고 급여표만 저장해 주세요."
         elif any("파일 열기 실패" in err for err in res.errors):
             why = "파일을 열지 못했어요. 실제 형식과 확장자, 암호 설정이나 파일 손상 여부를 확인해 주세요."
         elif issue := _ocr_issue(STATE["paths"][k]):

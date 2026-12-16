@@ -315,7 +315,7 @@
     {% endif %}
     {% if k.form == 'ack' %}
       <form action="{{ url_for('review_act', rid=rec.record_id) }}" method="post" class="mini"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="op" value="ack"><input type="hidden" name="code" value="{{ k.code }}">
-        <input name="reason" aria-label="{{ k.label }} 확인 근거" placeholder="{{ '확인 근거 (예: 원본 성명과 지급·공제 대조)' if k.code in ('slip_scope', 'block_layout', 'pdf_page', 'paragraph', 'ocr_scan') else '확인 근거 (필수, 예: 사무소 회신 — 환급 맞음)' }}" size="34" required>
+        <input name="reason" aria-label="{{ k.label }} 확인 근거" placeholder="{{ '확인 근거 (예: 원본 성명과 지급·공제 대조)' if k.code in ('slip_scope', 'block_layout', 'pdf_page', 'paragraph', 'ocr_scan', 'mixed_doc') else '확인 근거 (필수, 예: 사무소 회신 — 환급 맞음)' }}" size="34" required>
         <input type="hidden" name="question" value="{{ q }}">
         {% if k.code not in individual_ack %}<label class="small"><input type="checkbox" name="scope" value="file"> 이 파일의 같은 사유 모두</label>{% endif %}
         <button class="btn small">확인 처리</button></form>

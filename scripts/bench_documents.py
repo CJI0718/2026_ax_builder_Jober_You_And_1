@@ -40,6 +40,10 @@ class Document:
         n, r, c = self.refs[i][key]
         if self.kind == "paragraph":
             return f"문단 {r+1}행 {c}열"
+        if self.kind == "pipe" and n == 2:
+            return f"문단 {r+1}행 {c}열"
+        if self.kind == "nested" and n == 2:
+            return f"표2 안쪽 {r}행 {c}열"
         # 줄바꿈 제목은 위·가운데(짧은 제목)·아래의 물리적인 글자 줄 3개다.
         return (n, r + 1 + 2*(self.kind == "wrapped"), c) if pdf else f"표{n} {r}행 {c}열"
 

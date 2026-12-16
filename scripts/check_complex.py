@@ -56,7 +56,8 @@ def rehearse(browser, base, run, mobile, sample, shots):
     page.get_by_text("원본순 보기").click()
     for i, r in enumerate(people):
         assert source_span(r) in rows.nth(i).inner_text()
-    who = people[1]
+    selected = len(people)-1 if sample.kind.endswith(("-nested", "-pipe")) else 1
+    who = people[selected]
     page.locator("#check-find").fill(who.employee.name)
     assert page.locator(".check-row:visible").count() == 1
     page.locator(".span-ref:visible").click()
@@ -82,7 +83,7 @@ def rehearse(browser, base, run, mobile, sample, shots):
         card.locator("summary").first.click()
         assert card.locator("a.source-item").count() == len(people)
         capture("expanded")
-        card.locator("a.source-item").nth(1).click()
+        card.locator("a.source-item").nth(selected).click()
         source = page.locator(".msource").inner_text()
         assert who.employee.name in source and source_span(who) in source
         assert all(r.employee.name not in source for r in people if r != who)
@@ -93,7 +94,7 @@ def rehearse(browser, base, run, mobile, sample, shots):
         assert "/m/office/" in page.url
         capture("draft")
     form = desk.locator("form:has(input[name=op][value=ack])").first
-    if sample.kind in ("pdf-cards", "slips") or sample.kind.endswith("-paragraph"):
+    if sample.kind in ("pdf-cards", "slips") or sample.kind.endswith(("-paragraph", "-pipe", "-nested")):
         assert not form.locator("input[name=scope]").count()
     form.locator("input[name=reason]").fill("원본의 직원별 지급·공제 범위 확인")
     if shots:
@@ -118,12 +119,12 @@ def rehearse(browser, base, run, mobile, sample, shots):
 def main():
     cli = ArgumentParser()
     cli.add_argument("--channel", choices=["chrome", "msedge"], default="chrome")
-    cli.add_argument("--kind", choices=["slips", "pages", "paragraph"], default="slips")
+    cli.add_argument("--kind", choices=["slips", "pages", "paragraph", "nested", "pipe"], default="slips")
     cli.add_argument("--format", choices=["xlsx", "pdf", "docx", "hwp", "hwpx"], default="xlsx")
     cli.add_argument("--shots", type=Path)
     args = cli.parse_args()
-    if args.kind == "paragraph" and args.format not in ("docx", "hwp", "hwpx"):
-        cli.error("문단형은 docx, hwp, hwpx를 지정해 주세요.")
+    if args.kind in ("paragraph", "nested", "pipe") and args.format not in ("docx", "hwp", "hwpx"):
+        cli.error("문단형과 혼합 문서는 docx, hwp, hwpx를 지정해 주세요.")
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -143,23 +144,27 @@ def main():
             kind = "cards" if args.kind == "slips" else "stacked"
             example = D.compose(17011, 0, kind)
             path = Path(tmp) / f"paper-17011-0000-{kind}-normal.{args.format}"
-            if args.kind == "paragraph":
+            if args.kind in ("nested", "pipe"):
+                from scripts import bench_mixed_documents as M
+                kind = args.kind
+                example = M.sample(17011, 0, kind)
+                path = Path(tmp) / f"paper-17011-0000-{kind}-normal.{args.format}"
+                M.create(path.with_suffix(".html") if args.format == "hwp" else path, example, kind)
+            elif args.kind == "paragraph":
                 from scripts import bench_paragraphs as P
                 kind = "paragraph"
                 example, lines = P.sample(17011, 0, "tabs", "normal")
                 path = Path(tmp) / f"paper-17011-0000-tabs-normal.{args.format}"
                 P.create(path.with_suffix(".txt") if args.format == "hwp" else path, lines)
-                if args.format == "hwp":
-                    import subprocess
-                    subprocess.run(["powershell", "-NoProfile", "-File", str(ROOT / "scripts" / "bench_hwp.ps1"),
-                                    "-Folder", tmp, "-Text"], check=True, timeout=90)
             elif args.format == "hwp":
-                import subprocess
                 D.html(path.with_suffix(".html"), example)
-                subprocess.run(["powershell", "-NoProfile", "-File", str(ROOT / "scripts" / "bench_hwp.ps1"),
-                                "-Folder", tmp], check=True, timeout=90)
             else:
                 {"docx": D.word, "pdf": D.pdf, "hwpx": D.hwpx}[args.format](path, example)
+            if args.format == "hwp":
+                import subprocess
+                flags = ["-Text"] if args.kind == "paragraph" else []
+                subprocess.run(["powershell", "-NoProfile", "-File", str(ROOT / "scripts" / "bench_hwp.ps1"),
+                                "-Folder", tmp, *flags], check=True, timeout=90)
             sample = SimpleNamespace(kind=f"{args.format}-{kind}", data=example.data, path=path)
             assert D.grade(path, example, args.format)["all_sources"]
         with make_server("127.0.0.1", 0, run.app) as http:

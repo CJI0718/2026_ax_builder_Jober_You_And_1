@@ -55,9 +55,9 @@ def process_file(path: str, store=None, *, patterns=True, ai_provider=None, cach
         from .formula_links import check_formula_links
         grids = _grids(path)
         check_pending(res, grids)
-        if res.kind in ("docx", "hwp", "hwpx") and any(g.print_layout == "paragraph" for g in grids):
-            for rec in res.records:
-                rec.questions.append("문단으로 작성된 급여대장 — 탭이나 세로줄로 구분한 직원별 항목 순서를 대조해 주세요.")
+        if res.kind in ("docx", "hwp", "hwpx"):
+            from .printed import flag_document
+            flag_document(grids, res)
         if res.kind in ("pdf", *IMAGE_EXT):
             from .printed import flag_pages
             flag_pages(grids, res)

@@ -85,6 +85,35 @@ def carry_header(prev, g):
                    notes=[*g.notes, f"{g.sheet}에 제목 행이 없어 앞쪽 머리글을 대조용으로 사용했어요."])
 
 
+def flag_document(grids, res):
+    """표 개체와 문단이 섞인 원본의 리뷰, 뒷표가 잘린 채로 앞표만 확정되는 문제를 점검한다."""
+    from collections import defaultdict
+    notes = []
+    for g in grids:
+        if g.print_layout == "paragraph":
+            notes.append("문단으로 작성된 급여대장 — 탭이나 세로줄로 구분한 직원별 항목 순서를 대조해 주세요.")
+        if g.print_layout in ("mixed", "nested"):
+            notes.append("급여표의 바깥 틀이나 문단 구분이 있어요. 직원별 원본 위치와 항목 순서를 대조해 주세요.")
+        roles = defaultdict(set)
+        for cell in g.cells.values():
+            table = re.match(r"표\d+(?: 안쪽)?", cell.ref.cell or "")
+            if table and isinstance(cell.value, str) and not any(c.isdigit() for c in cell.value):
+                if hit := H.lookup(cell.value):
+                    roles[table[0]].add(hit)
+        complete = {(H.GROSS, "지급총액"), (H.DEDTOT, "공제총액"), (H.NET, "실지급액")}
+        payroll = {name: fields for name, fields in roles.items()
+                   if {(H.ID, "성명"), (H.ID, "생년월일")} <= fields
+                   and any(k in (H.PAY, H.DED) for k, _ in fields)}
+        if any(complete <= fields for fields in payroll.values()):
+            missing = [name for name, fields in payroll.items() if not complete.intersection(fields)]
+            if missing:
+                note = f"문서의 일부 급여표에 합계 항목이 없어요. {', '.join(missing[:5])}의 열이 잘렸는지 확인해 주세요."
+                notes.append(note)
+                res.skipped.append(note)
+    for rec in res.records:
+        rec.questions.extend(notes)
+
+
 def flag_pages(grids, res):
     """끝 쪽이 해석되지 않은 상황에서 일부 직원만 정상으로 보이지 않게 한다."""
     if not res.records:
