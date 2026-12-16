@@ -134,7 +134,7 @@ main{padding-top:14px}.tools{margin-bottom:10px}.tools span{font-size:12px}#step
 <section class="panel" id="faq" hidden>
 <div class="kicker">발표 보충 · 질의응답</div><h1>심사위원이 물어볼 질문</h1>
 <details open><summary>합계가 맞는데도 왜 사람이 확인하나요?</summary><p>소득세와 지방소득세가 서로 바뀌어도 공제 합은 같습니다. 직원과 항목 역할, 각 금액이 나온 위치를 다시 확인합니다. 예를 들어 ‘정산 미반영 37,000’이 누구의 것인지 불분명하면 마지막 직원에게 더하지 않습니다.</p></details>
-<details><summary>한글 파일도 실제로 열어 봤나요?</summary><p>설치된 한글로 가상 표와 문단을 HWP 5.0에 저장한 뒤 판독기로 다시 읽었습니다. HWPX는 별도로 본문 XML을 합성했습니다. Word는 DOCX로 검증했고, 구형 DOC와 Google Docs 실계정 내보내기는 검증하지 않았습니다.</p></details>
+<details><summary>한글 파일도 실제로 열어 봤나요?</summary><p>설치된 한글로 가상 표와 문단을 HWP 5.0에 저장한 뒤 판독기로 다시 읽었습니다. HWPX는 본문 XML을 합성했습니다. Word에서 다시 저장한 DOCX와 PDF도 검사했습니다. 구형 DOC는 지원하지 않아 DOCX나 PDF로 변환해야 합니다. Google Docs 실계정 내보내기는 시험하지 않았습니다.</p></details>
 <details><summary>Cascade와 ReAct도 실제로 호출했나요?</summary><p>예. Cascade는 32개를 첫 단계에서 마치고 16개를 다시 분류했습니다. 가린 배치 ReAct는 48개 모두 첫 응답으로 도구 검증을 통과했습니다. 앱 연결과 두 번째 수정 요청은 모의 응답으로 시험했습니다. 별도의 기존 직접 대화 시험에서는 503 오류가 세 번 발생해 유료 실험을 마쳤습니다.</p></details>
 <details><summary>사무소가 보고 사장님이 보내는 과정도 확인했나요?</summary><p>같은 임시 자료함에서 브라우저 두 화면을 열어 대조, 확인, 문의 초안까지 검증했습니다. 휴대폰 화면은 PC에서 너비를 바꾸어 시험했습니다. 실제 고객 발송과 운영 배포는 진행하지 않았습니다.</p></details>
 <details><summary>자버와 실제로 연결하려면 무엇이 남았나요?</summary><p>계정과 사업장별 접근 권한을 맞추고 발송 API 성공·실패, 중복 방지, 이력과 정정 절차를 실제 연동 환경에서 검증해야 합니다. Windows OCR이 없는 서버는 글자를 선택할 수 있는 PDF나 원본 대장을 요청합니다.</p></details>

@@ -8,8 +8,10 @@ import json
 from pathlib import Path
 import re
 
-COLUMNS = ("실행", "시드", "형식", "배치", "조건", "파일", "기대 내역", "읽은 내역", "값과 위치 일치",
-           "전원 일치 파일", "자동 확정", "불일치 확정", "검토 필요 확정 포함", "오류 수", "OCR 안내 내역", "쪽 누락 안내 내역")
+COLUMNS = ("실행", "시드", "형식", "배치", "조건", "파일", "기대 내역", "읽은 내역", "값 일치", "값과 위치 일치",
+           "전원 일치 파일", "자동 확정", "불일치 확정", "검토 대상 자동 확정 포함", "오류 수", "OCR 안내 내역",
+           "쪽 누락 안내 내역", "확정 포함 불완전 파일", "취소선 안내 내역", "편집 표시 기준 충족 파일")
+OPTIONAL = ("warned", "incomplete", "partial_confirmed", "flagged", "expected")
 
 
 def name(value):
@@ -39,13 +41,14 @@ def aggregate(path):
                      located=r["exact" if xlsx else "located"], complete=int(r["all_exact" if xlsx else "all_sources"]),
                      confirmed=r["confirmed"], wrong=r["wrong_confirmed" if xlsx else "wrong"],
                      unsafe=r["unsafe"], errors=r["errors"])
-            for k in ("warned", "incomplete"):
+            for k in ("correct", *OPTIONAL):
                 if k in r:
                     t[k] += r[k]
     if not totals:
         raise ValueError("집계할 행이 없습니다.")
-    return [(*group, *(t[k] for k in ("files", "target", "read", "located", "complete", "confirmed", "wrong",
-                                      "unsafe", "errors")), t.get("warned", ""), t.get("incomplete", ""))
+    return [(*group, t["files"], t["target"], t["read"], t.get("correct", ""),
+             *(t[k] for k in ("located", "complete", "confirmed", "wrong", "unsafe", "errors")),
+             *(t.get(k, "") for k in OPTIONAL))
             for group, t in sorted(totals.items())]
 
 
