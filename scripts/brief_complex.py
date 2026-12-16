@@ -1,4 +1,4 @@
-"""2026-12-17 합성 시연 기록. check_complex.py가 남긴 화면만 넣어 오프라인 브리핑을 만든다."""
+"""2026-12-17 합성 시연 기록. check_complex.py와 check_scan.py의 화면으로 오프라인 브리핑을 만든다."""
 from argparse import ArgumentParser
 from base64 import b64encode
 from pathlib import Path
@@ -29,10 +29,31 @@ for ext, kind, label in [("hwp", "nested", "HWP"), ("hwpx", "pipe", "HWPX"), ("d
                   text+" 뒤쪽의 김라윤 씨를 열어 식대가 담긴 원본 칸과 비교했습니다.", "200,000원", "김라윤 씨 식대"))
 
 
-def build(pdf, documents, target):
+EMPLOYERS = [
+    ("docx-employer-review-1366", "두 사업장", "세무대리인 · Word", "뒷표에서 회사가 바뀌었습니다",
+     "앞의 세 명은 가상카페, 뒤의 일곱 명은 가상제과 소속입니다. 두 번째 표에서는 열 순서까지 달라졌습니다. 왕예진 씨의 소속과 지급일을 제목에서 확인합니다.", "3명과 7명", "한 파일의 두 사업장"),
+    ("docx-employer-remaining-390", "소속 확인", "소상공인 · 모바일 웹", "우리 회사 직원만 남습니다",
+     "가상제과의 검토 대상자 중 왕예진 씨 한 명을 확인했습니다. 가상카페 세 명은 이 회사의 명단에 보이지 않으며 검토 상태도 그대로입니다.", "7명 → 6명", "가상제과 검토 대상"),
+]
+SCANS = [
+    ("scan200-review-1366", "스캔 대조", "세무대리인 · 스캔 PDF", "식대에서 0 하나가 빠졌습니다",
+     "OCR이 김라윤 씨의 식대를 2만 원으로 읽었습니다. 지급 항목을 더하니 총액보다 18만 원 적습니다. 위치를 누르면 스캔에서 20만 원을 확인할 수 있습니다.", "180,000원", "지급 합계 차이"),
+    ("scan200-corrected-1366", "금액 수정", "세무대리인 · 검토 이력", "계산이 맞아도 확인이 남습니다",
+     "담당자가 원본을 대조하고 수정 근거를 남겼습니다. 세 가지 검산을 통과해도 직원의 이름과 다른 금액까지 대조할 때까지 보류합니다.", "200,000원", "근거를 남긴 수정값"),
+    ("scan200-updated-390", "수정 이력", "소상공인 · 모바일 웹", "어느 값이 바뀌었는지 보입니다",
+     "처음 읽은 식대와 스캔 조각, 수정한 금액을 한 화면에서 대조합니다. 이 직원의 검토를 끝낸 뒤에도 나머지 여덟 명은 보류 상태였습니다.", "1명씩 확인", "스캔본 일괄 확정 차단"),
+]
+
+
+def build(pdf, documents, target, employers=None, scans=None):
     slides = []
-    for index, (slug, label, role, title, body, metric, meaning) in enumerate(STEPS):
-        path = pdf/f"pdf-cards-{slug}.png" if index < 8 else documents/f"{slug}.png"
+    sources = [(pdf if index < 8 else documents, step) for index, step in enumerate(STEPS)]
+    if employers:
+        sources.extend((employers, step) for step in EMPLOYERS)
+    if scans:
+        sources.extend((scans, step) for step in SCANS)
+    for index, (folder, (slug, label, role, title, body, metric, meaning)) in enumerate(sources):
+        path = folder / (f"pdf-cards-{slug}.png" if index < 8 else f"{slug}.png")
         data = path.read_bytes()
         if not data.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValueError(path.name)
@@ -47,6 +68,8 @@ if __name__ == "__main__":
     cli = ArgumentParser(description=__doc__)
     cli.add_argument("--pdf", type=Path, required=True, help="PDF 명세서 화면 폴더")
     cli.add_argument("--documents", type=Path, required=True, help="한글·워드 혼합형 화면 폴더")
+    cli.add_argument("--employers", type=Path, help="서로 다른 두 사업장의 검토 화면")
+    cli.add_argument("--scans", type=Path, help="나눔고딕 식대 20만 원의 오독과 수정 화면")
     cli.add_argument("target", type=Path)
     args = cli.parse_args()
-    build(args.pdf, args.documents, args.target)
+    build(args.pdf, args.documents, args.target, args.employers, args.scans)
