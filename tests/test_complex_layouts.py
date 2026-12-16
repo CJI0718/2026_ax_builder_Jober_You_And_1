@@ -49,8 +49,15 @@ def test_never_confirm_an_affected_employee(tmp_path, kind, fault):
     assert not stats["unsafe"] and not stats["errors"], stats
     if fault == "orphan":
         assert len(res.records) == len(sample.data.rows)
+        assert stats["all_exact"]
         assert all(any("정산 대기" in q for q in rec.questions) for rec in res.records)
         assert not any(a.name_raw == "정산 미반영" for rec in res.records for a in rec.items)
+    if fault == "formula" and kind == "pages":
+        assert stats["exact"] == len(sample.data.rows)-1
+        employee = res.records[sample.affected]
+        assert not any(a.name_std == "식대" for a in employee.items)
+        ref, = employee.formula_refs["식대"]
+        assert (ref.row, ref.col) == sample.refs[sample.affected]["식대"]
 
 
 def test_three_totals_on_first_row_still_need_the_following_detail_lines(tmp_path):

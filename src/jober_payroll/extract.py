@@ -1768,7 +1768,7 @@ def _parse_card(g: Grid, res: FileResult, year):
         r = hr + 1
         while r <= g.nrows:
             lab = g.get(r, hc)
-            if lab is None or (isinstance(lab, str) and pending_note(g.row_values(r))):
+            if lab is None or (isinstance(lab, str) and len(values := g.row_values(r)) == 2 and pending_note(values)):
                 r += 1
                 continue
             hit = H.lookup(lab)

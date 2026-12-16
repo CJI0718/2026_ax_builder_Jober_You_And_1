@@ -80,9 +80,9 @@ def _complete(fields, require_id=True):
             and (H.ID, "성명") in keys and (not require_id or any((H.ID, s) in keys for s in ("생년월일", "사번"))))
 
 
-def _covered(g, used, top):
+def _covered(g, used, top, *, allow_formula=False):
     """알아보지 못한 금액이나 계산되지 않은 셀이 하나라도 있으면 이 규칙으로 확정하지 않는다."""
-    if g.uncached:
+    if g.uncached and not allow_formula:
         return False
     for (r, c), cell in g.cells.items():
         if r >= top and (r, c) not in used and parse_amount(cell.value).value is not None:
@@ -213,7 +213,9 @@ def _stacked(g, vid):
                 if len(starts) < 2 or not all(_is_name(g.get(r, name["c"])) for r in starts):
                     continue
                 used = {(r + f["dr"], f["c"]) for r in starts for f in fields}
-                if not _covered(g, used, first):
+                details = {(r + f["dr"], f["c"]) for r in starts for f in fields if f["role"] in (H.PAY, H.DED)}
+                gap = bool(pages and len(pages) >= 3 and len(g.uncached) == 1 and set(g.uncached) <= details)
+                if not _covered(g, used, first, allow_formula=gap):
                     continue
                 spec = {"views": [vid], "first_data_row": first, "block_height": height, "fields": fields}
                 if pages:
@@ -442,14 +444,25 @@ def _recover_one(g, res):
     from .extract import TableInfo
     from .verify import run_checks
     vid = "grid:" + g.sheet
-    if all(any(q.startswith(("직원 한 명이 2줄보다 긴 블록", "둘째 줄의 금액 항목"))
-               for q in r.questions) for r in res.records):
+    incomplete = all(any(q.startswith(("직원 한 명이 2줄보다 긴 블록", "둘째 줄의 금액 항목"))
+                         for q in r.questions) for r in res.records)
+    if incomplete:
         pat = identify(g, vid) or _paired(g, vid) or _stacked(g, vid)
     elif all(any(a is None or a.value is None for a in (r.gross, r.deduction_total, r.net))
              for r in res.records):
         pat = _paired(g, vid)
     else:
         return False
+    if not pat and incomplete:
+        # 명시적으로 반영을 보류한 마지막 정산 메모는 직원 행이 아니다.
+        # 원본은 그대로 두며, pipeline의 check_pending이 해당 시트에 별도의 경고를 붙인다.
+        from .sheets import pending_note
+        last = g.row_values(g.nrows)
+        if len(last) == 2 and pending_note(last) and g.nrows not in g.hidden_rows:
+            trimmed = replace(g, nrows=g.nrows-1, cells={k: v for k, v in g.cells.items() if k[0] < g.nrows})
+            pat = _stacked(trimmed, vid)
+            if pat:
+                g = trimmed
     if not pat:
         from . import numbered
         return numbered.recover(g, vid, res)

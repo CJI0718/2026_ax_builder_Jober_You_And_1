@@ -34,7 +34,7 @@ def mark_partial(g, records):
 def starts(g, top, height, name_col, *, strict=False):
     """모든 줄이 헤더·직원·공백으로 설명되어야 한다. 다음 쪽이 다르면 배치를 돌려쓰지 않는다."""
     from .extract import _is_name
-    if g.uncached or top + height * 3 - 1 > g.nrows:
+    if (g.uncached and (strict or len(g.uncached) != 1)) or top + height * 3 - 1 > g.nrows:
         return
     head = [g.row_values(i) for i in range(top, top+height)]
     columns = [[c for c, _ in row] for row in head]
@@ -64,7 +64,9 @@ def starts(g, top, height, name_col, *, strict=False):
                 return
             for dr, expected in enumerate(columns):
                 line = g.row_values(r+dr)
-                if [c for c, _ in line] != expected:
+                # 엑셀에 식만 저장된 한 칸도 자리가 있다는 근거다. 계산하거나 0으로 간주하지 않는다.
+                actual = {c for c, _ in line} | {c for rr, c in g.uncached if rr == r+dr}
+                if actual != set(expected):
                     return
                 if strict and any(g.cell(r+dr, c).strike or g.cell(r+dr, c).formula for c in expected):
                     return
