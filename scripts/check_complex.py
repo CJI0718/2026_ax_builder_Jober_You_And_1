@@ -93,14 +93,22 @@ def rehearse(browser, base, run, mobile, sample, shots):
         assert "/m/office/" in page.url
         capture("draft")
     form = desk.locator("form:has(input[name=op][value=ack])").first
+    if sample.kind in ("pdf-cards", "slips") or sample.kind.endswith("-paragraph"):
+        assert not form.locator("input[name=scope]").count()
     form.locator("input[name=reason]").fill("원본의 직원별 지급·공제 범위 확인")
+    if shots:
+        form.scroll_into_view_if_needed()
+        desk.screenshot(path=shots / f"{sample.kind}-confirm-1366.png")
     form.locator("button").click()
     desk.wait_for_load_state("load")
     assert run.STATE["index"][who.record_id][1].status.value == "확정"
     assert sum(r.status.value == "보류" for _, r in run.STATE["index"].values()) == len(people)-1
+    page.set_viewport_size(dict(width=390, height=844))
     page.goto(base+"/m")
     page.locator(".moffice summary").first.click()
     assert page.locator(".moffice a.source-item").count() == len(people)-1
+    assert not page.locator(".moffice a.source-item").filter(has_text=who.employee.name).count()
+    capture("remaining")
     assert not run.read_log()
     assert not errors, errors
     print(sample.kind, "원본 전체 대조", len(people), "직원 한 명 확인 후 남음", len(people)-1,
@@ -110,10 +118,12 @@ def rehearse(browser, base, run, mobile, sample, shots):
 def main():
     cli = ArgumentParser()
     cli.add_argument("--channel", choices=["chrome", "msedge"], default="chrome")
-    cli.add_argument("--kind", choices=["slips", "pages"], default="slips")
+    cli.add_argument("--kind", choices=["slips", "pages", "paragraph"], default="slips")
     cli.add_argument("--format", choices=["xlsx", "pdf", "docx", "hwp", "hwpx"], default="xlsx")
     cli.add_argument("--shots", type=Path)
     args = cli.parse_args()
+    if args.kind == "paragraph" and args.format not in ("docx", "hwp", "hwpx"):
+        cli.error("문단형은 docx, hwp, hwpx를 지정해 주세요.")
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -133,7 +143,17 @@ def main():
             kind = "cards" if args.kind == "slips" else "stacked"
             example = D.compose(17011, 0, kind)
             path = Path(tmp) / f"paper-17011-0000-{kind}-normal.{args.format}"
-            if args.format == "hwp":
+            if args.kind == "paragraph":
+                from scripts import bench_paragraphs as P
+                kind = "paragraph"
+                example, lines = P.sample(17011, 0, "tabs", "normal")
+                path = Path(tmp) / f"paper-17011-0000-tabs-normal.{args.format}"
+                P.create(path.with_suffix(".txt") if args.format == "hwp" else path, lines)
+                if args.format == "hwp":
+                    import subprocess
+                    subprocess.run(["powershell", "-NoProfile", "-File", str(ROOT / "scripts" / "bench_hwp.ps1"),
+                                    "-Folder", tmp, "-Text"], check=True, timeout=90)
+            elif args.format == "hwp":
                 import subprocess
                 D.html(path.with_suffix(".html"), example)
                 subprocess.run(["powershell", "-NoProfile", "-File", str(ROOT / "scripts" / "bench_hwp.ps1"),

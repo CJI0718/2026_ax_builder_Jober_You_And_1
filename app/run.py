@@ -293,6 +293,8 @@ def _unread():
             why = "원본의 값이 너무 멀리 떨어져 있어요. 제목과 단위, 표를 새 시트에 모아 다시 올려 주세요."
         elif any(err.startswith(("파일 열기 실패: 암호가 걸린", "파일 열기 실패: 배포용 한글")) for err in res.errors):
             why = "보호된 문서라 읽을 수 없어요. 작성처에 열람 가능한 급여대장을 요청해 주세요."
+        elif any(err.startswith("파일 열기 실패: 문단") for err in res.errors):
+            why = "문단마다 항목의 수나 순서가 달라요. 탭이나 세로줄을 확인하거나 칸이 나뉜 표를 요청해 주세요."
         elif any("파일 열기 실패" in err for err in res.errors):
             why = "파일을 열지 못했어요. 실제 형식과 확장자, 암호 설정이나 파일 손상 여부를 확인해 주세요."
         elif _ocr_blocked(STATE["paths"][k]):
@@ -1378,7 +1380,7 @@ def review_view(rid):
                                                  ("deduction_total", "공제총액", rec.deduction_total),
                                                  ("net", "실지급액", rec.net))]
     return render_template("review.html", rec=rec, key=key, res=res, win=win, qs=qs, amounts=amounts,
-                           source_span=RV.source_span(rec),
+                           source_span=RV.source_span(rec), individual_ack=RV.INDIVIDUAL_ACK,
                            remaining=len(remaining), position=number, more=len(remaining) > int(bool(number)),
                            balance=worklist.check_amounts(rec),
                            legal=legal_checklist(rec), Status=Status, cands=_memo_cands(rec),
@@ -1543,14 +1545,8 @@ def review_act(rid):
             question = f.get("question") or (questions[0] if len(questions) == 1 else None)
             if question not in questions:
                 return _stale_review(rid)
-            if scope_file and code == "other":
-                raise ValueError("기타 사유는 같은 직원의 질문도 하나씩 대조한 뒤 확인해 주세요.")
-            if scope_file and code == "formula_link":
-                raise ValueError("다른 직원을 참조한 수식은 직원별로 각 칸의 근거를 확인해 주세요.")
-            if scope_file and code == "slip_scope":
-                raise ValueError("직원마다 명세서의 시작과 끝이 달라요. 원본 범위를 한 명씩 확인해 주세요.")
-            if scope_file and code == "pdf_page":
-                raise ValueError("PDF의 쪽마다 직원과 항목 위치가 다를 수 있어요. 원본과 한 명씩 대조해 주세요.")
+            if scope_file and code in RV.INDIVIDUAL_ACK:
+                raise ValueError(RV.INDIVIDUAL_ACK[code])
             args = {"code": code} if scope_file else {"code": code, "question": question}
             STORE.add_action("ack", target, args, by, reason, ctx)
         else:

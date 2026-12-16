@@ -38,12 +38,16 @@ class _Builder:
         self.g = Grid(fname, sheet, kind=kind)
         self.r = 0
         self.tables = 0
+        self.lines = {}
 
     def para(self, text):
+        raw = text or ""
         text = re.sub(r"\s+", " ", text or "").strip()
         if not text:
             return
         self.r += 1
+        if any(sep in raw for sep in ("\t", "|", "｜")):
+            self.lines[self.r] = raw
         self.g.cells[(self.r, 1)] = Cell(text, SourceRef(self.g.file, sheet=self.g.sheet, cell=f"문단 {self.r}행",
                                                          row=self.r, col=1, raw_text=text))
 
@@ -68,7 +72,59 @@ class _Builder:
     def done(self):
         self.g.nrows = self.r
         self.g.ncols = max((c for _, c in self.g.cells), default=0)
+        if not self.tables and self.lines:
+            self._read_delimited()
         return self.g
+
+    def _read_delimited(self):
+        """표 개체가 없는 문서만. 문단 안의 값 순서와 모든 행의 칸 수가 일치해야 한다."""
+        from . import headers as H
+        from .extract import _is_name, _norm_birth
+        from .normalize import parse_amount, valid_birth
+        from .sheets import pending_note
+
+        for top, text in self.lines.items():
+            delim = next((v for v in ("\t", "|", "｜") if 6 <= text.count(v) < 32), None)
+            if not delim:
+                continue
+            heading = [s.strip() for s in text.split(delim)]
+            fields = [H.lookup(s) for s in heading]
+            if (None in fields or len(fields) != len(set(fields)) or (H.ID, "성명") not in fields
+                    or (H.ID, "생년월일") not in fields
+                    or {k for k, _ in fields} != {H.ID, H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET}
+                    or sum(k == H.ID for k, _ in fields) != 2):
+                continue
+            if any(line.count(delim) >= 6 for r, line in self.lines.items() if r < top):
+                raise Unreadable("문단 앞부분에 구분되지 않은 내역이 있어요. 항목명이 있는 표를 요청해 주세요.")
+            name, birth = fields.index((H.ID, "성명")), fields.index((H.ID, "생년월일"))
+            rows = {top: heading}
+            data = 0
+            for r in range(top + 1, self.r + 1):
+                line = self.lines.get(r, self.g.get(r, 1))
+                values = [v.strip() for v in line.split(delim)]
+                if r == self.r and pending_note(list(enumerate(values, 1))):
+                    rows[r] = values
+                    continue
+                if values == heading and r < self.r and data:
+                    rows[r] = values
+                    continue
+                if (len(values) != len(heading) or not _is_name(values[name])
+                        or not valid_birth(_norm_birth(values[birth]) or "")
+                        or any(parse_amount(v, dash_is_zero=True).value is None
+                               for c, v in enumerate(values) if c not in (name, birth))):
+                    raise Unreadable(f"문단 {r}행에서 직원과 금액의 순서를 확인하기 어려워요. 칸이 나뉜 표를 요청해 주세요.")
+                rows[r] = values
+                data += 1
+            if not data:
+                return
+            for r, values in rows.items():
+                for c, v in enumerate(values, 1):
+                    ref = SourceRef(self.g.file, sheet=self.g.sheet, row=r, col=c, raw_text=v,
+                                    cell=f"문단 {r}행 {c}열")
+                    self.g.cells[r, c] = Cell(v, ref)
+            self.g.ncols = len(heading)
+            self.g.print_layout = "paragraph"
+            return
 
 
 # ───────────────────────── .xls
@@ -153,7 +209,7 @@ def _hwpx_text(el):
     for t in el.iter(_HP + "t"):
         chunks.append(t.text or "")
         for child in t:
-            chunks.append(" " + (child.tail or ""))
+            chunks.append(("\t" if child.tag == _HP + "tab" else " ") + (child.tail or ""))
     return "".join(chunks)
 
 
@@ -209,6 +265,8 @@ def _para_text(payload):
                 out.append(" " if ch in (10, 13) else "")
                 i += 1
             else:
+                if ch == 9:
+                    out.append("\t")
                 i += 8                               # 인라인·확장 제어 문자는 8글자 길이
             continue
         out.append(chr(ch))

@@ -66,3 +66,30 @@ def test_only_selected_employee_can_be_acknowledged(company, tmp_path):
     assert all(run.STATE["index"][r.record_id][1].status == Status.REVIEW for r in records if r != rec)
     newer = c.get("/m/office/2026-12").get_data(as_text=True)
     assert rec.employee.name not in newer and records[0].employee.name in newer
+
+
+def test_paragraphs_require_individual_review(company, tmp_path):
+    from types import SimpleNamespace
+    from scripts import bench_paragraphs as P
+    run, mobile, c, _ = company
+    ex, lines = P.sample(17011, 0, "tabs", "normal")
+    path = tmp_path / "문단급여.docx"
+    P.create(path, lines)
+    records = upload(company, SimpleNamespace(data=ex.data, path=path))
+    assert len(records) == len(ex.data.rows)
+    rec = records[1]
+    assert review.source_span(rec) == "문단 4행"
+    question = next(q for q in rec.questions if review.classify(q).code == "paragraph")
+    buf = dict(op="ack", code="paragraph", question=question, reason="문단별 순서 확인",
+               revision=run._review_revision(rec))
+    review.apply_post(records, SimpleNamespace(actions=[
+        dict(op="ack", target={"file": rec.file}, args=buf, by="테스트", at="", id=1, reason=buf["reason"])
+    ]))
+    assert all(r.status == Status.REVIEW for r in records)
+    url = "/review/"+rec.record_id+"/act"
+    response = c.post(url, data=dict(buf, scope="file"))
+    assert "k=err" in response.location
+    assert all(run.STATE["index"][r.record_id][1].status == Status.REVIEW for r in records)
+    assert c.post(url, data=buf).status_code == 302
+    assert run.STATE["index"][rec.record_id][1].status == Status.CONFIRMED
+    assert all(run.STATE["index"][r.record_id][1].status == Status.REVIEW for r in records if r != rec)

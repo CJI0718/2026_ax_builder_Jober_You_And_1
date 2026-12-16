@@ -1,14 +1,17 @@
-# Convert only HTML fixtures created by scripts/bench_documents.py.
+# Convert only synthetic tables created by scripts/bench_documents.py or bench_paragraphs.py.
 # No source documents, permission registry changes, or existing open windows are used.
 param(
     [Parameter(Mandatory=$true)][string]$Folder,
+    [switch]$Text,
     [string]$StopFile,
     [int]$Limit = 0
 )
 $ErrorActionPreference = 'Stop'
 $dir = (Resolve-Path -LiteralPath $Folder).Path
-$files = @(Get-ChildItem -LiteralPath $dir -Filter 'paper-*.html' -File | Where-Object {
-    $_.Name -match '^paper-\d+-\d+-[a-z]+-(normal|net|pending)\.html$'
+$ext = if ($Text) { 'txt' } else { 'html' }
+$format = if ($Text) { 'TEXT' } else { 'HTML' }
+$files = @(Get-ChildItem -LiteralPath $dir -Filter "paper-*.$ext" -File | Where-Object {
+    $_.Name -match '^paper-\d+-\d+-[a-z]+-(normal|net|pending|broken|changed)\.(html|txt)$'
 } | Sort-Object Name)
 if (-not $files.Count) { throw 'No synthetic tables' }
 $hwp = New-Object -ComObject HWPFrame.HwpObject
@@ -26,7 +29,7 @@ try {
         # SetTextFile accepts a Unicode string and handles code-page conversion itself.
         $html = $html.Replace('<meta charset="utf-8">', '')
         $hwp.Clear(1)
-        if (-not $hwp.SetTextFile($html, 'HTML', '')) { throw 'HTML import failed' }
+        if (-not $hwp.SetTextFile($html, $format, '')) { throw 'Table import failed' }
         $data = [Convert]::FromBase64String($hwp.GetTextFile('HWP', ''))
         if ($data.Length -lt 512 -or $data[0] -ne 208) { throw 'Expected HWP 5 OLE file' }
         $stream = [IO.File]::Open($file, [IO.FileMode]::CreateNew)

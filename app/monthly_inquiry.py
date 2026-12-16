@@ -6,13 +6,14 @@ import re
 from jober_payroll import review
 from jober_payroll.schema import Status
 
-_OFFICE = {"total_row", "scale", "fraction", "ocr_scan", "color_mark", "hidden_col", "slip_scope", "pdf_page"}
-_SPANS = {"slip_scope", "block_layout", "pdf_page"}
+_OFFICE = {"total_row", "scale", "fraction", "ocr_scan", "color_mark", "hidden_col", "slip_scope", "pdf_page", "paragraph"}
+_SPANS = {"slip_scope", "block_layout", "pdf_page", "paragraph"}
 _GROUP = dict.fromkeys(("pay_sum", "ded_sum", "net", "total_row", "no_gross"), "sum")
 _TOPICS = {
     "slip_scope": ("직원별 명세서 범위", "이름부터 실지급액까지 같은 직원의 내역인지 아래 행을 대조해 주세요."),
     "pdf_page": ("PDF 쪽별 항목 대조", "각 쪽의 직원명과 지급·공제 열이 맞는지 확인해 주세요."),
     "pdf_incomplete": ("읽지 못한 쪽", "모든 직원이 포함되도록 각 쪽에 항목명이 표시된 파일을 부탁드립니다."),
+    "paragraph": ("문단별 항목 순서", "탭이나 세로줄로 구분한 급여 항목의 순서가 맞는지 확인해 주세요."),
     "block_layout": ("여러 줄에 걸친 급여", "직원별로 지급·공제 항목이 아래 행에 모두 포함되었는지 확인해 주세요."),
     "pending_adjustment": ("정산 대기 금액", "표에 남은 정산 금액의 대상 직원과 귀속월을 확인하고 수정본을 부탁드립니다."),
     "partial_block": ("누락된 급여 항목", "지급·공제 항목과 총액이 직원별로 한 줄에 표시된 자료를 부탁드립니다."),
