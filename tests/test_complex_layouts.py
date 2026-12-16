@@ -177,3 +177,15 @@ def test_partial_does_not_fall_back_to_raw_data(tmp_path):
     assist.assist(str(sample.path), result, cfg=config.Config(mode="cascade", cache=False), log_dir=str(tmp_path),
                   transport={"decisions": unknown, "responses": again})
     assert result.records == original and calls == ["decisions", "titles"]
+
+
+@pytest.mark.parametrize("index", [0, 4])
+def test_multiline_tax_roles_cannot_be_swapped_even_if_totals_match(tmp_path, index):
+    mapping = aliases(179711, index)
+    sample = C.generate(tmp_path, 179711, index, "pages", labels=mapping)
+    bundle = titles.multiline(views.views(str(sample.path)))
+    picked = choices(mapping, [v for c, v in bundle.money])
+    assert titles.specification(bundle, picked)
+    a, b = picked.index("ded:소득세"), picked.index("ded:지방소득세")
+    picked[a], picked[b] = picked[b], picked[a]
+    assert titles.specification(bundle, picked) is None

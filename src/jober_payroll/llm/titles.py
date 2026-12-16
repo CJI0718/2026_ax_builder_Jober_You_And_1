@@ -7,6 +7,7 @@ import re
 import time
 from typing import NamedTuple
 
+from .. import headers
 from ..std_items import ITEMS
 from . import config, decide, gateway, layout, views
 from .title_words import ALIASES, EN, FRESH_EN, FRESH_KO, KO
@@ -127,7 +128,9 @@ def specification(bundle, picked):
     for (c, label), choice in zip(money, picked):
         role, _, std = choice.partition(":")
         # 같은 쪽의 항목을 맞바꾸면 합계는 그대로다. 표준 제목과 충돌하면 쓰지 않는다.
-        if label in EXACT and choice != EXACT[label]:
+        known = headers.lookup(label)
+        expected = EXACT.get(label) or (EXACT.get(known[1]) if known else None)
+        if headers.conflict(label) or (expected and choice != expected):
             return
         dr = (bundle.offsets or {}).get(label, 0)
         mapped.append(dict(label=label, c=c, dr=dr, role=role, std=std or None))

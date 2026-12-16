@@ -307,23 +307,45 @@ def load_pdf(path):
     return grids
 
 
+def _scan_resolution(page):
+    """한 장의 저해상도 종이 스캔만 원본에 가까운 해상도로 펼친다. 합성 페이지에는 적용하지 않는다."""
+    if page.rotation:
+        return
+    images = page.get_image_info()
+    if len(images) != 1:
+        return
+    image, rect = images[0], page.rect
+    if (not rect.width or not rect.height or rect.height > 1.55*rect.width
+            or any(abs(a-b) > 1.0 for a, b in zip(rect, image["bbox"]))):
+        return
+    x = image["width"] * 72 / rect.width
+    y = image["height"] * 72 / rect.height
+    if 70 <= x <= 120.5 and abs(x-y) <= 1 and image["width"] < 2200:
+        return round((x+y) / 2)
+
+
 def _scanned_page(path, fname, pno, dpi=300):
     import tempfile
     import pymupdf as fitz
     fd, tmp = tempfile.mkstemp(suffix=".png"); os.close(fd)
     try:
         with fitz.open(path) as d:
-            d[pno - 1].get_pixmap(dpi=dpi).save(tmp)
-        return ocr_grid(fname, pno, tmp)
+            page = d[pno - 1]
+            native = _scan_resolution(page)
+            page.get_pixmap(dpi=native or dpi).save(tmp)
+        result = ocr_grid(fname, pno, tmp, low_resolution=bool(native))
+        if native:
+            result.notes.append(f"낮은 해상도({native}dpi)의 스캔본을 확대했어요. 원본의 이름과 숫자를 확인해 주세요.")
+        return result
     finally:
         os.remove(tmp)
 
 
-def ocr_grid(fname, pno, image_path):
+def ocr_grid(fname, pno, image_path, *, low_resolution=False):
     """이미지 한 장 → OCR 단어 → PDF와 같은 줄·열 복원. 실패하면 이유 한 줄짜리 격자 (직원 0명으로 끝나고 이유가 남음)."""
     from .ocr import OcrUnavailable, header_hints, read_words
     try:
-        words, engine = read_words(image_path)
+        words, engine = read_words(image_path, low_resolution=True) if low_resolution else read_words(image_path)
     except OcrUnavailable as e:
         g = Grid(fname, f"p{pno}", kind="ocr", nrows=1, ncols=1)
         g.cells[(1, 1)] = Cell(f"OCR 불가: {e}", SourceRef(fname, page=pno, row=1, col=1))

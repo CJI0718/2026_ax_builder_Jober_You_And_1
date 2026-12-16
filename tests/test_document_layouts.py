@@ -143,3 +143,20 @@ def test_ocr_hints_require_consistent_headers_and_preserve_raw_text():
     assert g.get(1, 3) == "소득세" and g.cell(1, 3).ref.raw_text == "소특세"
     assert g.get(1, 5) == "공제총액" and g.get(2, 5) == "공제종액"
     assert g.get(3, 1) == "소특세" and g.get(3, 2) == "1,000"
+
+
+def test_only_a_single_low_resolution_full_page_scan_uses_its_native_grid():
+    from types import SimpleNamespace
+    import pymupdf
+    from jober_payroll.grid import _scan_resolution
+    rect = pymupdf.Rect(0, 0, 842, 595)
+    scan = dict(width=1053, height=744, bbox=tuple(rect))
+    images = [scan]
+    page = SimpleNamespace(rect=rect, rotation=0, get_image_info=lambda: images)
+    assert _scan_resolution(page) == 90
+    images.append(scan)
+    assert _scan_resolution(page) is None
+    images[:] = [dict(scan, bbox=(22, 0, 842, 595))]
+    assert _scan_resolution(page) is None
+    images[:] = [dict(scan, width=1755, height=1240)]
+    assert _scan_resolution(page) is None

@@ -15,6 +15,7 @@ from jober_payroll import ocr
 
 
 KINDS = ("scan150", "scan90", "phone", "png", "hybrid", "hybrid_first", "two_scans")
+RESOLUTIONS = ("scan72", "scan85", "scan96", "scan110", "scan120", "scan135", "scan180", "scan200")
 
 
 def render(folder, seed, i, kind):
@@ -30,7 +31,7 @@ def render(folder, seed, i, kind):
             if (kind == "hybrid" and idx == 0) or (kind == "hybrid_first" and idx == 1):
                 dest.insert_pdf(src, from_page=idx, to_page=idx)
                 continue
-            pix = page.get_pixmap(dpi=90 if kind == "scan90" else 150)
+            pix = page.get_pixmap(dpi=int(kind[4:]) if kind.startswith("scan") else 150)
             if ext == "png":
                 pix.save(path)
             elif ext == "jpg":
@@ -50,7 +51,7 @@ def main():
     p.add_argument("--report", required=True, type=Path)
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--count", type=int, default=1)
-    p.add_argument("--kinds", nargs="+", choices=KINDS, default=KINDS)
+    p.add_argument("--kinds", nargs="+", choices=KINDS+RESOLUTIONS, default=KINDS)
     p.add_argument("--stop-file", type=Path)
     args = p.parse_args()
     os.environ.update(JOBER_LLM="0", JOBER_AI_HEADERS="0", JOBER_MAIL_POLL_MIN="0")

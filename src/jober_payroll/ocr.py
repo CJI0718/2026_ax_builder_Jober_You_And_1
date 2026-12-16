@@ -70,7 +70,7 @@ def skew_angle(im, limit=3.0, step=0.1) -> float:
     return best
 
 
-def _prepare(image_path: str, angle: float | None = None) -> tuple[str, float]:
+def _prepare(image_path: str, angle: float | None = None, *, low_resolution=False) -> tuple[str, float]:
     """PNG로 바꾸고 작으면 키우고, 기울어졌으면 바로 세운다. 반환: (임시 PNG 경로, 원본 대비 배율).
     기울임을 바로 세우면 좌표는 바로 세운 그림 기준이 된다 (줄·열 복원에는 그쪽이 맞다)."""
     from PIL import Image, ImageOps
@@ -82,24 +82,25 @@ def _prepare(image_path: str, angle: float | None = None) -> tuple[str, float]:
         im = im.rotate(angle, resample=Image.BICUBIC, expand=True, fillcolor="white")
     scale = 1.0
     if im.width < MIN_WIDTH:
-        scale = TARGET_WIDTH / im.width
-        im = im.resize((TARGET_WIDTH, int(im.height * scale)), Image.LANCZOS)
+        width = 2700 if low_resolution else TARGET_WIDTH
+        scale = width / im.width
+        im = im.resize((width, int(im.height * scale)), Image.LANCZOS)
     fd, tmp = tempfile.mkstemp(suffix=".png")
     os.close(fd)
     im.save(tmp)
     return tmp, scale
 
 
-def read_words(image_path: str) -> tuple[list[dict], str]:
+def read_words(image_path: str, *, low_resolution=False) -> tuple[list[dict], str]:
     """이미지 → [{'text','x0','x1','top','bottom'}] (좌표는 원본 이미지 픽셀). 같은 파일은 다시 읽지 않는다."""
     with open(image_path, "rb") as f:
-        key = hashlib.sha1(f.read()).hexdigest()
+        key = ("low:" if low_resolution else "") + hashlib.sha1(f.read()).hexdigest()
     if key in _CACHE:
         return _CACHE[key]["words"], _CACHE[key]["engine"]
     name = engine_name()
     if not name:
         raise OcrUnavailable("이 PC에 쓸 수 있는 OCR 엔진이 없어요")
-    tmp, scale = _prepare(image_path)
+    tmp, scale = _prepare(image_path, low_resolution=low_resolution)
     try:
         out = ENGINES[name](tmp)
     finally:
