@@ -53,3 +53,59 @@ def test_broken_continuation_prevents_confirmation_of_earlier_people(tmp_path, k
     assert res.records or res.errors or res.skipped
     assert all(r.status == Status.REVIEW and any(review.classify(q).code == "pdf_incomplete" for q in r.questions)
                for r in res.records)
+
+
+@pytest.mark.parametrize("kind,split", [
+    ("flat", 2), ("moved", 2), ("stacked", 2), ("stacked", 3), ("stacked", 4),
+    ("stacked", 10), ("stacked", 14), ("cards", 2), ("cards", 3), ("cards", 4), ("cards", 30),
+])
+@pytest.mark.parametrize("fault", ["normal", "net", "pending"])
+def test_pagination_on_header_and_last_amount(tmp_path, kind, split, fault):
+    sample = D.compose(905453, 0, kind, fault)
+    path = tmp_path / "쪽나눔.pdf"
+    W.page_break(path, sample, split=split)
+    res = pipeline.process_file(str(path), ai_provider="off")
+    pipeline.finish([res])
+    stats = D.score(res, W.exported(path, sample), "pdf")
+    assert stats["read"] == stats["target"] == 5
+    assert stats["located"] == 5 - int(fault == "net")
+    assert not stats["confirmed"] and not stats["errors"]
+    for r in res.records:
+        codes = {review.classify(q).code for q in r.questions}
+        assert not {"pdf_incomplete", "ocr_scan"} & codes
+        assert ("pending_adjustment" in codes) == (fault == "pending")
+        view = review.original_window(str(path), r, res.tables)
+        assert {r.row_source, r.net.source} <= view["positions"].keys()
+
+
+@pytest.mark.parametrize("kind", ["flat", "stacked", "cards"])
+def test_adjustment_note_printed_alone_requires_review(tmp_path, kind):
+    sample = D.compose(905453, 0, kind, "pending")
+    path = tmp_path / "정산.pdf"
+    W.page_break(path, sample, split=sum(map(len, sample.tables)))
+    res = pipeline.process_file(str(path), ai_provider="off")
+    pipeline.finish([res])
+    assert len(res.records) == 5
+    for rec in res.records:
+        assert rec.status == Status.REVIEW
+        assert "pending_adjustment" in {review.classify(q).code for q in rec.questions}
+
+
+def test_raster_page_with_a_short_text_footer_still_goes_to_ocr(tmp_path, monkeypatch):
+    fitz = pytest.importorskip("pymupdf")
+    from jober_payroll import grid
+    sample = D.compose(905453, 0, "cards")
+    src, dest = tmp_path / "generated.pdf", tmp_path / "mixed.pdf"
+    W.page_break(src, sample, split=30)
+    with fitz.open(src) as pdf:
+        pdf[1].insert_image(fitz.Rect(10, 100, 410, 500), stream=pdf[0].get_pixmap().tobytes())
+        pdf.save(dest)
+    pages = []
+
+    def scan(path, fname, pno):
+        pages.append(pno)
+        return grid.Grid(fname, f"p{pno}", kind="ocr")
+
+    monkeypatch.setattr(grid, "_scanned_page", scan)
+    grid.load_pdf(str(dest))
+    assert pages == [2]

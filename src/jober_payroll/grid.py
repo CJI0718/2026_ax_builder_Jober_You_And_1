@@ -313,7 +313,8 @@ def load_pdf(path):
             if turn is not None:
                 turns[pno] = turn
             words = page.extract_words(keep_blank_chars=False, use_text_flow=False)
-            if len(words) < 5:                       # 글자 레이어가 없는 쪽 = 스캔본 → OCR
+            if len(words) < 5 and not (grids and pno == len(pdf.pages) and not page.images
+                                       and printed.short_tail(grids[0], words)):
                 sg = _scanned_page(path, fname, pno)
                 grids.append(sg)
                 pages_lines.append(None)
@@ -324,9 +325,14 @@ def load_pdf(path):
             ocr_lines.append(lines)
             raw = _pdf_grid(fname, pno, lines, rects=page.rects)
             grids.append(printed.narrow(raw, lines, pno))
-    candidate = (len(grids) > 1 and all(pages_lines)
-                 and printed.is_continuation(grids[0], pages_lines))
-    joined = printed.continuous_table(grids[0], pages_lines) if candidate else None
+    candidate, joined = False, None
+    if len(grids) > 1 and all(pages_lines):
+        first = printed.opening(grids[0], pages_lines)
+        candidate = printed.is_continuation(first, pages_lines)
+        if candidate:
+            joined = printed.continuous_table(first, pages_lines)
+        elif first is not grids[0] and first.print_layout == "card":
+            joined = printed.continuous_cards(first, pages_lines)
     if joined is not None:
         grids = [joined]
     else:

@@ -77,14 +77,16 @@ def page_break(path, sample, *, split, damage=""):
     from reportlab.pdfbase.ttfonts import TTFont
     if "SyntheticKR" not in pdfmetrics.getRegisteredFontNames():
         pdfmetrics.registerFont(TTFont("SyntheticKR", os.environ.get("JOBER_TEST_FONT", r"C:\Windows\Fonts\malgun.ttf")))
-    canvas = Canvas(str(path), pagesize=(842, 770), invariant=1)
+    # 긴 개인별 명세서도 마지막 줄을 페이지 바깥으로 밀어내지 않는다.
+    height = max(770, 80 + 23 * sum(map(len, sample.tables)))
+    canvas = Canvas(str(path), pagesize=(842, height), invariant=1)
     canvas.setFont("SyntheticKR", 14)
-    canvas.drawString(38, 730, sample.title)
-    y = 704
+    canvas.drawString(38, height-40, sample.title)
+    y = height-66
     for line, values in enumerate((row for table in sample.tables for row in table), 1):
         if line == split:
             canvas.showPage()
-            y = 730
+            y = height-40
         canvas.setFont("SyntheticKR", 10)
         for i, text in enumerate(values):
             if not text:

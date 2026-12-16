@@ -15,6 +15,33 @@ def _center(word):
     return (word["x0"] + word["x1"]) / 2
 
 
+def short_tail(first, words):
+    """그림이 없는 끝 쪽에 인쇄된 마지막 금액·정산 메모를 스캔으로 오인하지 않는다."""
+    values = [w["text"] for w in words]
+    if len(values) < 2 or not re.search(r"(급여|임금)\s*(대장|지급명세)", str(first.get(1, 1))):
+        return False
+    if pending_note([(1, " ".join(values))]):
+        return True
+    if first.print_layout == "card" and len(values) == 2:
+        return H.lookup(values[0]) == (H.NET, "실지급액") and parse_amount(values[1]).value is not None
+    return first.print_layout == "stacked" and all(parse_amount(v).value is not None for v in values)
+
+
+def opening(first, pages):
+    """머리글 직후에 쪽이 바뀌면 첫 직원까지 최대 다섯 줄로 열 위치만 잡는다."""
+    if (first.ncols != 1 or not 2 <= len(pages[0]) <= 4
+            or not re.search(r"(급여|임금)\s*(대장|지급명세)", str(first.get(1, 1)))):
+        return first
+    heading = [H.lookup(w["text"]) for w in pages[0][1]]
+    if not heading or heading[0] != (H.ID, "성명") or (H.ID, "생년월일") not in heading:
+        return first
+    lines = pages[0] + pages[1][:5-len(pages[0])]
+    if len(lines) < 5:
+        return first
+    from .grid import _pdf_grid
+    return narrow(_pdf_grid(first.file, 1, lines), lines, 1)
+
+
 def is_continuation(first, pages):
     """첫 급여대장의 다음 쪽이 제목 없이 직원·금액·반복 머리글로 시작하는지 본다."""
     if (first.print_layout not in ("", "stacked") or not 5 <= first.ncols <= 32
@@ -25,6 +52,8 @@ def is_continuation(first, pages):
         return False
     minimum = 2 if first.print_layout == "stacked" else 3
     return (H.lookup(first_line[0]) == (H.ID, "성명")
+            or (first.print_layout == "stacked" and first_line == [v for _, v in first.row_values(3)])
+            or pending_note([(1, " ".join(first_line))])
             or sum(parse_amount(t).value is not None for t in first_line) >= minimum)
 
 
@@ -48,7 +77,7 @@ def continuous_table(first, pages):
     if not anchor or not anchor.ref.row:
         return
     top = anchor.ref.row
-    first_data = pages[0][top-1]
+    first_data = (pages[0][top-1] if top <= len(pages[0]) else pages[1][top-len(pages[0])-1])
     if len(first_data) != first.ncols:
         return
     centers = [_center(w) for w in first_data]
@@ -57,11 +86,17 @@ def continuous_table(first, pages):
         return
     joined = replace(first, sheet=f"p1~p{len(pages)}", nrows=start-1,
                      cells={k: v for k, v in first.cells.items() if k[0] < start})
+    # opening에서 둘째 쪽까지 본 머리글은 물리 쪽·행으로 되돌린다.
+    for key, cell in joined.cells.items():
+        if cell.ref.row and cell.ref.row > len(pages[0]):
+            joined.cells[key] = replace(cell, ref=replace(cell.ref, page=2, row=cell.ref.row-len(pages[0])))
     people, ids = [], set()
     offset, in_header, last_header = 0, False, True
+    skip = top - 1
     for p, lines in enumerate(pages, 1):
         for r, words in enumerate(lines, 1):
-            if p == 1 and r < top:
+            if skip:
+                skip -= 1
                 continue
             values = [w["text"] for w in words]
             joined.nrows += 1
