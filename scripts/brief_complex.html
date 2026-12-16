@@ -156,8 +156,10 @@ main{padding-top:14px}.tools{margin-bottom:10px}.tools span{font-size:12px}#step
 <div class="tile"><h2>마지막 쪽이 옆으로 돌아가면?</h2><strong>1,761건 → 4,872건</strong><p>글자를 선택할 수 있는 정상 PDF 672개에서 회전된 쪽을 바로 세워 값과 위치를 대조했습니다. 회전된 파일은 확인 대상으로 남겼습니다.</p></div>
 <div class="tile"><h2>62명이 있는 Word PDF라면?</h2><strong>9개 → 72개</strong><p>정상 PDF 72개에서 전원 일치한 파일 수입니다. 뒷장에 숫자 세 개만 남은 경우까지 보완해 4,464건의 값과 위치를 대조했습니다.</p></div>
 <div class="tile"><h2>한 줄씩 쪽 나눔을 옮기면?</h2><strong>852개 → 1,008개</strong><p>정상 PDF 1,008개에서 전원이 맞았습니다. 별도로 1원 차이 1,008개와 정산 미반영 1,080개는 모두 확인 대상으로 남겼습니다.</p></div>
-<div class="tile warn"><h2>희미한 스캔본도 괜찮을까요?</h2><strong>72dpi에서 8 / 230건</strong><p>맑은 고딕 저해상도 시험에서 모든 직원의 값과 위치가 맞는 파일은 32개 중 하나도 없었습니다. 스캔 조각과 원본을 대조하고 선명한 자료를 요청합니다.</p></div></div>
-<p class="hint">시드 197147 · 197253 · 311957 · 901257 · 182253 · 905267 · 905553 · 991933. 합성 데이터를 여러 형태로 재사용한 건수입니다. 실제 고객 자료의 정확도, 고유 인원 수, 현장 시간 절감률은 측정하지 않았습니다.</p>
+<div class="tile warn"><h2>희미한 스캔본도 괜찮을까요?</h2><strong>72dpi에서 8 / 230건</strong><p>맑은 고딕 저해상도 시험에서 모든 직원의 값과 위치가 맞는 파일은 32개 중 하나도 없었습니다. 스캔 조각과 원본을 대조하고 선명한 자료를 요청합니다.</p></div>
+<div class="tile"><h2>Word가 빈 쪽을 붙이면?</h2><strong>23명 → 79명</strong><p>공백 한 칸만 있는 마지막 쪽을 스캔으로 분류해 앞쪽 23명만 보이던 사례입니다. 빈 쪽을 구분하고 56명을 더 찾았습니다. 정상 PDF 40개 모두에서 전원이 일치했습니다.</p></div>
+<div class="tile warn"><h2>스캔할 때 글꼴도 중요한가요?</h2><strong>393 / 1,152개</strong><p>4개 글꼴과 12가지 조건을 맞춘 새 시험에서 전원 일치한 파일 수입니다. 150dpi PDF도 글꼴별로 152건 중 2건에서 152건까지 차이가 났습니다. 스캔은 모두 보류합니다.</p></div></div>
+<p class="hint">시드 197147 · 197253 · 311957 · 901257 · 182253 · 905267 · 905553 · 905637 · 991933 · 993103. 합성 데이터를 여러 형태로 재사용한 건수입니다. 실제 고객 자료의 정확도, 고유 인원 수, 현장 시간 절감률은 측정하지 않았습니다.</p>
 </section>
 <section class="panel" id="costs" hidden>
 <div class="kicker">모델 비교 · 같은 비표준 다단 엑셀 48개</div>
@@ -193,6 +195,8 @@ const results=null/*RESULTS*/;
 if(results?.groups.length){
   const names={
     cards:"개인별 명세서",continue:"제목 없는 뒷표",flat:"기본 표",groups:"병합된 제목",moved:"열 순서 변경",
+    unit:"원 단위 표기",department:"부서와 단위 두 줄",dateline:"귀속월과 지급일 별도 문단",
+    afterpipe:"둘째 회사는 세로줄 문단",twoline:"원 단위 표기와 두 줄 급여표",
     repeat:"반복 머리글",stacked:"두 줄에 한 사람",wrapped:"제목 줄바꿈",pipe:"세로줄 구분",tabs:"탭 구분",
     wide:"전각 세로줄",nested:"표 안의 표",cut:"세 합계 없는 뒷표",contact:"부서 연락처",
     amount:"금액 취소선",bold:"굵은 글씨",deletion:"삭제 표시",double:"이중 취소선",hidden:"숨긴 글자",
