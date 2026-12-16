@@ -208,7 +208,10 @@ def rehearse(browser, base, run, mobile, sample, shots):
     page.goto(base+"/m")
     if len(pending) > 1:
         page.locator(".moffice summary").first.click()
-    assert groups.count() == reasons
+        assert groups.count() == reasons
+    else:
+        # 마지막 직원까지 확인했으면 문의 그룹 전체가 사라진다.
+        assert not card.count() and not groups.count()
     for group in groups.all():
         assert group.locator("a.source-item").count() == len(pending)-1
     if long_pdf:
