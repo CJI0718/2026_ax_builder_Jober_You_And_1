@@ -25,6 +25,9 @@ def rehearse(browser, base, run, mobile, sample, shots):
     page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(base+"/") else route.abort())
 
     def capture(label):
+        page.wait_for_load_state("load")
+        assert page.evaluate("""[...document.querySelectorAll('link[rel="stylesheet"]')].every(link => link.sheet)"""), label
+        page.evaluate("document.fonts.ready")
         width = page.viewport_size["width"]
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (label, width)
         if shots:
