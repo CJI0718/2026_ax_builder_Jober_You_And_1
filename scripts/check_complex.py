@@ -51,7 +51,7 @@ def rehearse(browser, base, run, mobile, sample, shots):
         assert people and outside and all(r.status.value == "보류" for r in outside)
     strike = sample.kind.endswith("-strike")
     pending = [r for r in people if r.status.value == "보류"]
-    reasons = 2 if sample.kind.endswith(("-twoline-employer", "-afterpipe-employer")) else 1
+    reasons = 2 if sample.kind.endswith(("-twoline-employer", "-afterpipe-employer", "-stacked-employer")) else 1
     assert len(pending) == (1 if strike else len(people))
     check = base+f"/c/{wp}/{period}/check"
     m = mobile.M()
@@ -226,6 +226,7 @@ def main():
     cli.add_argument("--kind", choices=["slips", "pages", "paragraph", "nested", "pipe", "strike", "rotate", "employer", "pagebreak", "lastpage"], default="slips")
     cli.add_argument("--word-folder", type=Path, help="시드 905267, 62명 자료를 Word로 내보낸 폴더")
     cli.add_argument("--subtitle", choices=D.SUBTITLES, help="두 사업장 시험에서 제목 아래 문단·표 배치")
+    cli.add_argument("--same-page", choices=("repeat", "moved", "stacked"), help="두 사업장 대장을 PDF 한 쪽에 배치")
     cli.add_argument("--format", choices=["xlsx", "pdf", "docx", "hwp", "hwpx"], default="xlsx")
     cli.add_argument("--shots", type=Path)
     args = cli.parse_args()
@@ -239,6 +240,8 @@ def main():
         cli.error("사업장 구역 시험은 문서나 PDF를 지정해 주세요.")
     if args.subtitle and (args.kind != "employer" or args.format not in ("docx", "hwpx", "hwp")):
         cli.error("제목 아래 문단은 한글·Word의 employer 시험을 고르세요.")
+    if args.same_page and (args.kind != "employer" or args.format != "pdf"):
+        cli.error("한 쪽에 두 대장은 PDF의 employer 시험을 고르세요.")
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -268,6 +271,12 @@ def main():
                 path = Path(tmp) / "paper-17011-0000-pagebreak-normal.pdf"
                 page_break(path, example, split=6)
                 exported(path, example)
+            elif args.same_page:
+                from scripts import bench_page_sections as sections
+                kind = f"{args.same_page}-employer"
+                example = sections.sample(901207, 0, args.same_page, "employer")
+                path = Path(tmp) / f"paper-901207-0000-{args.same_page}-employer.pdf"
+                sections.create(path, example)
             elif args.kind == "employer":
                 layout = args.subtitle or "moved"
                 kind = f"{layout}-employer" if args.subtitle else args.kind

@@ -116,6 +116,50 @@ def test_titles_before_units_dates_and_paragraphs(tmp_path, ext, kind, fault):
     assert all(o.employee.name not in str(window["rows"]) for o in result.records[:-1])
 
 
+@pytest.mark.parametrize("kind", ["repeat", "moved", "stacked"])
+@pytest.mark.parametrize("fault", D.SECTIONS)
+def test_two_payrolls_on_one_pdf_page(tmp_path, kind, fault):
+    from scripts import bench_page_sections as pages
+    pytest.importorskip("reportlab")
+    if not Path(os.environ.get("JOBER_TEST_FONT", r"C:\Windows\Fonts\malgun.ttf")).is_file():
+        pytest.skip("한글 PDF 합성용 글꼴 필요")
+    ex = pages.sample(901207, 0, kind, fault)
+    path = tmp_path/"한쪽에두표.pdf"
+    pages.create(path, ex)
+    res = pipeline.process_file(str(path), ai_provider="off")
+    pipeline.finish([res])
+    stats = D.score(res, ex, "pdf")
+    assert stats["all_sources"] and not stats["unsafe"], stats
+    assert len({rec.record_id for rec in res.records}) == len(ex.data.rows)
+    for i, rec in enumerate(res.records):
+        if fault != "same" or kind == "stacked":
+            assert rec.status == Status.REVIEW
+        assert review.individual_title(rec) == (fault != "same")
+        if i >= ex.affected:
+            assert rec.row_source.page == 1 and rec.row_source.row > len(ex.tables[0])+1
+            if fault != "same":
+                assert any(f"1쪽 {len(ex.tables[0])+2}행" in q for q in rec.questions)
+    last = res.records[-1]
+    view = review.original_window(str(path), last, res.tables)
+    assert last.net.source in view["positions"] and last.row_source in view["positions"]
+    assert all(rec.employee.name not in str(view["rows"]) for rec in res.records[:-1])
+
+
+@pytest.mark.parametrize("missing", [(0,), (1,), (0, 1)])
+def test_never_inherit_first_title_when_same_page_headers_are_unclear(tmp_path, missing):
+    from scripts import bench_page_sections as pages
+    pytest.importorskip("reportlab")
+    if not Path(os.environ.get("JOBER_TEST_FONT", r"C:\Windows\Fonts\malgun.ttf")).is_file():
+        pytest.skip("한글 PDF 합성용 글꼴 필요")
+    ex = pages.sample(901207, 0, "moved", "employer")
+    for n in missing:
+        ex.tables[n][0][1] = "불명"
+    path = tmp_path/"일부열누락.pdf"
+    pages.create(path, ex)
+    result = pipeline.process_file(str(path), ai_provider="off")
+    assert not result.records and any("회사별로" in e for e in result.errors)
+
+
 def test_ignore_legacy_file_date_or_blanket_ack_for_mixed_titles(tmp_path):
     from types import SimpleNamespace
     path, res, ex = read(tmp_path, "docx", "repeat", "month")

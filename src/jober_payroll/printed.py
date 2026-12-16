@@ -219,6 +219,39 @@ def narrow(grid, lines, page):
     return grid
 
 
+def titled_sections(fname, page, lines, rects):
+    """한 쪽에 급여대장이 위아래로 인쇄된 경우 제목마다 열 위치를 다시 찾는다."""
+    from .grid import _pdf_grid
+    from .formats import Unreadable
+
+    starts = [i for i, words in enumerate(lines)
+              if re.search(r"(급여|임금)대장", "".join(w["text"] for w in words))]
+    if len(starts) < 2:
+        return None
+    sections = []
+    for start, end in zip(starts, starts[1:] + [len(lines)]):
+        rows = lines[start:end]
+        if len(rows) < 2:
+            continue
+        fields = {H.lookup(w["text"]) for w in rows[1]}
+        if {(H.ID, "성명"), (H.ID, "생년월일")} <= fields:
+            sections.append((start, rows))
+    if not sections and not any("성명" in "".join(w["text"] for w in words) for words in lines):
+        return None
+    if starts[0] != 0 or len(sections) != len(starts):
+        raise Unreadable(f"PDF {page}쪽에 여러 급여대장 제목이 있어요. 회사별로 표를 분리한 원본을 요청해 주세요.")
+    result = []
+    for index, (start, rows) in enumerate(sections, 1):
+        part = narrow(_pdf_grid(fname, page, rows, rects=rects), rows, page)
+        part.sheet = f"p{page} {index}구역"
+        part.section_title = f"{page}쪽 {start+1}행"
+        for key, cell in list(part.cells.items()):
+            ref = replace(cell.ref, sheet=part.sheet, row=cell.ref.row + start)
+            part.cells[key] = replace(cell, ref=ref)
+        result.append(part)
+    return result
+
+
 def carry_header(prev, g):
     """원본 제목과 열 수, 성명·생년월일·모든 금액 칸이 맞을 때만 앞쪽 머리글을 대조용으로 빌린다."""
     from .extract import _is_name, _norm_birth
@@ -272,7 +305,9 @@ def flag_titles(grids, res):
     if differing:
         for rec in res.records:
             src = rec.row_source
-            loc = (f"{src.page}쪽" if src and src.page else titles.get(src.sheet) if src else None)
+            loc = titles.get(src.sheet) if src else None
+            if not loc and src and src.page:
+                loc = f"{src.page}쪽"
             rec.questions.append(f"급여표별 제목이 달라요. {loc or '해당 표'}에서 {'·'.join(differing)} 항목을 확인해 주세요.")
 
 

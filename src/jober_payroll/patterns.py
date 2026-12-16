@@ -220,7 +220,8 @@ def _stacked(g, vid):
                 spec = {"views": [vid], "first_data_row": first, "block_height": height, "fields": fields}
                 if pages:
                     spec["start_rows"] = pages
-                return Pattern("다단 급여대장", spec, starts, f"원본 {g.sheet} {h}~{first - 1}행의 항목과 "
+                offset = g.cell(1, 1).ref.row - 1 if g.kind == "pdf" and g.section_title else 0
+                return Pattern("다단 급여대장", spec, starts, f"원본 {g.sheet} {h+offset}~{first-1+offset}행의 항목과 "
                                f"직원별 {height}행 블록이 같은 배치로 반복됨", h)
 
 
@@ -483,6 +484,12 @@ def _recover_one(g, res):
     if g.pdf_people:
         if [(r.row_source.page, r.row_source.row) for r in records] != list(g.pdf_people):
             return False
+    elif g.kind == "pdf" and g.section_title:
+        # 구역 안의 행과 원본 쪽에서의 행이 다르므로 실제 직원 칸의 주소로 비교한다.
+        for rec, start in zip(records, pat.starts):
+            cell = g.cell(start, rec.row_source.col)
+            if not cell or cell.ref != rec.row_source:
+                return False
     elif [r.row_source.row for r in records] != pat.starts:
         return False
     if res.records and [(r.row_source, r.employee.name) for r in res.records] != [(r.row_source, r.employee.name) for r in records]:

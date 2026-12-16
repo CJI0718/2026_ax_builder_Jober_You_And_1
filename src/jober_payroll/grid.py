@@ -50,7 +50,7 @@ class Grid:
     pdf_turns: dict[int, int] = field(default_factory=dict)  # 원본 쪽별 글자 회전, 0은 방향 혼합
     scan_boxes: dict = field(default_factory=dict)    # 단독 숫자 단어의 OCR 확대 전 좌표만 보관
     scan_dpi: int = 0                                # PDF에서 선택한 스캔 쪽의 렌더링 해상도
-    section_title: str = ""                          # 여러 급여 제목 중 이 표의 제목이 있는 문단
+    section_title: str = ""                          # 여러 급여 제목 중 이 표의 제목이 있는 문단 또는 쪽·행
     pdf_people: tuple | None = None                  # 쪽 제목 없이 이어진 직원의 물리 쪽·행. 빈 튜플은 연결 실패
 
     def get(self, r, c):
@@ -314,6 +314,7 @@ def load_pdf(path):
     fname = os.path.basename(path)
     grids, pages_lines, ocr_lines = [], [], []      # ocr_lines: 글자 쪽은 글자 줄, 스캔 쪽은 OCR 줄
     turns = {}
+    sections = {}
     blank_count = 0
     with pdfplumber.open(path) as pdf:
         end = len(pdf.pages)
@@ -321,7 +322,7 @@ def load_pdf(path):
             end -= 1
         for pno, page in enumerate(pdf.pages, 1):
             # 이미 두 쪽 이상 이어진 글자 급여표만 해당한다. 중간 쪽·스캔·선·주석은 건너뛰지 않는다.
-            if pno == end + 1 and all(pages_lines):
+            if not sections and pno == end + 1 and all(pages_lines):
                 head = printed.opening(grids[0], pages_lines)
                 if (printed.is_continuation(head, pages_lines) or
                         (head.print_layout == "card" and printed.continuous_cards(head, pages_lines) is not None)):
@@ -341,17 +342,24 @@ def load_pdf(path):
             lines = _group_lines(words)
             pages_lines.append(lines)
             ocr_lines.append(lines)
+            parts = printed.titled_sections(fname, pno, lines, page.rects)
+            if parts:
+                sections[pno] = parts
+                grids.append(parts[0])  # 쪽 번호와 목록 순서를 맞추고 전체를 읽은 뒤 구역을 펼친다.
+                continue
             raw = _pdf_grid(fname, pno, lines, rects=page.rects)
             grids.append(printed.narrow(raw, lines, pno))
     candidate, joined = False, None
-    if len(grids) > 1 and all(pages_lines):
+    if not sections and len(grids) > 1 and all(pages_lines):
         first = printed.opening(grids[0], pages_lines)
         candidate = printed.is_continuation(first, pages_lines)
         if candidate:
             joined = printed.continuous_table(first, pages_lines)
         elif first is not grids[0] and first.print_layout == "card":
             joined = printed.continuous_cards(first, pages_lines)
-    if joined is not None:
+    if sections:
+        grids = [part for pno, g in enumerate(grids, 1) for part in sections.get(pno, [g])]
+    elif joined is not None:
         grids = [joined]
     else:
         grids = _assemble_pdf(fname, grids, pages_lines, ocr_lines)
