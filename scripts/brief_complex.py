@@ -5,7 +5,7 @@ import csv
 from pathlib import Path
 import json
 
-# 첫 여덟 장은 같은 PDF, 뒤 세 장은 별도의 한글·워드 대장이다.
+# 기본 구성은 같은 PDF의 여덟 장과 한글·워드 대장 세 장이다.
 STEPS = [
     ("list-1366", "검토 목록", "세무대리인 · PC", "급여 명세서 열 장이 한 파일로 왔습니다",
      "한 쪽에 한 명씩, 7월 급여 내역 열 건이 담긴 PDF입니다. 원본순으로 훑거나 직원 이름을 검색합니다.", "10명", "검토 대기"),
@@ -43,6 +43,18 @@ SCANS = [
      "담당자가 원본을 대조하고 수정 근거를 남겼습니다. 세 가지 검산을 통과해도 직원의 이름과 다른 금액까지 대조할 때까지 보류합니다.", "200,000원", "근거를 남긴 수정값"),
     ("scan200-updated-390", "수정 이력", "소상공인 · 모바일 웹", "어느 값이 바뀌었는지 보입니다",
      "처음 읽은 식대와 스캔 조각, 수정한 금액을 한 화면에서 대조합니다. 이 직원의 검토를 끝낸 뒤에도 나머지 여덟 명은 보류 상태였습니다.", "1명씩 확인", "스캔본 일괄 확정 차단"),
+]
+
+
+LONG = [
+    ("pdf-lastpage-search-1366", "동명이인", "세무대리인 · Word에서 내보낸 PDF", "이서후 씨가 일곱 명입니다",
+     "62명이 있는 급여대장에서 이름만 검색하면 일곱 명이 나옵니다. 이름 뒤에 ‘5쪽’을 함께 입력하면 마지막 쪽에 금액이 있는 한 명이 남습니다.", "7명 → 1명", "이름과 원본 위치로 검색"),
+    ("pdf-lastpage-search-390", "쪽 검색", "소상공인 · 모바일 웹", "휴대폰에서도 같은 직원을 찾습니다",
+     "사장님은 확인할 항목을 펼쳐 ‘이서후 5쪽’을 검색합니다. 화면에는 해당 직원만 보이고 문의 초안에는 전체 내역이 들어간다고 안내합니다.", "62건 중 1건", "원본 4쪽 33행부터 5쪽 1행까지"),
+    ("pdf-lastpage-employee-390", "마지막 줄", "소상공인 · 모바일 웹", "마지막 쪽에 숫자 세 개만 남았습니다",
+     "이름과 지급총액은 4쪽에 있고 실지급액은 5쪽에 있습니다. 원본의 쪽과 행을 그대로 남겨 한 사람의 내역을 이어서 대조합니다.", "1,629,490원", "5쪽 1행 4열의 실지급액"),
+    ("pdf-lastpage-remaining-390", "확인 후", "소상공인 · 모바일 웹", "같은 이름의 다른 직원은 남습니다",
+     "사무소가 마지막 쪽의 한 사람을 확인했습니다. 남은 61건에서 이서후 씨를 다시 찾아보면, 같은 이름을 가진 다른 여섯 명은 원본 위치별로 남아 있습니다.", "7명 → 6명", "이름이 같은 직원의 남은 검토 건수"),
 ]
 
 
@@ -94,13 +106,15 @@ def comparisons(path):
     return dict(metrics=METRICS, groups=groups)
 
 
-def build(pdf, documents, target, employers=None, scans=None, results=None):
+def build(pdf, documents, target, employers=None, scans=None, results=None, long=None):
     slides = []
     sources = [(pdf if index < 8 else documents, step) for index, step in enumerate(STEPS)]
     if employers:
         sources.extend((employers, step) for step in EMPLOYERS)
     if scans:
         sources.extend((scans, step) for step in SCANS)
+    if long:
+        sources.extend((long, step) for step in LONG)
     for index, (folder, (slug, label, role, title, body, metric, meaning)) in enumerate(sources):
         path = folder / (f"pdf-cards-{slug}.png" if index < 8 else f"{slug}.png")
         data = path.read_bytes()
@@ -123,6 +137,7 @@ if __name__ == "__main__":
     cli.add_argument("--employers", type=Path, help="서로 다른 두 사업장의 검토 화면")
     cli.add_argument("--scans", type=Path, help="나눔고딕 식대 20만 원의 오독과 수정 화면")
     cli.add_argument("--results", type=Path, help="report_formats.py로 만든 형식별 실험 집계 CSV")
+    cli.add_argument("--long", type=Path, help="62명 중 동명이인을 쪽으로 구분한 화면")
     cli.add_argument("target", type=Path)
     args = cli.parse_args()
-    build(args.pdf, args.documents, args.target, args.employers, args.scans, args.results)
+    build(args.pdf, args.documents, args.target, args.employers, args.scans, args.results, args.long)

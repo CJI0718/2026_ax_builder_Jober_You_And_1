@@ -18,7 +18,8 @@ from jober_payroll.review import source_span
 
 def rehearse(browser, base, run, mobile, sample, shots):
     page = browser.new_page(viewport={"width": 1366, "height": 840})
-    page.set_default_timeout(7000)
+    long_pdf = sample.kind == "pdf-lastpage"
+    page.set_default_timeout(20000 if long_pdf else 7000)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("response", lambda r: errors.append((r.status, r.url)) if r.status >= 400 else None)
@@ -72,11 +73,17 @@ def rehearse(browser, base, run, mobile, sample, shots):
     page.get_by_text("원본순 보기").click()
     for i, r in enumerate(pending):
         assert source_span(r) and source_span(r) in rows.nth(i).inner_text()
-    selected = len(pending)-1 if sample.kind.endswith(("-nested", "-pipe", "-strike", "-rotate")) else 1
+    selected = len(pending)-1 if long_pdf or sample.kind.endswith(("-nested", "-pipe", "-strike", "-rotate")) else 1
     who = pending[selected]
+    others = [r for r in people if r is not who and (not long_pdf or r.employee.name != who.employee.name)]
     if sample.kind == "pdf-pagebreak":
         assert source_span(who) == "1쪽 6행~2쪽 1행"
     page.locator("#check-find").fill(who.employee.name)
+    if long_pdf:
+        assert "5쪽 1행" in source_span(who)
+        assert page.locator(".check-row:visible").count() == 7
+        page.locator("#check-find").fill(who.employee.name+" 5쪽")
+        capture("search")
     assert page.locator(".check-row:visible").count() == 1
     page.locator(".span-ref:visible").click()
     assert source_span(who) in page.locator("h4").all_inner_texts()[0] or page.get_by_text(
@@ -89,7 +96,9 @@ def rehearse(browser, base, run, mobile, sample, shots):
     assert who.employee.name in original
     if strike:
         assert "취소선" in original and page.locator("table.orig s.cv").inner_text() == f"{who.net.value:,}"
-    assert all(r.employee.name not in original for r in people if r != who)
+    assert all(r.employee.name not in original for r in others)
+    if long_pdf:
+        assert "5쪽 1행" in original and who.employee.birth in original
     amounts = page.locator("table.vals a.cell-link").all()
     assert amounts
     for link in reversed(amounts):
@@ -108,7 +117,7 @@ def rehearse(browser, base, run, mobile, sample, shots):
     page2 = browser.new_page()
     page2.on("pageerror", lambda e: errors.append(str(e)))
     page2.on("response", lambda r: errors.append((r.status, r.url)) if r.status >= 400 else None)
-    page2.set_default_timeout(7000)
+    page2.set_default_timeout(20000 if long_pdf else 7000)
     page2.route("**/*", lambda route: route.continue_() if route.request.url.startswith(base+"/") else route.abort())
     desk, page = page, page2
     for width in (320, 390, 768):
@@ -123,13 +132,32 @@ def rehearse(browser, base, run, mobile, sample, shots):
         if strike:
             assert "취소선" in card.inner_text()
         capture("expanded")
-        card.locator("a.source-item").nth(selected).click()
+        if long_pdf:
+            box = card.locator(".source-search")
+            field = box.locator("input")
+            visible = card.locator("a.source-item:visible")
+            field.fill("없는이름")
+            assert visible.count() == 0 and "없어요" in box.inner_text()
+            box.locator("button").click()
+            assert visible.count() == 62
+            field.fill(who.employee.name)
+            assert visible.count() == 7
+            field.fill(who.employee.name+" 5쪽")
+            assert visible.count() == 1 and "전체 62건 중 1건" in box.inner_text()
+            assert source_span(who) in visible.inner_text()
+            box.scroll_into_view_if_needed()
+            capture("search")
+            visible.click()
+        else:
+            card.locator("a.source-item").nth(selected).click()
         source = page.locator(".msource").inner_text()
         if outside:
             assert "표마다 제목" in source and wp in source
             assert not any(r.employee.name in source for r in outside)
         assert who.employee.name in source and source_span(who) in source
-        assert all(r.employee.name not in source for r in people if r != who)
+        assert all(r.employee.name not in source for r in others)
+        if long_pdf:
+            assert f"{who.net.value:,}" in source and "5쪽 1행" in source
         assert "기본급" in source and "소득세" in source
         if strike:
             assert "취소선" in source
@@ -139,7 +167,7 @@ def rehearse(browser, base, run, mobile, sample, shots):
         assert "/m/office/" in page.url
         capture("draft")
     form = desk.locator("form:has(input[name=op][value=ack])").first
-    if outside or sample.kind in ("pdf-cards", "pdf-pagebreak", "slips") or sample.kind.endswith(("-paragraph", "-pipe", "-nested", "-rotate", "-strike")):
+    if outside or long_pdf or sample.kind in ("pdf-cards", "pdf-pagebreak", "slips") or sample.kind.endswith(("-paragraph", "-pipe", "-nested", "-rotate", "-strike")):
         assert not form.locator("input[name=scope]").count()
     form.locator("input[name=reason]").fill("원본의 직원별 지급·공제 범위 확인")
     if shots:
@@ -158,7 +186,14 @@ def rehearse(browser, base, run, mobile, sample, shots):
     if len(pending) > 1:
         page.locator(".moffice summary").first.click()
     assert page.locator(".moffice a.source-item").count() == len(pending)-1
-    assert not page.locator(".moffice a.source-item").filter(has_text=who.employee.name).count()
+    if long_pdf:
+        assert page.locator(".moffice a.source-item").filter(has_text=who.employee.name).count() == 6
+        assert not page.locator(".moffice a.source-item").filter(has_text=source_span(who)).count()
+        page.locator(".moffice .source-search input").fill(who.employee.name)
+        assert page.locator(".moffice a.source-item:visible").count() == 6
+        assert "전체 61건 중 6건" in page.locator(".moffice .source-search").inner_text()
+    else:
+        assert not page.locator(".moffice a.source-item").filter(has_text=who.employee.name).count()
     capture("remaining")
     assert not run.read_log()
     assert not errors, errors
@@ -169,14 +204,17 @@ def rehearse(browser, base, run, mobile, sample, shots):
 def main():
     cli = ArgumentParser()
     cli.add_argument("--channel", choices=["chrome", "msedge"], default="chrome")
-    cli.add_argument("--kind", choices=["slips", "pages", "paragraph", "nested", "pipe", "strike", "rotate", "employer", "pagebreak"], default="slips")
+    cli.add_argument("--kind", choices=["slips", "pages", "paragraph", "nested", "pipe", "strike", "rotate", "employer", "pagebreak", "lastpage"], default="slips")
+    cli.add_argument("--word-folder", type=Path, help="시드 905267, 62명 자료를 Word로 내보낸 폴더")
     cli.add_argument("--format", choices=["xlsx", "pdf", "docx", "hwp", "hwpx"], default="xlsx")
     cli.add_argument("--shots", type=Path)
     args = cli.parse_args()
     if args.kind in ("paragraph", "nested", "pipe", "strike") and args.format not in ("docx", "hwp", "hwpx"):
         cli.error("문단형, 혼합 문서와 취소선은 docx, hwp, hwpx를 지정해 주세요.")
-    if args.kind in ("rotate", "pagebreak") and args.format != "pdf":
+    if args.kind in ("rotate", "pagebreak", "lastpage") and args.format != "pdf":
         cli.error("회전·쪽 나눔 시험은 pdf를 지정해 주세요.")
+    if args.kind == "lastpage" and not args.word_folder:
+        cli.error("62명짜리 PDF를 담은 --word-folder를 지정해 주세요.")
     if args.kind == "employer" and args.format == "xlsx":
         cli.error("사업장 구역 시험은 문서나 PDF를 지정해 주세요.")
     if args.shots:
@@ -198,7 +236,12 @@ def main():
             kind = "cards" if args.kind == "slips" else "stacked"
             example = D.compose(17011, 0, kind)
             path = Path(tmp) / f"paper-17011-0000-{kind}-normal.{args.format}"
-            if args.kind == "pagebreak":
+            if args.kind == "lastpage":
+                from scripts.bench_word import exported
+                path = args.word_folder / "paper-905267-0002-stacked-normal.pdf"
+                kind = "lastpage"
+                example = exported(path, D.compose(905267, 2, "stacked", people=62))
+            elif args.kind == "pagebreak":
                 from scripts.bench_word import page_break, exported
                 kind = "pagebreak"
                 path = Path(tmp) / "paper-17011-0000-pagebreak-normal.pdf"

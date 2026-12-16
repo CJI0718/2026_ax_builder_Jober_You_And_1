@@ -72,6 +72,9 @@ if (search) {
     const state = filters.find(b => b.getAttribute('aria-pressed') === 'true')?.dataset.state || 'all';
     const query = simplify(search.value);
     const terms = period ? search.value.trim().split(/\s+/).map(simplify) : [query];
+    const match = prefix === 'check' && window.payrollSourceQuery
+      ? window.payrollSourceQuery(search.value)
+      : text => terms.every(t => text.includes(t));
     let visible = 0, ready = 0, sent = 0, held = 0, deferred = 0;
     clients.forEach((el, index) => {
       const status = el.dataset.status;
@@ -79,7 +82,7 @@ if (search) {
         ? Number(el.dataset[state]) > 0
         : state === 'all' || state === status || (state === 'todo' && ['office', 'check'].includes(status));
       el.hidden = !show || (period?.value && el.dataset.period !== period.value)
-        || !terms.every(t => matches[index].includes(t));
+        || !match(matches[index]);
       if (!el.hidden) {
         visible += 1;
         ready += Number(el.dataset.ready || 0);
