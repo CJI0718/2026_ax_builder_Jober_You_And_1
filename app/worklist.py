@@ -83,7 +83,9 @@ def reading(result, records=None):
                     "합계가 맞아도 각 항목이 원본의 어느 열인지 확인해 주세요.")
         if info.get("source") in ("캐시", "앞선 시도"):
             return "저장된 배치표", "이전에 읽은 양식과 대조하고 이번 파일의 원본 칸을 다시 읽었어요."
-        name = {"decisions": "Decisions", "react": "ReAct"}.get(info.get("solved_by"), "AI")
+        if info.get("solved_by") == "masked":
+            return "ReAct · 다단표", "항목명과 한 직원분의 칸 배치만으로 구조를 확인했어요. 원본의 순서와 금액을 대조해 주세요."
+        name = {"decisions": "Decisions", "react": "ReAct", "titles": "항목명 재검토"}.get(info.get("solved_by"), "AI")
         if info.get("mode") == "cascade":
             name = "Cascade · " + name
         if info.get("label_review") == "같은 원본 열의 빈 항목명 보완":

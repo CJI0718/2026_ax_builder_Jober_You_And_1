@@ -9,6 +9,7 @@ import random
 import sys
 from tempfile import TemporaryDirectory
 import time
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import bench_gateway as G, bench_live as B, bench_complex as C, title_probe
@@ -17,15 +18,17 @@ from jober_payroll.llm import assist, config, gateway, titles
 OUT = B.ROOT / "outputs" / "night_1217"
 CEILING = {"openai": 30, "gateway": 6}
 MODELS = ("openai", "ergo", "fast")
-MODES = ("rule", "titles", "decisions", "cascade", "react")
+MODES = ("rule", "titles", "decisions", "cascade", "react", "app", "masked")
 
 
 class OutputTrial(G.Trial):
     """같은 제목·선택지에서 DeepSeek의 출력 한도만 바꾸는 대조군."""
+    output_limit = 3200
+
     def call(self, body, ep, group):
         if self.ids[ep] != G.RESPONSES["fast"] or ep != "responses":
             raise ValueError("DeepSeek 제목 실험 전용")
-        return super().call(dict(body, max_output_tokens=3200), ep, group)
+        return super().call(dict(body, max_output_tokens=self.output_limit), ep, group)
 
 
 def aliases(seed, i):
@@ -43,7 +46,36 @@ def run(folder, meter, sample, mode, group):
     B.patterns.recover(path, res)
     why = assist.trigger(res)
     info = {}
-    if mode == "titles" and why:
+    if mode == "masked" and why:
+        from jober_payroll.llm import layout, masked, views
+        cfg = config.Config(mode="react", cache=False, trust=False, max_output_tokens=2400, max_tokens=40000)
+        call = meter.bind(config.transport(cfg), "responses", group)
+        attempt = masked.run(path, 2026, call, cfg)
+        info = dict(solved_by="masked", turns=attempt.turns, stop=attempt.stop, adopted=False)
+        if attempt.final_spec:
+            parsed = layout.apply(attempt.final_spec, views.views(path))
+            if not res.records or assist._better(res.records, attempt.final_eval, parsed.records):
+                res.records[:] = parsed.records
+                for rec in res.records:
+                    rec.questions.append(assist.TRUST_Q)
+                info.update(adopted=True)
+    elif mode == "app" and why:
+        # 앱의 분류·검산·채택을 모두 실행한다. 외부 전송 지점만 동일한 예산 장부에 연결한다.
+        model = meter.ids["responses"]
+        provider = next(key for key, name in config.GATEWAY_MODELS.items() if name == model)
+        def classify(key, labels):
+            if key != provider:
+                raise ValueError("선택 모델 불일치")
+            response = meter.call(titles.request(model, labels), "responses", group)
+            if response.get("status") != "completed":
+                raise ValueError("출력 미완료")
+            return titles.decode(response), response["usage"]
+
+        cfg = config.Config(provider=provider, cache=False)
+        with patch.object(gateway, "classify", classify):
+            info = assist.assist(path, res, cfg=cfg) or {}
+        info.update(solved_by=provider, stop=info.get("notice", "원본 검토 대기"))
+    elif mode == "titles" and why:
         info = title_probe.solve(sample.path, res, mode, meter, group)
     elif mode != "rule" and why:
         cfg = config.Config(mode=mode, cache=False, trust=False, max_images=0, max_turns=7,
@@ -60,7 +92,8 @@ def main():
     cli.add_argument("--model", choices=MODELS, required=True)
     cli.add_argument("--modes", choices=MODES, nargs="+", default=["rule"])
     cli.add_argument("--seed", type=int, required=True)
-    cli.add_argument("--phase", choices=("initial", "revision", "blind", "output", "final"), default="revision")
+    cli.add_argument("--phase", choices=("initial", "revision", "blind", "output", "final", "appcheck"),
+                     default="revision")
     cli.add_argument("--start", type=int, default=0)
     cli.add_argument("--count", type=int, default=1)
     cli.add_argument("--live", action="store_true")
@@ -73,8 +106,10 @@ def main():
     if set(args.modes) - {"rule"}:
         if not args.live or not 0 < args.cap_usd <= CEILING[provider]:
             cli.error("유료 실험은 --live와 공급자별 누적 상한 필요")
-        if provider == "gateway" and not set(args.modes) <= {"titles", "rule"}:
+        if provider == "gateway" and not set(args.modes) <= {"app", "titles", "rule"}:
             cli.error("Gateway의 원본 전송 모드는 지원하지 않음")
+        if provider == "openai" and "app" in args.modes:
+            cli.error("OpenAI 앱 경로는 cascade를 지정")
     folder = OUT / provider
     folder.mkdir(parents=True, exist_ok=True)
     results = folder / "complex.jsonl"
@@ -84,8 +119,10 @@ def main():
             key = gateway.api_key()
             balance = G.credits(folder, key, "before")
             cap = min(cap, B.totals(folder)["nano"] + int(max(0, balance - Decimal("0.05")) * G.NANO))
-            trial = OutputTrial if args.phase == "output" else G.Trial
+            trial = OutputTrial if args.phase in {"output", "blind"} and args.model == "fast" else G.Trial
             meter = trial(key, cap, 1000, "decider", args.model, folder)
+            if isinstance(meter, OutputTrial) and args.phase == "blind":
+                meter.output_limit = 1800
         else:
             meter = B.Meter(folder, cap, 1000)
         done = {x["group"] for x in B.read_rows(results)}

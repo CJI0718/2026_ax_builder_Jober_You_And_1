@@ -211,9 +211,13 @@ def _solve(path, year, transport, cfg, summary):
     """모드별 풀이. react: GPT ReAct / decisions: Decisions API 객관식 / cascade: decisions → 쓸 만한 배치표(_good)가 아니면 react.
     transport는 테스트용 각본 — dict면 {'responses': fn, 'decisions': fn}, 함수면 그 모드의 전송."""
     tr = transport if isinstance(transport, dict) else {"responses": transport, "decisions": transport}
-    mode = cfg.mode if cfg.mode in ("react", "decisions", "cascade") else "react"
+    mode = cfg.mode if cfg.mode in ("react", "decisions", "cascade", "masked") else "react"
     summary["mode"] = mode
     parts, run = [], None
+    if mode == "masked":
+        from .masked import run as run_masked
+        run = run_masked(path, year, tr.get("responses"), cfg)
+        parts.append(("masked", run))
     if mode in ("decisions", "cascade"):
         from .decide import run_decisions
         run = run_decisions(path, year, transport=tr.get("decisions"), cfg=cfg)
@@ -275,17 +279,20 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
             from .titles import assist_titles
             return assist_titles(path, res, year, cfg, why)
         return None
-    if why == "다단 제목" and cfg.mode == "react":
-        return None
     views = V.views(path)
     if not views:
         return None
-    if cfg.mode in ("decisions", "cascade"):
+    if cfg.mode in ("decisions", "cascade", "react"):
         from . import titles
         if why == "다단 제목" or titles.multiline(views):
-            # 자격을 갖춘 다단표는 객관식이 실패해도 원본으로 전환하지 않는다.
-            cfg = replace(cfg, trust=False, titles_only=True)
+            # 검증된 다단표는 실패해도 원본으로 전환하지 않는다. ReAct에는 추상 배치 한 블록만 준다.
+            if cfg.mode == "react":
+                cfg = replace(cfg, mode="masked", trust=False)
+            else:
+                cfg = replace(cfg, trust=False, titles_only=True)
     fp = fingerprint(path)
+    if cfg.mode == "masked":
+        fp += "-masked-v1"
     if cfg.titles_only:
         fp += "-multi-titles"
     if _review_enabled(cfg):

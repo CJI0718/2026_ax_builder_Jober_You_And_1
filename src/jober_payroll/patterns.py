@@ -453,16 +453,17 @@ def _recover_one(g, res):
         pat = _paired(g, vid)
     else:
         return False
-    if not pat and incomplete:
+    if incomplete and (not pat or pat.label == "다단 급여대장"):
         # 명시적으로 반영을 보류한 마지막 정산 메모는 직원 행이 아니다.
         # 원본은 그대로 두며, pipeline의 check_pending이 해당 시트에 별도의 경고를 붙인다.
         from .sheets import pending_note
         last = g.row_values(g.nrows)
         if len(last) == 2 and pending_note(last) and g.nrows not in g.hidden_rows:
             trimmed = replace(g, nrows=g.nrows-1, cells={k: v for k, v in g.cells.items() if k[0] < g.nrows})
-            pat = _stacked(trimmed, vid)
-            if pat:
-                g = trimmed
+            # 마지막 쪽만 일정한 간격으로 보일 때도 첫 쪽부터 모두 대조한 후보를 우선한다.
+            candidate = _stacked(trimmed, vid)
+            if candidate and candidate.spec.get("start_rows"):
+                g, pat = trimmed, candidate
     if not pat:
         from . import numbered
         return numbered.recover(g, vid, res)

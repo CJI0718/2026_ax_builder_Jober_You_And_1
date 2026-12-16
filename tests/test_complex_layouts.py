@@ -66,6 +66,12 @@ def test_three_totals_on_first_row_still_need_the_following_detail_lines(tmp_pat
     assert C.run(sample)["all_exact"]
 
 
+def test_last_page_plus_settlement_note_does_not_obscure_earlier_pages(tmp_path):
+    sample = C.generate(tmp_path, 171101, 2, "pages", "orphan")
+    stats = C.run(sample)
+    assert stats["all_exact"] and not stats["confirmed"]
+
+
 def test_multiple_slips_missing_boundary_must_not_be_joined(tmp_path):
     sample = C.generate(tmp_path, 93002, 5, "slips")
     book = load_workbook(sample.path)
