@@ -60,6 +60,20 @@ th:first-child,td:first-child{text-align:left}td{white-space:nowrap}
 .bars b:last-child{text-align:right}.panel .hint{margin-top:16px}
 details{margin-top:12px;border-radius:12px}summary{font-size:18px;font-weight:bold;padding:18px 20px}
 details[open] summary{background:#f0f3ff;color:#293aa7}details p{padding:18px 25px;max-width:65em}
+#compare{margin-top:22px;border-color:#a0afe4}
+#compare summary{background:#f0f3ff;color:#293aa7}
+.picker{padding:16px clamp(10px,2vw,26px) 20px}
+.fields{display:grid;grid-template-columns:1.2fr .8fr 1.2fr 1fr;gap:12px}
+.fields label{min-width:0;color:var(--ink2);font-size:14px;font-weight:700}
+.fields select{display:block;width:100%;min-height:44px;margin-top:5px;padding:6px;border-radius:8px;border:1px solid #a4b5ca;background:white;font:inherit;color:var(--ink)}
+.fields select:focus-visible{outline:3px solid #e37c17;outline-offset:2px}
+#compare table{table-layout:fixed;margin:10px auto}
+#compare th:first-child{width:46%}
+#compare td:last-child{background:#edfaf5;color:var(--teal);font-weight:bold}
+#eval-summary{display:block;margin-top:16px;color:var(--ink)}
+#caption{font-size:14px;color:var(--ink2)}
+@media(max-width:940px){.fields{grid-template-columns:1fr 1fr}}
+@media(max-width:540px){.fields{grid-template-columns:1fr;gap:8px}.fields label{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:center}.fields select{margin:0}.picker{font-size:14px}#compare th:first-child{width:43%}}
 dialog{max-width:98vw;width:max-content;max-height:96dvh;border:none;border-radius:14px;padding:12px}
 dialog::backdrop{background:#081425c9}dialog div{overflow:auto;max-height:calc(96dvh - 90px)}
 dialog button{margin-bottom:8px;float:right}dialog img{display:block;max-width:none}dialog div{clear:both}
@@ -111,6 +125,26 @@ main{padding-top:14px}.tools{margin-bottom:10px}.tools span{font-size:12px}#step
 <b>HWPX</b><div class="bar"><i style="width:75%"></i></div><b>384 → 512</b>
 <b>DOCX</b><div class="bar"><i style="width:87.5%"></i></div><b>448 → 512</b></div>
 <div class="hint">파란색은 개선 전 일치한 파일, 옅은 부분은 개선 후 추가로 일치한 파일입니다. 형식마다 512개씩 비교했습니다.</div>
+<details id="compare" hidden>
+<summary>형식과 배치별 전후 비교</summary>
+<div class="picker">
+<div class="fields">
+<label>실험<select id="trial"></select></label>
+<label>형식<select id="format"></select></label>
+<label>배치<select id="layout"></select></label>
+<label>조건<select id="fault"></select></label>
+</div>
+<div aria-live="polite">
+<b id="eval-summary"></b>
+<table aria-label="같은 조건의 합성 자료 판독 비교">
+<thead><tr><th scope="col">대조 항목</th><th scope="col">개선 전</th><th scope="col">개선 후</th></tr></thead>
+<tbody id="scores"></tbody>
+</table>
+<div id="caption"></div>
+</div>
+<div class="hint">실험별로 같은 자료를 개선 전후에 읽었습니다. 같은 내역이 여러 형식에 쓰였습니다. 검토 대상의 확정 건수에는 값이 틀린 확정도 포함됩니다.</div>
+</div>
+</details>
 <div class="grid">
 <div class="tile"><h2>얼마나 자동으로 확정했나요?</h2><strong>10,672 / 14,848건</strong><p>정상 파일에서 값과 위치가 일치해도 4,176건은 쪽별 범위나 항목 순서를 확인하도록 남겼습니다.</p></div>
 <div class="tile"><h2>합계와 정산 조건을 바꾸면?</h2><strong>위험한 자동 확정 0건</strong><p>실지급액을 1원 바꾼 2,048개와 미반영 정산액을 넣은 2,048개에서 대조가 필요한 건을 보류했습니다.</p></div>
@@ -152,6 +186,77 @@ main{padding-top:14px}.tools{margin-bottom:10px}.tools span{font-size:12px}#step
 <script>
 const frames=[/*CAPTURES*/];
 const byId=id=>document.getElementById(id);
+const results=null/*RESULTS*/;
+if(results?.groups.length){
+  const names={
+    cards:"개인별 명세서",continue:"제목 없는 뒷표",flat:"기본 표",groups:"병합된 제목",moved:"열 순서 변경",
+    repeat:"반복 머리글",stacked:"두 줄에 한 사람",wrapped:"제목 줄바꿈",pipe:"세로줄 구분",tabs:"탭 구분",
+    wide:"전각 세로줄",nested:"표 안의 표",cut:"세 합계 없는 뒷표",contact:"부서 연락처",
+    amount:"금액 취소선",bold:"굵은 글씨",deletion:"삭제 표시",double:"이중 취소선",hidden:"숨긴 글자",
+    insertion:"삽입 표시",name:"이름 취소선",underline:"밑줄",default:"기본 조건",normal:"정상",
+    net:"실지급액 1원 차이",pending:"정산 미반영",broken:"칸 누락",changed:"열 순서 변경",
+    employer:"다른 사업장",month:"귀속월·지급일 변경",payday:"다른 지급일",nodate:"귀속월 변경·지급일 누락",same:"같은 정보",
+    phone:"휴대폰 사진 모사",png:"PNG",bmp:"BMP",exif:"회전 정보가 있는 사진",tiff:"여러 장 TIFF",
+    tif_partial:"일부 누락 TIFF",hybrid:"글자 뒤 스캔",hybrid_first:"스캔 뒤 글자",two_scans:"두 쪽 모두 스캔"
+  };
+  function describe(key){
+    const [kind,angle]=key.split("_last_");
+    if(angle)return names[kind]+" · "+angle+"°";
+    return /^scan\d+$/.test(key)?"PDF "+key.slice(4)+" dpi":names[key]||key.toUpperCase();
+  }
+  const trial=byId("trial"),format=byId("format"),layout=byId("layout"),fault=byId("fault");
+  const group=()=>results.groups[trial.selectedIndex];
+  function options(select,keys,all){
+    const unique=[...new Set(keys)];
+    select.replaceChildren();
+    if(all&&unique.length>1)select.add(new Option("전체",""));
+    for(const key of unique)select.add(new Option(describe(key),key));
+  }
+  function update(){
+    const sample=group().rows.filter(r=>(!format.value||format.value===r.fmt)&&
+      (!layout.value||layout.value===r.layout)&&fault.value===r.fault);
+    const total=(key,i)=>sample.reduce((sum,row)=>sum+row[key][i],0).toLocaleString("ko-KR");
+    byId("eval-summary").textContent="파일 "+total("counts",0)+"개 · 기대 내역 "+total("counts",1)+"건 · 시드 "+group().seed;
+    byId("scores").replaceChildren();
+    results.metrics.forEach((metric,i)=>{
+      const tr=byId("scores").insertRow();
+      const th=document.createElement("th");
+      th.scope="row";
+      th.textContent=metric==="검토 대상 자동 확정 포함"?"검토 대상 중 자동 확정":metric;
+      tr.appendChild(th);
+      for(const key of ["before","after"])tr.insertCell().textContent=total(key,i);
+    });
+    const notes={
+      net:"파일마다 직원 한 명의 실지급액을 1원 바꿨습니다. 전원 일치 파일은 0개가 맞습니다. 잘못된 값이 자동 확정됐는지 확인하세요.",
+      pending:"정산액이 누구의 것인지 정해지지 않았습니다. 전원 일치해도 확인할 때까지 보류합니다.",
+      broken:"칸이 빠진 문서는 오류를 알려야 합니다.",changed:"문단 중간에 열 순서가 달라지면 오류를 알려야 합니다."
+    };
+    byId("caption").textContent=notes[fault.value]||(format.value==="ocr"
+      ?"스캔과 사진은 전원 일치해도 원본 대조를 기다립니다. 글꼴에 따라 결과가 달라집니다."
+      :"전원 일치 파일은 직원 수와 모든 직원의 값·원본 위치가 맞은 파일입니다. 자동 확정 여부는 따로 확인합니다.");
+  }
+  function filterLayout(){
+    const rows=group().rows.filter(r=>!format.value||format.value===r.fmt);
+    const previous=layout.value;
+    options(layout,rows.map(r=>r.layout).sort((a,b)=>a.localeCompare(b,"en",{numeric:true})),true);
+    if(rows.some(r=>r.layout===previous))layout.value=previous;
+    update();
+  }
+  function filterTrial(){
+    const rows=group().rows;
+    options(format,rows.map(r=>r.fmt),true);
+    options(fault,rows.map(r=>r.fault),false);
+    for(const key of ["normal","same"])if(rows.some(r=>r.fault===key))fault.value=key;
+    layout.replaceChildren();
+    filterLayout();
+  }
+  results.groups.forEach((g,i)=>trial.add(new Option(g.label,i)));
+  trial.onchange=filterTrial;
+  format.onchange=filterLayout;
+  layout.onchange=fault.onchange=update;
+  filterTrial();
+  byId("compare").hidden=false;
+}
 let current=0;
 function page(name){
   document.querySelectorAll("main > section").forEach(el=>el.hidden=el.id!==name);

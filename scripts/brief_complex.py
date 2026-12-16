@@ -1,6 +1,7 @@
 """2026-12-17 합성 시연 기록. check_complex.py와 check_scan.py의 화면으로 오프라인 브리핑을 만든다."""
 from argparse import ArgumentParser
 from base64 import b64encode
+import csv
 from pathlib import Path
 import json
 
@@ -45,7 +46,55 @@ SCANS = [
 ]
 
 
-def build(pdf, documents, target, employers=None, scans=None):
+PAIRS = (
+    ("일반 문서", "paper_hold_base", "paper_hold_a"),
+    ("Word 재저장과 PDF", "export_hold_base", "export_hold_a"),
+    ("Word 62명 대장", "long_hold_base_export", "long_hold_b_export"),
+    ("PDF 줄마다 쪽 나눔", "edges_hold_base", "edges_hold_a"),
+    ("사업장과 날짜", "sections_hold_base", "sections_hold_a"),
+    ("표 대신 문단", "pars_base", "pars_a"),
+    ("표와 문단이 섞인 파일", "mixed_hold_base", "mixed_hold_a"),
+    ("마지막 쪽 회전", "rotate_hold_base", "rotate_hold_a"),
+    ("취소선과 편집 표시", "edit_hold_base", "edit_hold_a"),
+    ("OCR · 맑은 고딕", "scan_final", "optical_mg_after"),
+    ("OCR · 맑은 고딕 굵게", "font_mb_scan", "optical_mb_after"),
+    ("OCR · 나눔고딕", "font_ng_scan", "optical_ng_after"),
+    ("OCR · 나눔명조", "font_nm_scan", "optical_nm_after"),
+)
+METRICS = ("읽은 내역", "값과 위치 일치", "전원 일치 파일", "자동 확정", "불일치 확정",
+           "검토 대상 자동 확정 포함", "오류 수")
+
+
+def comparisons(path):
+    """같은 입력을 쓴 실행만 짝짓고 집계 수치만 브라우저에 전달한다."""
+    runs = {}
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        for row in csv.DictReader(source):
+            run = runs.setdefault(row["실행"], {})
+            key = (int(row["시드"]), row["형식"], row["배치"], row["조건"])
+            if key in run:
+                raise ValueError(f"중복된 집계 {key}")
+            run[key] = [int(row[k]) for k in ("파일", "기대 내역", *METRICS)]
+    groups = []
+    for label, first, last in PAIRS:
+        if first not in runs or last not in runs:
+            continue
+        before, after = runs[first], runs[last]
+        if before.keys() != after.keys() or len({k[0] for k in before}) != 1:
+            raise ValueError(f"비교 대상이 다릅니다. {label}")
+        rows = []
+        for key, old in before.items():
+            seed, fmt, layout, fault = key
+            new = after[key]
+            if old[:2] != new[:2]:
+                raise ValueError(f"표본 수가 다릅니다. {label} {key}")
+            rows.append(dict(fmt=fmt, layout=layout, fault=fault, counts=old[:2],
+                             before=old[2:], after=new[2:]))
+        groups.append(dict(label=label, seed=seed, rows=rows))
+    return dict(metrics=METRICS, groups=groups)
+
+
+def build(pdf, documents, target, employers=None, scans=None, results=None):
     slides = []
     sources = [(pdf if index < 8 else documents, step) for index, step in enumerate(STEPS)]
     if employers:
@@ -60,6 +109,9 @@ def build(pdf, documents, target, employers=None, scans=None):
         slides.append(dict(label=label, role=role, title=title, body=body, metric=metric, meaning=meaning,
                            mobile=slug.endswith("-390"), src="data:image/png;base64,"+b64encode(data).decode("ascii")))
     template = Path(__file__).with_name("brief_complex.html").read_text("utf8")
+    if results:
+        data = json.dumps(comparisons(results), ensure_ascii=False).replace("<", "\\u003c")
+        template = template.replace("null/*RESULTS*/", data)
     with target.open("x", encoding="utf8") as f:
         f.write(template.replace("[/*CAPTURES*/]", json.dumps(slides, ensure_ascii=False)))
 
@@ -70,6 +122,7 @@ if __name__ == "__main__":
     cli.add_argument("--documents", type=Path, required=True, help="한글·워드 혼합형 화면 폴더")
     cli.add_argument("--employers", type=Path, help="서로 다른 두 사업장의 검토 화면")
     cli.add_argument("--scans", type=Path, help="나눔고딕 식대 20만 원의 오독과 수정 화면")
+    cli.add_argument("--results", type=Path, help="report_formats.py로 만든 형식별 실험 집계 CSV")
     cli.add_argument("target", type=Path)
     args = cli.parse_args()
-    build(args.pdf, args.documents, args.target, args.employers, args.scans)
+    build(args.pdf, args.documents, args.target, args.employers, args.scans, args.results)
