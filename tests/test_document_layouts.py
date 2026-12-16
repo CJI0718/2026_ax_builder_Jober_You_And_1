@@ -111,6 +111,10 @@ def test_titles_before_units_dates_and_paragraphs(tmp_path, ext, kind, fault):
             assert rec.status == Status.CONFIRMED
         assert rec.row_source.sheet == ("문서 1구역" if i < example.affected else "문서 2구역")
     last = result.records[-1]
+    if kind == "dateline" and fault == "employer":
+        assert "문단 4행" in last.workplace_source
+        assert "문단 5행" in last.period_source
+        assert "문단 6행" in last.pay_date_source
     window = review.original_window(path, last, result.tables)
     assert last.row_source in window["positions"] and last.net.source in window["positions"]
     assert all(o.employee.name not in str(window["rows"]) for o in result.records[:-1])
@@ -137,6 +141,7 @@ def test_two_payrolls_on_one_pdf_page(tmp_path, kind, fault):
         assert review.individual_title(rec) == (fault != "same")
         if i >= ex.affected:
             assert rec.row_source.page == 1 and rec.row_source.row > len(ex.tables[0])+1
+            assert f"1쪽 {len(ex.tables[0])+2}행" in rec.workplace_source
             if fault != "same":
                 assert any(f"1쪽 {len(ex.tables[0])+2}행" in q for q in rec.questions)
     last = res.records[-1]

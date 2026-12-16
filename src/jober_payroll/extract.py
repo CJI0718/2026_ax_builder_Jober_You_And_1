@@ -451,7 +451,7 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
         first = next(r for r in range(1, orig.nrows + 1) if H.lookup(orig.get(r, lc)))
     else:
         first = hdr_rows[0]
-    top = [(f"제목({orig.sheet} {r}행)", title_fields([v for _, v in orig.row_values(r)]) or _row_text(orig, r))
+    top = [(f"제목({_title_row(orig, r)})", title_fields([v for _, v in orig.row_values(r)]) or _row_text(orig, r))
            for r in range(1, first) if orig.row_values(r)]
     foot = []
     for r in range(1, orig.nrows + 1):
@@ -585,6 +585,16 @@ def _looks_card(g):
     return "지급항목" in norms and "공제항목" in norms
 
 
+def _title_row(g, row):
+    """두 번째 구역의 첫 줄도 실제 PDF 쪽·행이나 문서 문단 번호로 안내한다."""
+    if g.section_title and (cell := g.cell(row, 1)):
+        if cell.ref.page and cell.ref.row:
+            return f"{cell.ref.page}쪽 {cell.ref.row}행"
+        if (cell.ref.cell or "").startswith("문단 "):
+            return cell.ref.cell
+    return f"{g.sheet} {row}행"
+
+
 def _block_title(g, h, prev_h):
     """헤더 바로 위의 제목 및 이름·값 쌍 (예: '[2] 시간강사 강사료', '11월분 (2026. 12. 10 지급)').
     빈 줄을 만나면 멈춘다 (빈 줄 위는 시트 제목)."""
@@ -595,14 +605,14 @@ def _block_title(g, h, prev_h):
         if not vals:
             break
         if title := title_fields([v for _, v in vals]):
-            out.insert(0, (f"블록 제목({g.sheet} {r}행)", title))
+            out.insert(0, (f"블록 제목({_title_row(g, r)})", title))
             r -= 1
             continue
         if len(vals) == 1 and isinstance(vals[0][1], str) and not _is_total(vals[0][1]):
             if _PAGE_NO_RE.fullmatch(vals[0][1].strip()):   # '- 2 -', '2/3', 'p.2' 같은 쪽 번호는 제목이 아님
                 r -= 1
                 continue
-            out.insert(0, (f"블록 제목({g.sheet} {r}행)", vals[0][1].strip()))
+            out.insert(0, (f"블록 제목({_title_row(g, r)})", vals[0][1].strip()))
             r -= 1
             continue
         break

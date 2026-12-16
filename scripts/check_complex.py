@@ -92,7 +92,14 @@ def rehearse(browser, base, run, mobile, sample, shots):
     original = page.locator("table.orig").first.inner_text()
     if outside:
         assert page.locator(".context-proof").get_attribute("open") is not None
-        assert wp in page.locator(".context-proof").inner_text()
+        proof = page.locator(".context-proof").inner_text()
+        assert wp in proof
+        if sample.kind == "pdf-moved-employer":
+            assert "1쪽 6행" in proof and "1쪽 9행" in source_span(who)
+        if sample.kind == "docx-employer":
+            assert "문단 2행" in proof
+        if sample.kind.endswith("-dateline-employer"):
+            assert all(f"문단 {i}행" in proof for i in (4, 5, 6))
         assert not any(r.employee.name in original for r in outside)
     assert who.employee.name in original
     if strike:
