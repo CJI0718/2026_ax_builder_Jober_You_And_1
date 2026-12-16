@@ -75,7 +75,7 @@ def _detail(rec, code, label, q):
         return title, "", span
     if code == "pdf_incomplete":
         page = re.search(r"p(\d+)에 빠진", q)
-        return "급여대장", "", f"{page[1]}쪽" if page else ""
+        return "급여대장", "", f"{page[1]}쪽" if page else ", ".join(re.findall(r"\d+쪽", q))
     if code == "doc_incomplete":
         return "급여대장", "", ", ".join(re.findall(r"표\d+(?: 안쪽)?", q))
     if code == "pending_adjustment":

@@ -163,6 +163,24 @@ def flag_pages(grids, res):
     """끝 쪽이 해석되지 않은 상황에서 일부 직원만 정상으로 보이지 않게 한다."""
     if not res.records:
         return
+    turns = grids[0].pdf_turns if grids else {}
+    if turns:
+        mixed = [p for p, angle in turns.items() if not angle]
+        if mixed:
+            pages = ", ".join(f"{p}쪽" for p in mixed[:5])
+            note = f"PDF에 읽지 못한 급여표 후보가 있어요. {pages}의 글자 방향이 섞여 있어요. 표 방향을 맞춘 원본을 요청해 주세요."
+            res.skipped.append(note)
+            for rec in res.records:
+                rec.questions.append(note)
+        else:
+            pages = ", ".join(f"{p}쪽" for p in list(turns)[:5])
+            if len(turns) > 5:
+                pages += f" 외 {len(turns)-5}개 쪽"
+            continued = any(g.print_layout == "continued" for g in grids)
+            for rec in res.records:
+                rec.notes.append(f"PDF {pages}의 회전된 글자 표를 바로 세워 읽었어요.")
+                if not continued and not any("PDF 개인 명세서 대조" in q for q in rec.questions):
+                    rec.questions.append("PDF 회전 쪽 대조 — 직원 수와 지급·공제 열의 위치를 쪽별로 확인해 주세요.")
     kinds = {g.kind for g in grids}
     if "ocr" in kinds:
         note = "스캔본(OCR)의 직원 수와 이름, 지급·공제 금액을 원본과 대조해 주세요."
@@ -183,7 +201,8 @@ def flag_pages(grids, res):
             note = f"PDF 다음 쪽에 항목명이 없어요. {g.sheet}의 지급·공제 열 순서를 앞쪽과 대조해 주세요."
         elif (g.kind in ("pdf", "ocr") and re.fullmatch(r"p\d+", g.sheet)
               and int(g.sheet[1:]) not in covered and (
-                  tail or g.print_layout or (g.kind == "ocr" and (g.cells or res.kind in ("tif", "tiff"))) or any(len(g.row_values(r)) >= 6 and sum(
+                  tail or g.print_layout or int(g.sheet[1:]) in turns
+                  or (g.kind == "ocr" and (g.cells or res.kind in ("tif", "tiff"))) or any(len(g.row_values(r)) >= 6 and sum(
                       parse_amount(v).value is not None for _, v in g.row_values(r)) >= 5
                       for r in range(1, g.nrows+1)))):
             note = f"{res.kind.upper()}에 읽지 못한 급여표 후보가 있어요. {g.sheet}에 빠진 직원이 있는지 확인해 주세요."

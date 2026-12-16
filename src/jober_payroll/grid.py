@@ -47,6 +47,7 @@ class Grid:
     separate_table: str = ""                       # 같은 시트에서 급여와 분리한 표의 원본 위치
     notes: list = field(default_factory=list)       # 격자를 만들며 남긴 메모 (원장·카드를 펼친 경우) → 읽은 레코드 메모로
     print_layout: str = ""                        # PDF 쪽별 명세서, 다단표, 제목 없는 이어진 쪽
+    pdf_turns: dict[int, int] = field(default_factory=dict)  # 원본 쪽별 글자 회전, 0은 방향 혼합
 
     def get(self, r, c):
         cell = self.cells.get((r, c))
@@ -267,14 +268,46 @@ def drop_watermark(page):
     return page.filter(lambda o: not slant(o)) if any(slant(c) for c in page.chars) else page
 
 
+def text_page(page):
+    """글자와 숫자 방향이 일치할 때만 한 쪽의 사본을 바로 세운다. 원본과 스캔은 변경하지 않는다."""
+    from collections import Counter
+    from copy import copy
+    from pdfplumber.page import Page
+
+    page = drop_watermark(page)
+    facing, digits = Counter(), Counter()
+    for char in page.chars:
+        text = char["text"].strip()
+        if not text:
+            continue
+        x, y = char["matrix"][:2]
+        direction = (0 if x >= 0 else 180) if abs(x) >= abs(y) else (90 if y < 0 else 270)
+        facing[direction] += 1
+        if text.isdigit():
+            digits[direction] += 1
+    if sum(n for angle, n in digits.items() if angle) < 12:
+        return page, None
+    angle, count = digits.most_common(1)[0]
+    if not angle or count < sum(digits.values()) or facing[angle] < .95 * sum(facing.values()):
+        return page, 0
+    obj = copy(page.page_obj)
+    obj.rotate = (page.rotation - angle) % 360
+    obj.attrs = dict(obj.attrs, Rotate=obj.rotate)
+    upright = Page(page.pdf, obj, page.page_number, initial_doctop=page.initial_doctop)
+    return drop_watermark(upright), angle
+
+
 def load_pdf(path):
     import pdfplumber
     from . import printed
     fname = os.path.basename(path)
     grids, pages_lines, ocr_lines = [], [], []      # ocr_lines: 글자 쪽은 글자 줄, 스캔 쪽은 OCR 줄
+    turns = {}
     with pdfplumber.open(path) as pdf:
         for pno, page in enumerate(pdf.pages, 1):
-            page = drop_watermark(page)
+            page, turn = text_page(page)
+            if turn is not None:
+                turns[pno] = turn
             words = page.extract_words(keep_blank_chars=False, use_text_flow=False)
             if len(words) < 5:                       # 글자 레이어가 없는 쪽 = 스캔본 → OCR
                 sg = _scanned_page(path, fname, pno)
@@ -287,6 +320,14 @@ def load_pdf(path):
             ocr_lines.append(lines)
             raw = _pdf_grid(fname, pno, lines, rects=page.rects)
             grids.append(printed.narrow(raw, lines, pno))
+    grids = _assemble_pdf(fname, grids, pages_lines, ocr_lines)
+    if grids and turns:
+        grids[0].pdf_turns = turns
+    return grids
+
+
+def _assemble_pdf(fname, grids, pages_lines, ocr_lines):
+    from . import printed
     if len(grids) > 1 and all(pages_lines) and grids[0].print_layout == "card":
         series = printed.continuous_cards(grids[0], pages_lines)
         if series is not None:

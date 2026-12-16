@@ -12,7 +12,7 @@ from copy import copy
 import io
 import os
 
-from ..grid import Cell, Grid, content_key, drop_watermark, source_grids
+from ..grid import Cell, Grid, content_key, source_grids, text_page
 from ..leave_table import payroll_grid
 from ..schema import SourceRef
 
@@ -43,7 +43,7 @@ def _pdf_tables(path: str) -> dict[str, Grid]:
     out = {}
     with pdfplumber.open(path) as pdf:
         for pno, page in enumerate(pdf.pages, 1):
-            page = drop_watermark(page)
+            page, _ = text_page(page)
             for ti, t in enumerate(page.find_tables()):
                 rows = t.extract()
                 if not rows or len(rows) < 2:
