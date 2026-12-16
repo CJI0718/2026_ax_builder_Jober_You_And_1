@@ -729,7 +729,7 @@ def apply_post(records: list[PayrollRecord], store: Store | None):
             for q in rec.questions:
                 k = classify(q)
                 exact = a["args"].get("question")
-                if k.code == code and (k.code in ACKABLE or k.code in WAIVABLE) and (q == exact if exact else code not in {"other", "formula_link"}):
+                if k.code == code and (k.code in ACKABLE or k.code in WAIVABLE) and (q == exact if exact else code not in {"other", "formula_link", "slip_scope"}):
                     rec.resolved.append({"question": q, "reason": a["reason"], "by": a["by"], "at": a["at"],
                                          "action_id": a["id"]})
                     closed = True
@@ -968,7 +968,14 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
     cols = {c for _, c in hits}
     transposed = rec.layout == "전치형" or len(rows) > len(cols) * 2
     masked = set()
-    if transposed:
+    if rec.layout == "연속 명세서":
+        # 첫 장의 이름은 공통 머리글이 아니다. 이 사람의 금액과 바로 왼쪽 항목명만 함께 보여 준다.
+        transposed = False
+        rset = list(range(min(rows), max(rows) + 1))
+        cset = sorted(cols | {c - 1 for c in cols if c > 1})
+        masked = {(r, c) for r in rset for c in cset if (r, c) not in hits and (r, c + 1) not in hits
+                  and norm(grid.get(r, c)) not in {"지급항목", "공제항목", "지급액", "공제액"}}
+    elif transposed:
         rset = list(range(min(rows), max(rows) + 1))
         if rec.layout == "전치형":
             # 표 정보에 기록한 헤더 위치는 원본에서 항목명이 있는 열이다.

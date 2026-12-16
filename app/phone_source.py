@@ -75,5 +75,5 @@ def evidence(path, rec, tables, marks=()):
                 warning=not amount.edit, changed=bool(amount.edit) or pos in marked)
             continue
         add(cell["label"], cell["v"] or "빈칸", address, changed=pos in marked)
-    return dict(sheet=win["sheet"], entries=entries, row=rec.row_source.row, file=rec.file,
+    return dict(sheet=win["sheet"], entries=entries, row=rec.row_source.row, file=rec.file, span=review.source_span(rec),
                 marked=sum(e["changed"] for e in entries), source=_address(rec.row_source))

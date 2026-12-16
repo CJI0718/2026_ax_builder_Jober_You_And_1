@@ -1,7 +1,7 @@
 {% macro show(sl, kind='', expanded=false) -%}
 {% if sl and sl.entries %}
 <details class="msource"{{ ' open' if expanded }}>
-  <summary>{{ kind }} {{ sl.entries[0].value }} · 원본 {{ sl.source }}{% if sl.marked %} · 변경 {{ sl.marked }}칸{% endif %}</summary>
+  <summary>{{ kind }} {{ sl.entries[0].value }} · 원본 {{ sl.span or sl.source }}{% if sl.marked %} · 변경 {{ sl.marked }}칸{% endif %}</summary>
   <p>{{ sl.file }}{% if sl.sheet %} · {{ sl.sheet }}{% endif %}</p>
   <table aria-label="직원별 원본 대조">
     <thead><tr><th>위치와 항목</th><th>원본 값</th></tr></thead>

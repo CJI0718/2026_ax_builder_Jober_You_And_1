@@ -562,8 +562,14 @@ def co_check(wp, period):
     group = next((g for i, g in enumerate(groups) if str(i) == request.args.get("topic")), None)
     if group:
         rows = [r for r in rows if r.record_id in group["records"]]
+    spans = {r.record_id: span for r in rows if (span := RV.source_span(r))}
+    source_order = bool(spans) and request.args.get("order") != "name"
+    if source_order:
+        rows.sort(key=lambda r: (order.get(r.status, 3), worklist.queue_key(r)))
+    matched = sum(len(r.checks) == 3 and all(c.ok for c in r.checks) for r in rows if r.record_id in spans)
     return _co_render("co_check.html", wp, period, rows=rows, s=_summary(recs), classify=RV.classify,
-                      groups=groups, group=group, review_title=worklist.review_title)
+                      groups=groups, group=group, review_title=worklist.review_title, spans=spans,
+                      source_order=source_order, matched=matched)
 
 
 def _notice_lines(wp, period, recs):
@@ -1369,6 +1375,7 @@ def review_view(rid):
                                                  ("deduction_total", "공제총액", rec.deduction_total),
                                                  ("net", "실지급액", rec.net))]
     return render_template("review.html", rec=rec, key=key, res=res, win=win, qs=qs, amounts=amounts,
+                           source_span=RV.source_span(rec),
                            remaining=len(remaining), position=number, more=len(remaining) > int(bool(number)),
                            balance=worklist.check_amounts(rec),
                            legal=legal_checklist(rec), Status=Status, cands=_memo_cands(rec),
@@ -1537,6 +1544,8 @@ def review_act(rid):
                 raise ValueError("기타 사유는 같은 직원의 질문도 하나씩 대조한 뒤 확인해 주세요.")
             if scope_file and code == "formula_link":
                 raise ValueError("다른 직원을 참조한 수식은 직원별로 각 칸의 근거를 확인해 주세요.")
+            if scope_file and code == "slip_scope":
+                raise ValueError("직원마다 명세서의 시작과 끝이 달라요. 원본 범위를 한 명씩 확인해 주세요.")
             args = {"code": code} if scope_file else {"code": code, "question": question}
             STORE.add_action("ack", target, args, by, reason, ctx)
         else:

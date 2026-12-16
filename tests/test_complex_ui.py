@@ -1,0 +1,68 @@
+"""직원별 원본 범위와 월별 문의. 한 명의 확인을 다른 사람에게 적용하지 않는다."""
+import io
+
+import pytest
+
+from jober_payroll import review
+from jober_payroll.schema import Status
+from scripts.bench_complex import generate
+from test_delivery import company
+
+
+def upload(company, sample):
+    run, mobile, c, _ = company
+    response = c.post("/upload", data={"file": (io.BytesIO(sample.path.read_bytes()), sample.path.name)})
+    assert response.status_code == 302
+    m = mobile.M()
+    m.profile.update(company="가상카페", office="시연사무소", office_addr="office@example.test")
+    with run.app.test_request_context("/m"):
+        mobile.review_period(m, "가상카페", sample.data.period)
+    m.save()
+    return [r for _, r in run.STATE["index"].values() if r.file == sample.path.name]
+
+
+@pytest.mark.parametrize("kind", ["slips", "pages"])
+def test_mobile_and_desk_show_the_same_payroll_ranges(company, tmp_path, kind):
+    run, mobile, c, _ = company
+    sample = generate(tmp_path, 171101, 13, kind)
+    records = upload(company, sample)
+    assert len(records) == len(sample.data.rows)
+    desk = c.get("/c/가상카페/2026-12/check").get_data(as_text=True)
+    assert desk.count('class="span-ref"') == len(records)
+    mobile_home = c.get("/m").get_data(as_text=True)
+    assert "사무소에 확인할 1가지" in mobile_home
+    letter = c.get("/m/office/2026-12").get_data(as_text=True)
+    for record in records:
+        span = review.source_span(record)
+        assert span and span in desk and span in letter and span in mobile_home
+        rid = record.record_id
+        phone = c.get("/m/row/"+rid).get_data(as_text=True)
+        assert span in phone and record.employee.name in phone
+        assert all(r.employee.name not in phone for r in records if r != record)
+        assert record.employee.birth not in letter
+    assert desk.index(review.source_span(records[0])) < desk.index(review.source_span(records[1]))
+
+
+def test_only_selected_employee_can_be_acknowledged(company, tmp_path):
+    run, mobile, c, _ = company
+    sample = generate(tmp_path, 171101, 13, "slips")
+    records = upload(company, sample)
+    rec = records[1]
+    key, _ = run.STATE["index"][rec.record_id]
+    result = run.STATE["results"][key]
+    window = review.original_window(run.STATE["paths"][key], rec, result.tables)
+    cells = [cell["v"] for row in window["rows"] for cell in row["cells"]]
+    assert rec.employee.name in cells and "기본급" in cells and "소득세" in cells
+    assert all(other.employee.name not in cells for other in records if other != rec)
+    question = next(q for q in rec.questions if review.classify(q).code == "slip_scope")
+    buf = dict(op="ack", code="slip_scope", question=question, reason="원본 범위 확인",
+               revision=run._review_revision(rec))
+    url = "/review/"+rec.record_id+"/act"
+    response = c.post(url, data=dict(buf, scope="file"))
+    assert response.status_code == 302 and "k=err" in response.location
+    assert all(run.STATE["index"][r.record_id][1].status == Status.REVIEW for r in records)
+    assert c.post(url, data=buf).status_code == 302
+    assert run.STATE["index"][rec.record_id][1].status == Status.CONFIRMED
+    assert all(run.STATE["index"][r.record_id][1].status == Status.REVIEW for r in records if r != rec)
+    newer = c.get("/m/office/2026-12").get_data(as_text=True)
+    assert rec.employee.name not in newer and records[0].employee.name in newer

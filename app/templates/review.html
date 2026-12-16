@@ -46,7 +46,7 @@
 <div class="rv">
 <!-- 왼쪽: 원본 -->
 <section class="card">
-  <h4>원본 <span class="muted small">{{ res.file }}{% if win %} · '{{ win.sheet }}'{% endif %}</span></h4>
+  <h4>원본{% if source_span %} {{ source_span }}{% endif %} <span class="muted small">{{ res.file }}{% if win %} · '{{ win.sheet }}'{% endif %}</span></h4>
   {% if win %}
   <div class="legend small"><span class="cellmark hit">읽은 칸</span> <span class="cellmark unread">같은 행인데 읽지 않은 숫자 칸</span>
     {% if win.transposed %} · 직원이 열로 놓인 표{% endif %} · 표를 좌우로 움직여 원본을 확인하세요.</div>
@@ -315,9 +315,9 @@
     {% endif %}
     {% if k.form == 'ack' %}
       <form action="{{ url_for('review_act', rid=rec.record_id) }}" method="post" class="mini"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="op" value="ack"><input type="hidden" name="code" value="{{ k.code }}">
-        <input name="reason" placeholder="확인 근거 (필수, 예: 사무소 회신 — 환급 맞음)" size="34" required>
+        <input name="reason" aria-label="{{ k.label }} 확인 근거" placeholder="{{ '확인 근거 (예: 원본 성명과 지급·공제 대조)' if k.code in ('slip_scope', 'block_layout') else '확인 근거 (필수, 예: 사무소 회신 — 환급 맞음)' }}" size="34" required>
         <input type="hidden" name="question" value="{{ q }}">
-        {% if k.code not in ('other', 'formula_link') %}<label class="small"><input type="checkbox" name="scope" value="file"> 이 파일의 같은 사유 모두</label>{% endif %}
+        {% if k.code not in ('other', 'formula_link', 'slip_scope') %}<label class="small"><input type="checkbox" name="scope" value="file"> 이 파일의 같은 사유 모두</label>{% endif %}
         <button class="btn small">확인 처리</button></form>
       {% if k.owner == '사무소' %}<div class="small"><a href="{{ url_for('inquiry', key=key) }}">사무소 확인 요청문 만들기 →</a></div>{% endif %}
     {% endif %}

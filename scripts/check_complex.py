@@ -1,0 +1,141 @@
+"""합성 대장 한 파일의 PC 업로드·휴대폰 대조·개별 확인을 격리한 브라우저에서 검사한다."""
+from argparse import ArgumentParser
+import logging
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import threading
+
+from playwright.sync_api import sync_playwright
+from werkzeug.serving import make_server
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "app")]
+from scripts.bench_complex import generate
+from jober_payroll.review import source_span
+
+
+def rehearse(browser, base, run, mobile, sample, shots):
+    page = browser.new_page(viewport={"width": 1366, "height": 840})
+    page.set_default_timeout(7000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("response", lambda r: errors.append((r.status, r.url)) if r.status >= 400 else None)
+    page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(base+"/") else route.abort())
+
+    def capture(label):
+        width = page.viewport_size["width"]
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (label, width)
+        if shots:
+            page.screenshot(path=shots / f"{sample.kind}-{label}-{width}.png")
+
+    page.goto(base+"/admin")
+    with page.expect_file_chooser() as fc:
+        page.locator("form[data-upload] button").first.click()
+    fc.value.set_files(sample.path)
+    page.get_by_text("가상카페", exact=True).first.wait_for()
+    key, result = next(iter(run.STATE["results"].items()))
+    people = result.records
+    assert len(people) == len(sample.data.rows)
+    wp, period = "가상카페", sample.data.period
+    check = base+f"/c/{wp}/{period}/check"
+    m = mobile.M()
+    m.profile.update(company=wp, office="시연사무소", office_addr="office@example.test")
+    m.set_stage("ready")
+    with run.app.test_request_context("/m"):
+        mobile.review_period(m, wp, period)
+    m.save()
+    rows = page.locator("tr.check-row")
+    capture("agency")
+    page.goto(check)
+    assert rows.count() == len(people)
+    capture("list")
+    page.get_by_text("이름순 보기").click()
+    assert [r.inner_text() for r in rows.locator("td:nth-child(2) b").all()] == sorted(r.employee.name for r in people)
+    page.get_by_text("원본순 보기").click()
+    for i, r in enumerate(people):
+        assert source_span(r) in rows.nth(i).inner_text()
+    who = people[1]
+    page.locator("#check-find").fill(who.employee.name)
+    assert page.locator(".check-row:visible").count() == 1
+    page.locator(".span-ref:visible").click()
+    assert source_span(who) in page.locator("h4").all_inner_texts()[0] or page.get_by_text(
+        "원본 "+source_span(who), exact=False).count()
+    original = page.locator("table.orig").first.inner_text()
+    assert who.employee.name in original
+    assert all(r.employee.name not in original for r in people if r != who)
+    page.locator("a.cell-link").first.click()
+    assert page.locator("#cell-note").is_visible()
+    capture("review")
+    page2 = browser.new_page()
+    page2.on("pageerror", lambda e: errors.append(str(e)))
+    page2.on("response", lambda r: errors.append((r.status, r.url)) if r.status >= 400 else None)
+    page2.set_default_timeout(7000)
+    page2.route("**/*", lambda route: route.continue_() if route.request.url.startswith(base+"/") else route.abort())
+    desk, page = page, page2
+    for width in (320, 390, 768):
+        page.set_viewport_size(dict(width=width, height=844))
+        page.goto(base+"/m")
+        capture("owner")
+        card = page.locator(".moffice")
+        card.locator("summary").first.click()
+        assert card.locator("a.source-item").count() == len(people)
+        capture("expanded")
+        card.locator("a.source-item").nth(1).click()
+        source = page.locator(".msource").inner_text()
+        assert who.employee.name in source and source_span(who) in source
+        assert all(r.employee.name not in source for r in people if r != who)
+        assert "기본급" in source and "소득세" in source
+        capture("employee")
+        page.goto(base+"/m")
+        page.get_by_text("메일 초안 보기", exact=True).first.click()
+        assert "/m/office/" in page.url
+        capture("draft")
+    form = desk.locator("form:has(input[name=op][value=ack])").first
+    form.locator("input[name=reason]").fill("원본의 직원별 지급·공제 범위 확인")
+    form.locator("button").click()
+    desk.wait_for_load_state("load")
+    assert run.STATE["index"][who.record_id][1].status.value == "확정"
+    assert sum(r.status.value == "보류" for _, r in run.STATE["index"].values()) == len(people)-1
+    page.goto(base+"/m")
+    page.locator(".moffice summary").first.click()
+    assert page.locator(".moffice a.source-item").count() == len(people)-1
+    assert not run.read_log()
+    assert not errors, errors
+    print(sample.kind, "원본 전체 대조", len(people), "직원 한 명 확인 후 남음", len(people)-1,
+          "화면 1366/768/390/320 · 발송 0건 · 브라우저 오류 0건")
+
+
+def main():
+    cli = ArgumentParser()
+    cli.add_argument("--channel", choices=["chrome", "msedge"], default="chrome")
+    cli.add_argument("--kind", choices=["slips", "pages"], default="slips")
+    cli.add_argument("--shots", type=Path)
+    args = cli.parse_args()
+    if args.shots:
+        args.shots.mkdir(parents=True, exist_ok=True)
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    with TemporaryDirectory() as tmp, sync_playwright() as pw:
+        os.environ.update(JOBER_OUTPUT_DIR=tmp, JOBER_AI_HEADERS="0", JOBER_LLM="0", JOBER_MAIL_POLL_MIN="0")
+        sys.argv = ["run.py"]
+        import run
+        import mobile
+        run.PRELOAD_SAMPLES = False
+        run.load_all()
+        assert Path(tmp).resolve() == Path(run.OUT).resolve()
+        sample = generate(tmp, 171101, 13, args.kind)
+        with make_server("127.0.0.1", 0, run.app) as http:
+            thread = threading.Thread(target=http.serve_forever, daemon=True)
+            thread.start()
+            try:
+                browser = pw.chromium.launch(channel=args.channel)
+                rehearse(browser, "http://127.0.0.1:"+str(http.server_port), run, mobile, sample, args.shots)
+                browser.close()
+            finally:
+                http.shutdown()
+                thread.join()
+
+
+if __name__ == "__main__":
+    main()

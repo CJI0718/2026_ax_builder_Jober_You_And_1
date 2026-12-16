@@ -335,7 +335,16 @@
 .check-grid summary { cursor: pointer; font-weight: 600; color: #394b75; }
 .check-grid .q { margin: 8px 0; line-height: 1.6; }
 .check-grid .check-row[hidden] { display: none; }
+.span-guide { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+  margin: 10px 0; background: #f1f5ff; color: #364365; padding: 12px 16px; border-radius: 14px;
+  font-size: 14px; line-height: 1.6; word-break: keep-all; }
+.span-guide b { color: #19274b; }
+.span-guide .btn { min-height: 40px; }
+.check-grid .span-ref { display: inline-flex; align-items: center; min-height: 26px; font-weight: 700;
+  color: #2246a3; font-variant-numeric: tabular-nums; }
+.check-grid .span-ref:hover, .check-grid .span-ref:focus { text-decoration: underline; }
 @media (max-width: 930px) {
+  .check-grid .span-ref, .span-guide .btn { min-height: 44px; }
   .check-head h1 { font-size: 22px; }
   .check-head .muted { font-size: 14px; }
   .check-head + .filter-list { display: none; }

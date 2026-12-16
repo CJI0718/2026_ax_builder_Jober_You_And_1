@@ -9,18 +9,28 @@
 </div>
 {% if groups %}
 <nav class="filter-list" aria-label="확인 사유">
-  <a href="{{ url_for('co_check', wp=wp, period=period) }}" {% if not group %}aria-current="page"{% endif %}>전체 {{ s.n }}</a>
+  <a href="{{ url_for('co_check', wp=wp, period=period, order=request.args.get('order')) }}" {% if not group %}aria-current="page"{% endif %}>전체 {{ s.n }}</a>
   {% for t in groups %}
-  <a href="{{ url_for('co_check', wp=wp, period=period, topic=loop.index0) }}" {% if t is sameas group %}aria-current="page"{% endif %}>{{ t.label }} · {{ t.records|length }}명</a>
+  <a href="{{ url_for('co_check', wp=wp, period=period, topic=loop.index0, order=request.args.get('order')) }}" {% if t is sameas group %}aria-current="page"{% endif %}>{{ t.label }} · {{ t.records|length }}명</a>
   {% endfor %}
 </nav>
 <form class="check-select" method="get">
+  {% if request.args.get('order') == 'name' %}<input type="hidden" name="order" value="name">{% endif %}
   <select name="topic" aria-label="확인 사유">
     <option value="">전체 {{ s.n }}명</option>
     {% for t in groups %}<option value="{{ loop.index0 }}"{% if t is sameas group %} selected{% endif %}>{{ t.label }} · {{ t.records|length }}명</option>{% endfor %}
   </select>
   <button class="btn small ghost">적용</button>
 </form>
+{% endif %}
+{% if spans %}
+<div class="span-guide">
+  <div>
+    <b>여러 줄로 읽은 내역 {{ spans|length }}건 중 {{ matched }}건이 지급·공제·실지급액 검산을 통과했어요.</b>
+    <div>직원별 원본 범위를 대조해 다른 사람의 금액이 섞이지 않았는지 확인하세요.</div>
+  </div>
+  <a class="btn small ghost" href="{{ url_for('co_check', wp=wp, period=period, topic=request.args.get('topic'), order='name' if source_order else 'source') }}">{{ '이름순 보기' if source_order else '원본순 보기' }}</a>
+</div>
 {% endif %}
 <div id="check-count" class="small muted" role="status"></div>
 <div class="tablebox check-box">
@@ -37,6 +47,7 @@
   <td class="r" data-title="공제총액">{{ r.deduction_total.value|won if r.deduction_total else '—' }}</td>
   <td class="r" data-title="실지급액"><b>{{ r.net.value|won if r.net else '—' }}</b></td>
   <td class="small qcol">
+    {% if r.record_id in spans %}<a class="span-ref" href="{{ url_for('review_view', rid=r.record_id) }}" aria-label="{{ r.employee.name }} 원본 {{ spans[r.record_id] }} 대조">원본 {{ spans[r.record_id] }} ›</a>{% endif %}
     {% if r.questions %}
     <details><summary>{{ group.label if group else review_title(r) }}{% if r.questions|length > 1 %} 외 {{ r.questions|length - 1 }}건{% endif %}</summary>
     {% for q in r.questions %}{% set k = classify(q) %}<div class="q"><span class="owner o-{{ '사무소' if k.code in r.escalated else k.owner }}">{{ '사무소 문의' if k.code in r.escalated else k.owner }}</span> {{ q }}</div>{% endfor %}
