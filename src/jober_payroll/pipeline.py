@@ -48,12 +48,14 @@ def process_file(path: str, store=None, *, patterns=True, ai_provider=None, cach
         r.file_sha = sha
     from .review import draft_signals, _grids
     from .offices import detect_origin
-    if res.kind in ("xlsx", "xlsm", "xls") and res.records:
-        from .sheets import check_coverage
+    if res.kind in ("xlsx", "xlsm", "xls", "csv") and res.records:
+        from .sheets import check_coverage, check_pending
         from .formula_links import check_formula_links
         grids = _grids(path)
-        check_coverage(res, grids)
-        check_formula_links(res.records, grids)
+        check_pending(res, grids)
+        if res.kind != "csv":
+            check_coverage(res, grids)
+            check_formula_links(res.records, grids)
     res.signals = draft_signals(path)
     try:
         res.origin = detect_origin(_grids(path), res.file)

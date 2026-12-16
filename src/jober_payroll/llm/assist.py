@@ -15,9 +15,11 @@ import tempfile
 import time
 import uuid
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 from . import config, layout as L, views as V
+from ..page_blocks import PARTIAL
 
 LOG_DIR = os.path.join(config.ROOT, "loop", "llm", "runs")
 CACHE_DIR = os.path.join(config.ROOT, "outputs", "llm_cache")
@@ -102,6 +104,8 @@ def trigger(res) -> str | None:
         return "0명"
     if 2 * sum(_doubted(r) for r in res.records) >= len(res.records):      # 절반 이상 (전원이면 부서명을 직원으로 읽은 줄 때문에 놓침)
         return "구조 의심"
+    if all(any(q.startswith(PARTIAL) for q in r.questions) for r in res.records):
+        return "다단 제목"
     return None
 
 
@@ -140,7 +144,7 @@ def _blocked(cfg) -> str | None:
 def _file_key(path, cfg, year):
     with open(path, "rb") as f:
         return (os.path.abspath(path), hashlib.file_digest(f, "sha256").digest(), year, cfg.mode,
-                cfg.model, cfg.decision_model, cfg.effort, cfg.dec_tries, cfg.replay, _review_enabled(cfg))
+                cfg.model, cfg.decision_model, cfg.effort, cfg.dec_tries, cfg.replay, _review_enabled(cfg), cfg.titles_only)
 
 
 def _review_enabled(cfg):
@@ -215,7 +219,13 @@ def _solve(path, year, transport, cfg, summary):
         run = run_decisions(path, year, transport=tr.get("decisions"), cfg=cfg)
         parts.append(("decisions", run))
     checking = _review_enabled(cfg) and _needs_labels(run)
-    if mode == "react" or (mode == "cascade" and (checking or not _good(run.final_eval))):
+    if mode == "cascade" and cfg.titles_only:
+        if (not _ok(run.final_eval) and 0 < run.turns < cfg.max_turns and not run.retry_after
+                and run.tokens_in + run.tokens_out < cfg.max_tokens):
+            from .titles import retry_titles
+            run = retry_titles(path, year, cfg, tr.get("responses"))
+            parts.append(("titles", run))
+    elif mode == "react" or (mode == "cascade" and (checking or not _good(run.final_eval))):
         from .agent import run_agent
         run = run_agent(path, year, transport=tr.get("responses"), cfg=cfg)
         parts.append(("react", run))
@@ -265,10 +275,19 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
             from .titles import assist_titles
             return assist_titles(path, res, year, cfg, why)
         return None
+    if why == "다단 제목" and cfg.mode == "react":
+        return None
     views = V.views(path)
     if not views:
         return None
+    if cfg.mode in ("decisions", "cascade"):
+        from . import titles
+        if why == "다단 제목" or titles.multiline(views):
+            # 자격을 갖춘 다단표는 객관식이 실패해도 원본으로 전환하지 않는다.
+            cfg = replace(cfg, trust=False, titles_only=True)
     fp = fingerprint(path)
+    if cfg.titles_only:
+        fp += "-multi-titles"
     if _review_enabled(cfg):
         fp += "-label-review"
     t0 = time.time()
@@ -322,7 +341,7 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
         ap = L.apply(spec, views, year)
         summary["unclassified"] = sum(f["role"] in ("pay", "ded") and not f.get("std")
                                       for f in spec["fields"])
-        if why == "구조 의심" and not _better(res.records, ev, ap.records):
+        if res.records and not _better(res.records, ev, ap.records):
             res.skipped.append("LLM 보조: 배치표 결과가 규칙 엔진보다 낫지 않아 규칙 결과 유지")
             summary["adopted"] = False
         else:

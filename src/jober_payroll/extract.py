@@ -5,7 +5,7 @@
 - 2단헤더: 윗줄에 근태/지급/공제 그룹, 아랫줄에 항목
 - 2행1인: 직원 한 명이 두 줄 (나하고 출력형). 아랫줄에 근무일수·시간
 - 전치형: 직원이 열 → 격자를 뒤집어 가로표로 읽는다
-- 카드형: 시트 하나 = 직원 한 명, 라벨-값 쌍
+- 카드형: 라벨과 값이 짝을 이룬 명세서. 한 시트에 세로로 인쇄한 여러 장도 구분한다.
 
 금액은 모두 원본 셀에서 읽고 SourceRef를 붙인다.
 """
@@ -412,6 +412,9 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
     if g.nrows == 0:
         return
     if _looks_card(g):
+        from .slips import read_series
+        if read_series(g, res, year):
+            return
         _parse_card(g, res, year)
         return
     orig = g
@@ -447,7 +450,8 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
     # → 합계 행이 없는 위쪽 조각 직원들이 합계 검산 없이 확정됐다.
     repeats = set()
     if not g.transposed:
-        sig = lambda r: tuple(H.norm(v) if isinstance(v, str) else v for _, v in g.row_values(r))
+        # 다음 쪽의 제목 순서가 같아도 열이 이동하면 기존 항목 위치를 재사용할 수 없다.
+        sig = lambda r: tuple((c, H.norm(v) if isinstance(v, str) else v) for c, v in g.row_values(r))
         kept = []
         for h in hdr_rows:
             if kept and h == kept[-1] + 1 and (_same_header_meaning(g, kept[-1], h)
@@ -1704,6 +1708,7 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
 # ───────────────────────── 카드형 (시트 = 직원 1명)
 
 def _parse_card(g: Grid, res: FileResult, year):
+    from .sheets import pending_note
     pos = {}
     for (r, c), cell in g.cells.items():
         if isinstance(cell.value, str):
@@ -1763,7 +1768,7 @@ def _parse_card(g: Grid, res: FileResult, year):
         r = hr + 1
         while r <= g.nrows:
             lab = g.get(r, hc)
-            if lab is None:
+            if lab is None or (isinstance(lab, str) and pending_note(g.row_values(r))):
                 r += 1
                 continue
             hit = H.lookup(lab)

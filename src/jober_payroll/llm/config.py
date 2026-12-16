@@ -78,6 +78,7 @@ class Config:
     review_labels: bool = False
     provider: str = "openai"
     cache_only: bool = False
+    titles_only: bool = False   # 부분 판독을 보완할 때 원본으로 재시도하지 않는다 (내부 전용).
 
 
 def load(provider=None, *, cache_only=False) -> Config:

@@ -86,6 +86,12 @@ KINDS = [
          "소득세와 지방소득세 열이 바뀌어도 공제 합계는 같아요. 작성처의 코드표로 각 항목을 확인하고 근거를 남겨 주세요. 다르면 항목명이 표기된 원본으로 교체해 주세요."),
     Kind("pattern_check", r"반복 양식의 합계 오류로 배치 대조 필요", OWNER_STAFF, "ack", "반복 양식 원본 대조",
          "다른 직원과 항목 위치가 같은지 원본을 보고 근거를 남겨 주세요. 실제 금액 오류는 별도로 고쳐야 합니다."),
+    Kind("slip_scope", r"연속 인쇄한 명세서의 직원별 구역 확인", OWNER_STAFF, "ack", "직원별 명세서 범위",
+         "성명부터 실지급액까지 같은 직원의 지급·공제 내역인지 원본과 대조해 주세요."),
+    Kind("pending_adjustment", r"정산 대기 금액이 있어요", OWNER_OFFICE, "none", "정산 대기 금액",
+         "대상 직원과 귀속월이 확인되면 정산 결과를 반영한 급여대장으로 교체해 주세요."),
+    Kind("partial_block", r"여러 줄 급여대장에서 일부 줄만 읽었어요", OWNER_OFFICE, "none", "누락된 급여 항목",
+         "직원마다 지급과 공제 내역이 모두 보이도록 한 줄로 정리한 급여대장을 요청해 주세요."),
     Kind("block_layout", r"여러 줄 급여대장 배치 확인|한 칸에 여러 값이 있음", OWNER_STAFF, "ack", "직원별 여러 줄 대조",
          "직원 한 명의 지급·공제와 실지급액이 어느 줄까지 이어지는지 원본과 나란히 확인하세요."),
     Kind("source_identity", r"직원 식별 정보가 서로 다름|직원 식별 정보가 없고 참고용", OWNER_OFFICE, "none", "직원 식별 정보 대조",
@@ -879,6 +885,21 @@ def _attendance_row(grids, rec, positions):
     if cells:
         return {"sheet": g.sheet, "row": src.row, "header": aux["header"], "cells": cells,
                 "name": _fmt(g.get(src.row, aux["cols"]["성명"]))}
+
+
+def source_span(rec):
+    """직원 이름부터 마지막으로 읽은 금액까지. 시트 밖 참조나 전치·원장에는 범위를 표시하지 않는다."""
+    ref = rec.row_source
+    if not ref or not ref.row or ref.page or not (
+            rec.layout in ("연속 명세서", "다단 급여대장", "한 칸 여러 금액", "세로 명세", "번호가 있는 직원 블록")
+            or rec.layout.startswith("LLM배치")):
+        return ""
+    end = ref.row
+    for a in (rec.gross, rec.deduction_total, rec.net, *(item.amount for item in rec.items)):
+        if not a or not a.source or a.source.sheet != ref.sheet or not a.source.row:
+            continue
+        end = max(end, a.source.row)
+    return f"{ref.row}~{end}행" if end > ref.row else ""
 
 
 def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:

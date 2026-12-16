@@ -10,6 +10,33 @@ from .normalize import parse_amount
 
 EXCEL = ("xlsx", "xls", "xlsm")
 MISSING = "금액이 있는 직원 표를 읽지 않은 시트"
+_PENDING = re.compile(r"미반영|미배정|귀속미정|대상자미정|정산보류|추후정산|별도정산예정|추가지급예정")
+
+
+def pending_note(values):
+    """직원과 연결되지 않은 정산 메모. 항목 합이 맞아도 이 숫자를 무시하거나 직전 사람에게 더하지 않는다."""
+    if not 2 <= len(values) <= 4:
+        return False
+    if not any(isinstance(v, str) and _PENDING.search(re.sub(r"\s+", "", v)) for _, v in values):
+        return False
+    return any(parse_amount(v).value not in (None, 0) for _, v in values)
+
+
+def check_pending(res, grids):
+    for g in grids:
+        if g.hidden_sheet:
+            continue
+        rows = sorted({r for (r, _), cell in g.cells.items() if isinstance(cell.value, str)
+                       and _PENDING.search(re.sub(r"\s+", "", cell.value))})
+        pending = [r for r in rows if pending_note(g.row_values(r))]
+        if not pending:
+            continue
+        where = ", ".join(f"{r}행" for r in pending[:5])
+        note = f"'{g.sheet}' {where}에 정산 대기 금액이 있어요. 어느 직원의 어느 달 급여에 포함할지 확인해 주세요."
+        res.skipped.append(note)
+        for rec in res.records:
+            if g.kind == "csv" or (rec.row_source and rec.row_source.sheet == g.sheet):
+                rec.questions.append(note)
 
 
 def _titles(g, end):

@@ -181,9 +181,12 @@ def _cards(g, vid):
 def _stacked(g, vid):
     """여러 줄 헤더와 직원 블록이 같은 모양으로 쌓인 표. 하나라도 어긋나면 포기한다."""
     from .extract import _is_name
+    from . import page_blocks
     for h in range(1, min(30, g.nrows) + 1):
         header = g.row_values(h)
-        if not any(H.lookup(v) and H.lookup(v)[0] in (H.PAY, H.DED) for _, v in header):
+        # 첫 줄에는 세 합계만, 뒤의 줄들에 세부 항목을 배치한 인쇄형도 있다.
+        if not any((hit := H.lookup(v)) and hit[0] in (H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET)
+                   for _, v in header):
             continue
         for height in range(2, 6):
             first = h + height
@@ -205,13 +208,16 @@ def _stacked(g, vid):
                 name = next(f for f in fields if f["std"] == "성명")
                 if name["dr"] != 0:
                     continue
-                starts = list(range(first, g.nrows + 1, height))
+                pages = page_blocks.starts(g, h, height, name["c"])
+                starts = pages or list(range(first, g.nrows + 1, height))
                 if len(starts) < 2 or not all(_is_name(g.get(r, name["c"])) for r in starts):
                     continue
                 used = {(r + f["dr"], f["c"]) for r in starts for f in fields}
                 if not _covered(g, used, first):
                     continue
                 spec = {"views": [vid], "first_data_row": first, "block_height": height, "fields": fields}
+                if pages:
+                    spec["start_rows"] = pages
                 return Pattern("다단 급여대장", spec, starts, f"원본 {g.sheet} {h}~{first - 1}행의 항목과 "
                                f"직원별 {height}행 블록이 같은 배치로 반복됨", h)
 
@@ -414,6 +420,9 @@ def recover(path, res):
             r for r in res.records if r.row_source and r.row_source.sheet == g.sheet]
         partial = FileResult(res.file, res.kind, records=current[:])
         if not _recover_one(g, partial):
+            if len(grids) == 1 and current:
+                from .page_blocks import mark_partial
+                mark_partial(g, current)
             continue
         if current:
             existing = {id(r) for r in current}
