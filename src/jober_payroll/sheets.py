@@ -15,6 +15,13 @@ _PENDING = re.compile(r"미반영|미배정|귀속미정|대상자미정|정산�
 
 def pending_note(values):
     """직원과 연결되지 않은 정산 메모. 항목 합이 맞아도 이 숫자를 무시하거나 직전 사람에게 더하지 않는다."""
+    if len(values) == 1 and isinstance(values[0][1], str):
+        # PDF에서 표 다음에 놓인 안내 문장은 칸이 나뉘지 않는 경우가 많다.
+        text = values[0][1].strip()
+        if not _PENDING.search(re.sub(r"\s+", "", text)):
+            return False
+        m = re.search(r"(?:^|[\s:：])([+-]?\d[\d,]*\s*원?)$", text)
+        return bool(m and parse_amount(m[1]).value not in (None, 0))
     if not 2 <= len(values) <= 4:
         return False
     if not any(isinstance(v, str) and _PENDING.search(re.sub(r"\s+", "", v)) for _, v in values):
@@ -35,7 +42,7 @@ def check_pending(res, grids):
         note = f"'{g.sheet}' {where}에 정산 대기 금액이 있어요. 어느 직원의 어느 달 급여에 포함할지 확인해 주세요."
         res.skipped.append(note)
         for rec in res.records:
-            if g.kind == "csv" or (rec.row_source and rec.row_source.sheet == g.sheet):
+            if g.kind in ("csv", "pdf", "ocr", "docx", "hwpx", "hwp") or (rec.row_source and rec.row_source.sheet == g.sheet):
                 rec.questions.append(note)
 
 

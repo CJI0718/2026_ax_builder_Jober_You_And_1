@@ -281,7 +281,12 @@ def extract_file(path: str, default_year=DEFAULT_YEAR, *, join_attendance=True) 
     try:
         grids = source_grids(path)
     except Exception as e:  # NF-5: 죽지 않고 미지원 표시
-        res.errors.append(f"파일 열기 실패: {e}")
+        reason = str(e)
+        if res.kind == "pdf" and (type(e).__name__ == "PDFPasswordIncorrect"
+                                  or type(e.__context__).__name__ == "PDFPasswordIncorrect"
+                                  or reason == "PDFPasswordIncorrect"):
+            reason = "암호가 걸린 PDF예요. 작성처에 열람 가능한 급여대장을 요청해 주세요."
+        res.errors.append(f"파일 열기 실패: {reason or '파일 형식과 손상 여부를 확인해 주세요.'}")
         return res
     file_texts = []  # 다른 시트에서 볼 맥락 (예: 거래처 목록)
     for g in grids:
@@ -302,7 +307,17 @@ def extract_file(path: str, default_year=DEFAULT_YEAR, *, join_attendance=True) 
             payroll = leave_table.payroll_grid(g)
             if payroll.separate_table:
                 res.skipped.append(payroll.separate_table)
-            _extract_grid(payroll, res, default_year, file_texts)
+            if payroll.print_layout == "stacked":
+                from .patterns import _recover_one
+                partial = FileResult(fname, res.kind)
+                if _recover_one(payroll, partial):
+                    res.records.extend(partial.records)
+                    res.tables.extend(partial.tables)
+                    res.skipped.extend(partial.skipped)
+                else:
+                    res.skipped.append(f"'{g.sheet}' 다단 급여표의 모든 직원과 합계를 대조할 수 없어요.")
+            else:
+                _extract_grid(payroll, res, default_year, file_texts)
             for rec in res.records[n0:]:
                 rec.notes.extend(notes)
         except Exception as e:
@@ -1754,6 +1769,10 @@ def _parse_card(g: Grid, res: FileResult, year):
                         period_source=psrc, pay_date=pay_date,
                         pay_date_source=f"'{g.sheet}'!{pd_cell.ref.cell}" if pd_cell else None,
                         employee=emp, row_source=name_cell.ref)
+    if g.print_layout == "card":
+        if not pd_cell:
+            rec.pay_date, rec.pay_date_source = find_pay_date(title, year)
+        rec.questions.append(f"PDF 개인 명세서 대조 — {g.sheet}의 직원과 좌우 지급·공제 항목을 확인해 주세요.")
     _record_unit(rec, unit, unit_src)
     for label, std in (("근무일수", "근무일수"), ("연장근로시간", "연장시간"), ("야간·휴일", "야간·휴일시간")):
         c = right(label)

@@ -46,6 +46,7 @@ class Grid:
     uncached_refs: dict = field(default_factory=dict)  # 펼친 표에서도 미계산 칸은 금액 셀과 별도로 원본 위치만 보존
     separate_table: str = ""                       # 같은 시트에서 급여와 분리한 표의 원본 위치
     notes: list = field(default_factory=list)       # 격자를 만들며 남긴 메모 (원장·카드를 펼친 경우) → 읽은 레코드 메모로
+    print_layout: str = ""                        # PDF 쪽별 명세서, 다단표, 제목 없는 이어진 쪽
 
     def get(self, r, c):
         cell = self.cells.get((r, c))
@@ -268,6 +269,7 @@ def drop_watermark(page):
 
 def load_pdf(path):
     import pdfplumber
+    from . import printed
     fname = os.path.basename(path)
     grids, pages_lines, ocr_lines = [], [], []      # ocr_lines: 글자 쪽은 글자 줄, 스캔 쪽은 OCR 줄
     with pdfplumber.open(path) as pdf:
@@ -283,7 +285,8 @@ def load_pdf(path):
             lines = _group_lines(words)
             pages_lines.append(lines)
             ocr_lines.append(lines)
-            grids.append(_pdf_grid(fname, pno, lines, rects=page.rects))
+            raw = _pdf_grid(fname, pno, lines, rects=page.rects)
+            grids.append(printed.narrow(raw, lines, pno))
     grids = _join_pages(grids)
     if all(ocr_lines):                               # 지급표·공제표로 나뉜 PDF(스캔본 포함) → 사번으로 이어 직원별 표 하나로
         from . import pdfsplit
@@ -299,6 +302,8 @@ def load_pdf(path):
             cg, _ = pdfcard.build(fname, pages_lines)
             if cg is not None:
                 return [cg]
+    for i in range(1, len(grids)):
+        grids[i] = printed.carry_header(grids[i-1], grids[i])
     return grids
 
 
@@ -409,7 +414,8 @@ def _join_pages(grids):
     out = []
     for g in grids:
         prev = out[-1] if out else None
-        if prev is None or prev.kind != "pdf" or g.kind != "pdf" or "OCR" in (g.sheet or ""):
+        if (prev is None or prev.kind != "pdf" or g.kind != "pdf" or "OCR" in (g.sheet or "")
+                or prev.print_layout or g.print_layout):
             out.append(g)
             continue
         h1, s1 = _header_sig(prev)

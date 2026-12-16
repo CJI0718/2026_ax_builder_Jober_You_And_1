@@ -1,0 +1,112 @@
+"""글자 PDF의 짧은 급여 행과 제목 없는 다음 쪽. 읽어 낸 위치와 실제 원본 쪽을 분리하지 않는다."""
+from __future__ import annotations
+
+from dataclasses import replace
+import re
+
+from . import headers as H
+from .grid import Cell, Grid
+from .normalize import parse_amount, valid_birth
+from .schema import SourceRef
+from .sheets import pending_note
+
+
+def _center(word):
+    return (word["x0"] + word["x1"]) / 2
+
+
+def narrow(grid, lines, page):
+    """일반 숫자 행을 못 찾은 쪽에서 두 줄짜리 표제 또는 좌우 명세서의 칸을 대조한다."""
+    if grid.ncols != 1 or len(lines) < 5:
+        return grid
+    for top in range(1, min(len(lines) - 1, 8)):
+        heading = [H.norm(w["text"]) for w in lines[top]]
+        if len(heading) != 4 and not 5 <= len(heading) <= 18:
+            continue
+        anchor = lines[top]
+        if heading == ["지급항목", "지급액", "공제항목", "공제액"]:
+            if top < 2 or len(lines[top-1]) != 4 or H.lookup(lines[top-1][0]["text"]) != (H.ID, "성명"):
+                continue
+            first, kind = top - 1, "card"
+        elif (any(H.lookup(w["text"]) == (H.ID, "성명") for w in anchor)
+              and all(H.how(w["text"]) == "사전" for w in anchor + lines[top + 1])):
+            first, kind = top, "stacked"
+        else:
+            continue
+        cols = [_center(w) for w in anchor]
+        margin = min(b-a for a, b in zip(cols, cols[1:])) * .4
+        if margin <= 0:
+            continue
+        g = Grid(grid.file, grid.sheet, kind="pdf", nrows=len(lines), ncols=len(cols), print_layout=kind)
+        for i, words in enumerate(lines, 1):
+            if i <= first or (i == len(lines) and pending_note([(1, grid.get(i, 1))])):
+                g.cells[i, 1] = grid.cell(i, 1)
+                continue
+            for word in words:
+                x = _center(word)
+                c = min(range(len(cols)), key=lambda k: abs(cols[k]-x)) + 1
+                if abs(cols[c-1]-x) > margin or (i, c) in g.cells:
+                    return grid
+                raw = word["text"]
+                g.cells[i, c] = Cell(raw, SourceRef(g.file, page=page, row=i, col=c, raw_text=raw))
+        return g
+    return grid
+
+
+def carry_header(prev, g):
+    """원본 제목과 열 수, 성명·생년월일·모든 금액 칸이 맞을 때만 앞쪽 머리글을 대조용으로 빌린다."""
+    from .extract import _is_name, _norm_birth
+    if (not prev or prev.kind != "pdf" or g.kind != "pdf" or prev.print_layout not in ("", "continued")
+            or g.print_layout or g.ncols != prev.ncols or not 7 <= g.ncols <= 32
+            or g.row_values(1) != prev.row_values(1) or len(g.row_values(1)) != 1
+            or "급여" not in str(g.get(1, 1)) or g.nrows < 2):
+        return g
+    headers = prev.row_values(2)
+    if len(headers) != g.ncols or not all(isinstance(v, str) and H.how(v) == "사전" for c, v in headers):
+        return g
+    known = {H.lookup(v): c for c, v in headers}
+    if len(known) != g.ncols:
+        return g
+    identity = known.get((H.ID, "성명")), known.get((H.ID, "생년월일"))
+    roles = {hit[0] for hit in known if hit[0] != H.ID}
+    if not all(identity) or roles != {H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET}:
+        return g
+    last = g.nrows - bool(pending_note(g.row_values(g.nrows)))
+    if last < 2:
+        return g
+    for r in range(2, last+1):
+        if not _is_name(g.get(r, identity[0])) or not valid_birth(_norm_birth(g.get(r, identity[1])) or ""):
+            return g
+        if any(parse_amount(g.get(r, c), dash_is_zero=True).value is None for c, _ in headers if c not in identity):
+            return g
+    cells = {(r if r == 1 else r+1, c): v for (r, c), v in g.cells.items()}
+    cells.update({(2, c): prev.cell(2, c) for c, _ in headers})
+    return replace(g, nrows=g.nrows+1, cells=cells, print_layout="continued",
+                   notes=[*g.notes, f"{g.sheet}에 제목 행이 없어 앞쪽 머리글을 대조용으로 사용했어요."])
+
+
+def flag_pages(grids, res):
+    """끝 쪽이 해석되지 않은 상황에서 일부 직원만 정상으로 보이지 않게 한다."""
+    if not res.records or len(grids) < 2:
+        return
+    covered = {r.row_source.page for r in res.records if r.row_source and r.row_source.page}
+    if {g.kind for g in grids} >= {"ocr", "pdf"}:
+        note = "글자 표와 스캔본(OCR)이 섞여 있어요. 각 쪽에서 읽은 직원 수와 중복 여부를 대조해 주세요."
+        res.skipped.append(note)
+        for rec in res.records:
+            if not any("스캔본(OCR)" in q for q in rec.questions):
+                rec.questions.append(note)
+    for g in grids:
+        if g.print_layout == "continued":
+            note = f"PDF 다음 쪽에 항목명이 없어요. {g.sheet}의 지급·공제 열 순서를 앞쪽과 대조해 주세요."
+        elif (g.kind in ("pdf", "ocr") and re.fullmatch(r"p\d+", g.sheet)
+              and int(g.sheet[1:]) not in covered and (
+                  g.print_layout or (g.kind == "ocr" and g.cells) or any(len(g.row_values(r)) >= 6 and sum(
+                      parse_amount(v).value is not None for _, v in g.row_values(r)) >= 5
+                      for r in range(1, g.nrows+1)))):
+            note = f"PDF에 읽지 못한 급여표 후보가 있어요. {g.sheet}에 빠진 직원이 있는지 확인해 주세요."
+        else:
+            continue
+        res.skipped.append(note)
+        for rec in res.records:
+            rec.questions.append(note)

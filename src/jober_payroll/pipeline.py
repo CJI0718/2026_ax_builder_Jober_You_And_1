@@ -31,7 +31,7 @@ def process_file(path: str, store=None, *, patterns=True, ai_provider=None, cach
     from .llm import config
     # CLI는 환경 설정, 웹은 이 파일을 처음 받은 시점의 선택을 쓴다. 명시적 차단은 항상 우선한다.
     web_ai = ai_provider in config.PROVIDERS and ai_provider != "off" and config._env("JOBER_LLM") in (None, "1")
-    if web_ai or (ai_provider is None and config.enabled()):
+    if not res.errors and (web_ai or (ai_provider is None and config.enabled())):
         from .llm.assist import assist
         try:
             if ai_provider is None:
@@ -48,17 +48,21 @@ def process_file(path: str, store=None, *, patterns=True, ai_provider=None, cach
         r.file_sha = sha
     from .review import draft_signals, _grids
     from .offices import detect_origin
-    if res.kind in ("xlsx", "xlsm", "xls", "csv") and res.records:
+    grids = None
+    if res.kind in ("xlsx", "xlsm", "xls", "csv", "docx", "hwpx", "hwp", "pdf") and res.records:
         from .sheets import check_coverage, check_pending
         from .formula_links import check_formula_links
         grids = _grids(path)
         check_pending(res, grids)
-        if res.kind != "csv":
+        if res.kind == "pdf":
+            from .printed import flag_pages
+            flag_pages(grids, res)
+        if res.kind in ("xlsx", "xlsm", "xls"):
             check_coverage(res, grids)
             check_formula_links(res.records, grids)
     res.signals = draft_signals(path)
     try:
-        res.origin = detect_origin(_grids(path), res.file)
+        res.origin = detect_origin(grids if grids is not None else _grids(path), res.file)
     except Exception:
         res.origin = None
     apply_pre(res.records, store)

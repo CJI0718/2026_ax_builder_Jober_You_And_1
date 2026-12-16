@@ -17,7 +17,7 @@
       <button type="button" class="btn" onclick="this.form.elements.file.click()">급여대장 올리기</button>
       <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" multiple hidden>
       <span class="small muted">여러 파일을 끌어다 놓거나 직접 선택하세요</span>
-      <span class="small muted">엑셀 · CSV · PDF · 한글 · 워드 · 이미지</span>
+      <span class="small muted">엑셀 · CSV · PDF · 한글(HWP·HWPX) · 워드(DOCX) · 이미지</span>
     </div>
     <span class="small muted">{% if config.HOSTED and not config.PT_MODE %}인터넷 시험 서버에서 처리{% else %}{{ where_processed() }}{% endif %}</span>
   </form>

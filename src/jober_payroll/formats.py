@@ -112,7 +112,7 @@ def load_docx(path):
             tbl = Table(el, doc)
             cells, seen = {}, set()
             for ri, row in enumerate(tbl.rows):
-                for ci, cell in enumerate(row.cells):
+                for ci, cell in enumerate(row.cells, start=getattr(row, "grid_cols_before", 0)):
                     # 병합 칸은 처음 한 번만. id()가 아니라 요소 자체를 담는다 (임시 객체 id는 재사용돼 일반 칸을 빠뜨렸음)
                     if cell._tc in seen:
                         continue
@@ -147,7 +147,14 @@ def load_hwpx(path):
 
 
 def _hwpx_text(el):
-    return "".join(t.text or "" for t in el.iter(_HP + "t"))
+    # hp:lineBreak 뒤의 '월일', '총액' 등은 hp:t.text가 아니라 자식 노드의 tail에 있다.
+    # 제어 문자 앞뒤의 숫자가 이어져 새 숫자가 되지 않게 공백으로 구분한다.
+    chunks = []
+    for t in el.iter(_HP + "t"):
+        chunks.append(t.text or "")
+        for child in t:
+            chunks.append(" " + (child.tail or ""))
+    return "".join(chunks)
 
 
 def _hwpx_para(p, b):
@@ -156,7 +163,7 @@ def _hwpx_para(p, b):
         if node.tag == _HP + "tbl":
             continue
         if node.tag == _HP + "t" and not any(a.tag == _HP + "tbl" for a in node.iterancestors()):
-            own.append(node.text or "")
+            own.append(_hwpx_text(node))
     b.para("".join(own))
     for tbl in p.iter(_HP + "tbl"):
         if any(a.tag == _HP + "tbl" for a in tbl.iterancestors()):

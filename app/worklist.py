@@ -147,7 +147,7 @@ def needs_office(rec, question):
 def queue_key(rec):
     """한 건을 해결해 보류에서 빠져도 앞뒤 거래처의 순서가 바뀌지 않는다."""
     ref = rec.row_source
-    return (rec.workplace or "", rec.period or "", rec.file, getattr(ref, "sheet", None) or "",
+    return (rec.workplace or "", rec.period or "", rec.file, getattr(ref, "page", None) or 0, getattr(ref, "sheet", None) or "",
             getattr(ref, "row", None) or 0, rec.record_id)
 
 

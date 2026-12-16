@@ -1,0 +1,131 @@
+"""원본의 표·쪽 위치, 합계, 검토 책임자를 Word, HWPX, PDF에서 함께 확인한다."""
+import os
+from pathlib import Path
+
+import pytest
+
+from jober_payroll import pipeline, review
+from jober_payroll.schema import Status
+from scripts import bench_documents as D
+
+
+def read(tmp_path, ext, kind, fault="normal", index=0, change=None):
+    if ext == "pdf":
+        pytest.importorskip("reportlab")
+        if not Path(os.environ.get("JOBER_TEST_FONT", r"C:\Windows\Fonts\malgun.ttf")).is_file():
+            pytest.skip("한글 PDF 합성용 글꼴 필요")
+    example = D.compose(17011, index, kind, fault)
+    if change:
+        change(example)
+    path = tmp_path / ("연습." + ext)
+    {"pdf": D.pdf, "docx": D.word, "hwpx": D.hwpx}[ext](path, example)
+    result = pipeline.process_file(str(path), ai_provider="off")
+    pipeline.finish([result])
+    return str(path), result, example
+
+
+@pytest.mark.parametrize("ext", ["docx", "hwpx", "pdf"])
+@pytest.mark.parametrize("kind", D.KINDS)
+def test_truth_and_original_positions(tmp_path, ext, kind):
+    path, res, example = read(tmp_path, ext, kind)
+    stats = D.score(res, example, ext)
+    assert stats["all_sources"] and not stats["wrong"], stats
+    assert len({r.record_id for r in res.records}) == stats["target"]
+    if kind in ("cards", "stacked") or (ext == "pdf" and kind == "continue"):
+        assert all(r.status == Status.REVIEW for r in res.records)
+    for r in res.records:
+        window = review.original_window(path, r, res.tables)
+        assert window and r.row_source in window["positions"]
+        values = [c["v"] for row in window["rows"] for c in row["cells"]]
+        assert r.employee.name in values
+        assert not any(p.employee.name in values for p in res.records if p is not r)
+        if kind in ("cards", "stacked"):
+            label = review.source_span(r)
+            assert label.startswith(f"{r.row_source.page}쪽 " if ext == "pdf" else "표")
+            assert all(row.get("location") for row in window["rows"] if row["is_rec"])
+
+
+@pytest.mark.parametrize("ext", ["docx", "hwpx", "pdf"])
+@pytest.mark.parametrize("kind", ["flat", "wrapped", "cards", "stacked", "continue"])
+def test_pending_does_not_disappear_on_last_page(tmp_path, ext, kind):
+    _, res, example = read(tmp_path, ext, kind, "pending")
+    stats = D.score(res, example, ext)
+    assert stats["all_sources"] and not stats["confirmed"], stats
+    assert all(any(review.classify(q).code == "pending_adjustment" for q in r.questions) for r in res.records)
+
+
+@pytest.mark.parametrize("ext", ["docx", "hwpx", "pdf"])
+@pytest.mark.parametrize("kind", ["cards", "stacked", "moved", "continue"])
+def test_net_mismatch_never_confirmed(tmp_path, ext, kind):
+    _, res, example = read(tmp_path, ext, kind, "net", index=1)
+    stats = D.score(res, example, ext)
+    assert stats["read"] == stats["target"] and stats["located"] == stats["target"]-1
+    assert not stats["unsafe"]
+    assert any(c.ok is False for c in res.records[example.affected].checks)
+
+
+def test_second_page_with_unexplained_numbers_holds_first_page(tmp_path):
+    def break_id(example):
+        example.tables[1][0][1] = "생년미상"
+    _, res, example = read(tmp_path, "pdf", "continue", change=break_id)
+    assert 0 < len(res.records) < len(example.data.rows)
+    assert all(r.status == Status.REVIEW and any(review.classify(q).code == "pdf_incomplete"
+                                                for q in r.questions) for r in res.records)
+
+
+@pytest.mark.parametrize("ext", ["pdf", "hwp", "hwpx", "docx", "doc"])
+def test_truncated_documents_produce_no_payroll(tmp_path, ext):
+    path = tmp_path / f"손상.{ext}"
+    path.write_bytes(b"corrupt test document")
+    res = pipeline.process_file(str(path), ai_provider="off")
+    pipeline.finish([res])
+    assert not res.records and res.errors
+
+
+@pytest.mark.parametrize("flag,notice", [(2, "암호"), (4, "배포용")])
+def test_protected_hwp_flag_only(tmp_path, flag, notice):
+    """공개 더미의 복사본에 보호 표시만 붙여 본문 열기 전에 안내하는지 검사한다."""
+    import olefile
+    import shutil
+    import struct
+    source, = (D.ROOT/"tests/data/formats").glob("*.hwp")
+    dest = tmp_path/"가상보호.hwp"
+    shutil.copyfile(source, dest)
+    with olefile.OleFileIO(str(dest), write_mode=True) as ole:
+        header = bytearray(ole.openstream("FileHeader").read())
+        struct.pack_into("<I", header, 36, flag | struct.unpack_from("<I", header, 36)[0])
+        ole.write_stream("FileHeader", bytes(header))
+    result = pipeline.process_file(str(dest), ai_provider="off")
+    assert not result.records and any(notice in message for message in result.errors)
+
+
+def test_password_protected_pdf_is_not_processed(tmp_path):
+    import pymupdf
+    target = tmp_path/"보호.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((40, 40), "Private test")
+        doc.save(target, encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="test-owner", user_pw="test-user")
+    result = pipeline.process_file(str(target), ai_provider="off")
+    assert not result.records and any("암호가 걸린 PDF" in e for e in result.errors)
+
+
+def test_mixed_pdf_never_silently_drops_scanned_page(tmp_path, monkeypatch):
+    from jober_payroll import grid
+    from jober_payroll.ocr import OcrUnavailable
+    import pymupdf
+    path, _, _ = read(tmp_path, "pdf", "flat")
+    dest = tmp_path/"스캔포함.pdf"
+    with pymupdf.open(path) as doc:
+        image = doc[0].get_pixmap(dpi=80).tobytes()
+        page = doc.new_page()
+        page.insert_image(page.rect, stream=image)
+        doc.save(dest)
+
+    def no_engine(*args):
+        raise OcrUnavailable("시험용 OCR 미설치")
+
+    monkeypatch.setattr("jober_payroll.ocr.read_words", no_engine)
+    result = pipeline.process_file(str(dest), ai_provider="off")
+    assert any(g.kind == "ocr" for g in grid.source_grids(str(dest)))
+    assert result.records and all(r.status == Status.REVIEW for r in result.records)
+    assert all(any(review.classify(q).code == "pdf_incomplete" for q in r.questions) for r in result.records)

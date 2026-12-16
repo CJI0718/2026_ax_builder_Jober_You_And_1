@@ -291,6 +291,8 @@ def _unread():
             why = "오늘 AI로 읽을 수 있는 파일 수를 다 썼어요"
         elif any("값이 서로 너무 멀리" in err for err in res.errors):
             why = "원본의 값이 너무 멀리 떨어져 있어요. 제목과 단위, 표를 새 시트에 모아 다시 올려 주세요."
+        elif any(err.startswith(("파일 열기 실패: 암호가 걸린", "파일 열기 실패: 배포용 한글")) for err in res.errors):
+            why = "보호된 문서라 읽을 수 없어요. 작성처에 열람 가능한 급여대장을 요청해 주세요."
         elif any("파일 열기 실패" in err for err in res.errors):
             why = "파일을 열지 못했어요. 실제 형식과 확장자, 암호 설정이나 파일 손상 여부를 확인해 주세요."
         elif _ocr_blocked(STATE["paths"][k]):
@@ -911,7 +913,8 @@ def upload():
                 names.append(name)
     if not names and not conflict:
         return render_template("message.html", title="지원하지 않는 형식",
-                               body="엑셀, CSV, PDF, 한글, 워드, 이미지 파일을 선택해 주세요. "
+                               body="엑셀, CSV, PDF, 한글(HWP·HWPX), 워드(DOCX), 이미지를 선택해 주세요. "
+                                    "옛 워드(.doc)나 Google 문서는 DOCX 또는 PDF로 저장해 주세요. "
                                     "엑셀에서 만든 임시 파일은 건너뛰어요."), 400
     load_all()
     read = [STATE["results"][_key("upload", n)] for n in names if _key("upload", n) in STATE["results"]]

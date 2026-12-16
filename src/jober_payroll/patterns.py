@@ -409,7 +409,7 @@ def recover(path, res):
     if res.kind == "pdf" and not res.records and not res.errors:
         from . import pdf_blocks
         return pdf_blocks.recover(path, res)
-    if res.errors or res.kind not in ("xlsx", "xlsm", "csv", "xls"):
+    if res.errors or res.kind not in ("xlsx", "xlsm", "csv", "xls", "docx", "hwpx", "hwp"):
         return False
     from .grid import source_grids
     from .extract import FileResult
@@ -446,7 +446,11 @@ def _recover_one(g, res):
     vid = "grid:" + g.sheet
     incomplete = all(any(q.startswith(("직원 한 명이 2줄보다 긴 블록", "둘째 줄의 금액 항목"))
                          for q in r.questions) for r in res.records)
-    if incomplete:
+    if g.kind in ("docx", "hwpx", "hwp", "pdf"):
+        if not incomplete:
+            return False
+        pat = _stacked(g, vid)
+    elif incomplete:
         pat = identify(g, vid) or _paired(g, vid) or _stacked(g, vid)
     elif all(any(a is None or a.value is None for a in (r.gross, r.deduction_total, r.net))
              for r in res.records):
@@ -458,12 +462,14 @@ def _recover_one(g, res):
         # 원본은 그대로 두며, pipeline의 check_pending이 해당 시트에 별도의 경고를 붙인다.
         from .sheets import pending_note
         last = g.row_values(g.nrows)
-        if len(last) == 2 and pending_note(last) and g.nrows not in g.hidden_rows:
+        if len(last) <= 2 and pending_note(last) and g.nrows not in g.hidden_rows:
             trimmed = replace(g, nrows=g.nrows-1, cells={k: v for k, v in g.cells.items() if k[0] < g.nrows})
             # 마지막 쪽만 일정한 간격으로 보일 때도 첫 쪽부터 모두 대조한 후보를 우선한다.
             candidate = _stacked(trimmed, vid)
             if candidate and candidate.spec.get("start_rows"):
                 g, pat = trimmed, candidate
+    if g.kind in ("docx", "hwpx", "hwp", "pdf") and (not pat or not pat.spec.get("start_rows")):
+        return False
     if not pat:
         from . import numbered
         return numbered.recover(g, vid, res)
@@ -493,7 +499,9 @@ def _recover_one(g, res):
     if failed:
         # 손상된 원본에서 추정한 배치를 확정하지 않는다. 원문이 유일하고 나머지 직원이 같은 배치를
         # 뒷받침할 때만 '확인용'으로 복원한다. 한 칸 안에서 금액을 나누는 경우는 적용하지 않는다.
-        if (len(failed) != 1 or len(records) < 3 or pat.label not in ("다단 급여대장", "코드 범례", "세로 명세")
+        # 쪽 단위 PDF는 2명만 있어도 표제와 두 줄의 실제 열 위치를 모두 대조한 경우에만 보류로 표시한다.
+        min_rows = 2 if g.print_layout == "stacked" and pat.spec.get("start_rows") else 3
+        if (len(failed) != 1 or len(records) < min_rows or pat.label not in ("다단 급여대장", "코드 범례", "세로 명세")
                 or any("part" in field for field in pat.spec["fields"])):
             return False
         res.skipped.append(f"'{g.sheet}': {failed[0].row_source.short()}에서 시작하는 직원의 검산 불일치로 "

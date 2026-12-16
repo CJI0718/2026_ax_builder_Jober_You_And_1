@@ -2760,7 +2760,7 @@ def upload():
             wp, period, _ = _after_saved(mst, name, UPLOAD_SENDER)
             got.append((wp, period, name))
         if bad:
-            mst.say(f"{', '.join('‘' + b + '’' for b in bad)}은(는) 읽을 수 없는 형식이에요. 엑셀·csv·pdf·한글·워드·사진(스캔)만 돼요.",
+            mst.say(f"{', '.join('‘' + b + '’' for b in bad)}은(는) 읽을 수 없는 형식이에요. 엑셀·CSV·PDF·한글(HWP·HWPX)·워드(DOCX)·사진을 올려 주세요. 옛 워드나 Google 문서는 DOCX 또는 PDF로 저장해 주세요.",
                     kind="upload" if not got else "")
         if not files:
             mst.say("올린 파일이 없어요.", kind="upload")
@@ -2787,7 +2787,7 @@ def upload():
     for f in files if mst.stage == "ready" else []:
         name = R._safe_name(f.filename)
         if not name.lower().endswith(R.SUPPORTED):
-            mst.say(f"‘{name}’은(는) 읽을 수 없는 형식이에요. 엑셀·csv·pdf·한글·워드·사진(스캔)만 돼요.")
+            mst.say(f"‘{name}’은(는) 읽을 수 없는 형식이에요. 엑셀·CSV·PDF·한글(HWP·HWPX)·워드(DOCX)·사진을 올려 주세요. 옛 워드나 Google 문서는 DOCX 또는 PDF로 저장해 주세요.")
             continue
         name, new = _store_attachment(mst, name, f.read())
         if not new and any(x["file"] == name for x in mst.data["mails"]):

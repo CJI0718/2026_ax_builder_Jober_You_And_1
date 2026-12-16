@@ -111,6 +111,7 @@ def main():
     cli = ArgumentParser()
     cli.add_argument("--channel", choices=["chrome", "msedge"], default="chrome")
     cli.add_argument("--kind", choices=["slips", "pages"], default="slips")
+    cli.add_argument("--format", choices=["xlsx", "pdf", "docx", "hwp", "hwpx"], default="xlsx")
     cli.add_argument("--shots", type=Path)
     args = cli.parse_args()
     if args.shots:
@@ -124,7 +125,23 @@ def main():
         run.PRELOAD_SAMPLES = False
         run.load_all()
         assert Path(tmp).resolve() == Path(run.OUT).resolve()
-        sample = generate(tmp, 171101, 13, args.kind)
+        if args.format == "xlsx":
+            sample = generate(tmp, 171101, 13, args.kind)
+        else:
+            from types import SimpleNamespace
+            from scripts import bench_documents as D
+            kind = "cards" if args.kind == "slips" else "stacked"
+            example = D.compose(17011, 0, kind)
+            path = Path(tmp) / f"paper-17011-0000-{kind}-normal.{args.format}"
+            if args.format == "hwp":
+                import subprocess
+                D.html(path.with_suffix(".html"), example)
+                subprocess.run(["powershell", "-NoProfile", "-File", str(ROOT / "scripts" / "bench_hwp.ps1"),
+                                "-Folder", tmp], check=True, timeout=90)
+            else:
+                {"docx": D.word, "pdf": D.pdf, "hwpx": D.hwpx}[args.format](path, example)
+            sample = SimpleNamespace(kind=f"{args.format}-{kind}", data=example.data, path=path)
+            assert D.grade(path, example, args.format)["all_sources"]
         with make_server("127.0.0.1", 0, run.app) as http:
             thread = threading.Thread(target=http.serve_forever, daemon=True)
             thread.start()
