@@ -448,13 +448,13 @@ def _hwp_section(data, b, struck=()):
 
 def load_image(path):
     from PIL import Image
-    from .grid import ocr_grid
+    from .grid import ocr_grid, retry_table
     fname = os.path.basename(path)
     grids = []
     with Image.open(path) as im:
         frames = getattr(im, "n_frames", 1)
     if frames == 1:
-        return [ocr_grid(fname, 1, path)]
+        return [retry_table(ocr_grid(fname, 1, path), 1, path)]
     import tempfile
     with Image.open(path) as im:                     # 여러 쪽 TIFF
         for k in range(frames):
@@ -462,7 +462,7 @@ def load_image(path):
             fd, tmp = tempfile.mkstemp(suffix=".png"); os.close(fd)
             im.convert("RGB").save(tmp)
             try:
-                grids.append(ocr_grid(fname, k + 1, tmp))
+                grids.append(retry_table(ocr_grid(fname, k + 1, tmp), k + 1, tmp))
             finally:
                 os.remove(tmp)
     return grids

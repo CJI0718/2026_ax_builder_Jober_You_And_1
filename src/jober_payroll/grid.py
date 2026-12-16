@@ -396,6 +396,7 @@ def _scanned_page(path, fname, pno, dpi=300):
             page.get_pixmap(dpi=native or dpi).save(tmp)
             result = ocr_grid(fname, pno, tmp, low_resolution=bool(native))
             if native:
+                result = retry_table(result, pno, tmp)
                 result.notes.append(f"낮은 해상도({native}dpi)의 스캔본을 확대했어요. 원본의 이름과 숫자를 확인해 주세요.")
             elif dpi > 150 and _scan_header(result) == "missing":
                 # 추정한 성명 열을 끼워 넣거나 두 판독의 값을 섞지 않는다.
@@ -404,25 +405,58 @@ def _scanned_page(path, fname, pno, dpi=300):
                 if _scan_header(retry) == "complete":
                     result = retry
                     result.notes.append("첫 판독에서 성명 열이 빠져 다른 해상도로 한 쪽 전체를 다시 읽었어요. 직원 수를 대조해 주세요.")
+            if not native:
+                result = retry_table(result, pno, tmp)
         return result
     finally:
         os.remove(tmp)
 
 
-def ocr_grid(fname, pno, image_path, *, low_resolution=False):
-    """이미지 한 장 → OCR 단어 → PDF와 같은 줄·열 복원. 실패하면 이유 한 줄짜리 격자 (직원 0명으로 끝나고 이유가 남음)."""
-    from .ocr import OcrUnavailable, header_hints, read_words
+def retry_table(result, pno, image_path):
+    """가로형 급여표의 절반 이상을 검산할 수 없을 때만 폭을 달리해 쪽 전체를 다시 읽는다."""
+    from PIL import Image
+    from .ocr import payroll_rows, prefer_table
+    before = payroll_rows(result)
+    if not before or before[3].total()*2 > before[0]:
+        return result
+    with Image.open(image_path) as src:
+        if src.width < src.height or src.width < 750:
+            return result
+        width = 3300 if src.width < 1000 else 1750
+    import subprocess
     try:
-        words, engine = read_words(image_path, low_resolution=True) if low_resolution else read_words(image_path)
+        other = ocr_grid(result.file, pno, image_path, table_width=width)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        result.notes.append("다른 크기로 다시 읽지 못했어요. 첫 OCR 결과를 원본과 대조해 주세요.")
+        return result
+    if prefer_table(before, payroll_rows(other)):
+        other.notes.append("글자와 금액이 불분명해 한 쪽 전체를 다른 크기로 다시 읽었어요. 직원별 원본을 확인해 주세요.")
+        return other
+    return result
+
+
+def ocr_grid(fname, pno, image_path, *, low_resolution=False, table_width=0):
+    """이미지 한 장 → OCR 단어 → PDF와 같은 줄·열 복원. 실패하면 이유 한 줄짜리 격자 (직원 0명으로 끝나고 이유가 남음)."""
+    from .ocr import OcrUnavailable, date_marks, header_hints, read_words
+    try:
+        options = {"table_width": table_width} if table_width else {"low_resolution": True} if low_resolution else {}
+        words, engine = read_words(image_path, **options)
     except OcrUnavailable as e:
         g = Grid(fname, f"p{pno}", kind="ocr", nrows=1, ncols=1)
         g.cells[(1, 1)] = Cell(f"OCR 불가: {e}", SourceRef(fname, page=pno, row=1, col=1))
         return g
     hs = sorted(w["bottom"] - w["top"] for w in words) or [10]
     tol = max(3.0, hs[len(hs) // 2] * 0.45)          # 줄 묶음 허용 폭 = 글자 높이의 절반쯤
-    g = _pdf_grid(fname, pno, _group_lines(words, tol), cluster=True)
+    lines = _group_lines(words, tol)
+    if (len(lines) > 3 and len(lines[1]) == 1 and lines[1][0]["text"] == ","
+            and any("귀속" in w["text"] for w in lines[0])
+            and any(w["text"] == "성명" for w in lines[2])):
+        # 제목 날짜 사이의 쉼표만 아래로 내려간 경우, 별도 직원 줄로 세지 않는다.
+        lines[0].extend(lines.pop(1))
+    g = _pdf_grid(fname, pno, lines, cluster=True)
     g.kind = "ocr"
     header_hints(g)
+    date_marks(g)
     # 지급표·공제표 잇기(pdfsplit)용 줄: 글자 높이를 PDF 글자 크기(약 9pt)로 맞춘 좌표 (위치 비교만 쓰고 금액은 OCR 글자 그대로)
     k = 9.0 / max(hs[len(hs) // 2], 1)
     pts = [dict(w, x0=w["x0"] * k, x1=w["x1"] * k, top=w["top"] * k, bottom=w["bottom"] * k) for w in words]

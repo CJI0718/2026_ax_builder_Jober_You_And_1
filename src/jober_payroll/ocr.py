@@ -70,39 +70,44 @@ def skew_angle(im, limit=3.0, step=0.1) -> float:
     return best
 
 
-def _prepare(image_path: str, angle: float | None = None, *, low_resolution=False) -> tuple[str, float]:
+def _prepare(image_path: str, angle: float | None = None, *, low_resolution=False, table_width=0) -> tuple[str, float]:
     """PNG로 바꾸고 작으면 키우고, 기울어졌으면 바로 세운다. 반환: (임시 PNG 경로, 원본 대비 배율).
     기울임을 바로 세우면 좌표는 바로 세운 그림 기준이 된다 (줄·열 복원에는 그쪽이 맞다)."""
     from PIL import Image, ImageOps
-    im = Image.open(image_path)
-    im = ImageOps.exif_transpose(im).convert("RGB")
+    with Image.open(image_path) as src:
+        im = ImageOps.exif_transpose(src).convert("RGB")
     if angle is None:
         angle = skew_angle(im)
     if abs(angle) >= 0.15:
         im = im.rotate(angle, resample=Image.BICUBIC, expand=True, fillcolor="white")
     scale = 1.0
-    if im.width < MIN_WIDTH:
-        width = TARGET_WIDTH
+    if table_width or im.width < MIN_WIDTH:
+        width = table_width or TARGET_WIDTH
         if low_resolution:
             width = 3600 if im.width < 1100 and im.width >= im.height else 2700
         scale = width / im.width
-        im = im.resize((width, int(im.height * scale)), Image.LANCZOS)
+        height = round(im.height * scale) if table_width else int(im.height * scale)
+        im = im.resize((width, max(1, height)), Image.LANCZOS)
     fd, tmp = tempfile.mkstemp(suffix=".png")
     os.close(fd)
-    im.save(tmp)
+    try:
+        im.save(tmp)
+    except Exception:
+        os.remove(tmp)
+        raise
     return tmp, scale
 
 
-def read_words(image_path: str, *, low_resolution=False) -> tuple[list[dict], str]:
+def read_words(image_path: str, *, low_resolution=False, table_width=0) -> tuple[list[dict], str]:
     """이미지 → [{'text','x0','x1','top','bottom'}] (좌표는 원본 이미지 픽셀). 같은 파일은 다시 읽지 않는다."""
     with open(image_path, "rb") as f:
-        key = ("low:" if low_resolution else "") + hashlib.sha1(f.read()).hexdigest()
+        key = (f"table:{table_width}:" if table_width else "low:" if low_resolution else "") + hashlib.sha1(f.read()).hexdigest()
     if key in _CACHE:
         return _CACHE[key]["words"], _CACHE[key]["engine"]
     name = engine_name()
     if not name:
         raise OcrUnavailable("이 PC에 쓸 수 있는 OCR 엔진이 없어요")
-    tmp, scale = _prepare(image_path, low_resolution=low_resolution)
+    tmp, scale = _prepare(image_path, low_resolution=low_resolution, table_width=table_width)
     try:
         out = ENGINES[name](tmp)
     finally:
@@ -126,7 +131,8 @@ def header_hints(g):
     from .headers import norm
     variants = {"지급종액": "지급총액", "공제종액": "공제총액",
                 "지급좀액": "지급총액", "공제좀액": "공제총액",
-                "소특세": "소득세", "지방소특세": "지방소득세"}
+                "소특세": "소득세", "지방소특세": "지방소득세",
+                "공제홍액": "공제총액", "공제촘액": "공제총액", "지급옹액": "지급총액"}
     for row in range(1, min(g.nrows, 20)+1):
         labels = {c: norm(v) for c, v in g.row_values(row)}
         raw = set(labels.values())
@@ -139,6 +145,89 @@ def header_hints(g):
             if label in variants:
                 g.cells[row, c] = replace(g.cell(row, c), value=variants[label])
                 g.notes.append(f"OCR 머리글 '{label}'을 '{variants[label]}' 후보로 읽었어요. 원본과 대조해 주세요.")
+
+
+def date_marks(g):
+    """생년월일 제목 아래에서 점으로 읽힌 구분자만 바꾼다. 원본 숫자와 출처는 보존한다."""
+    from dataclasses import replace
+    from . import headers as H
+    from .normalize import valid_birth
+    column = None
+    count = 0
+    for r in range(1, g.nrows+1):
+        row = g.row_values(r)
+        labels = {c: H.lookup(v) for c, v in row}
+        if (H.ID, "생년월일") in labels.values() or (H.ID, "성명") in labels.values():
+            cols = [c for c, role in labels.items() if role == (H.ID, "생년월일")]
+            column = cols[0] if len(cols) == 1 and (H.ID, "성명") in labels.values() else None
+        elif column and (cell := g.cell(r, column)):
+            text = str(cell.value)
+            if not re.fullmatch(r"(?:19|20)\d{2}[-•·ㆍ]\d{2}[-•·ㆍ]\d{2}", text):
+                continue
+            iso = re.sub(r"[•·ㆍ]", "-", text)
+            if iso != text and valid_birth(iso):
+                g.cells[r, column] = replace(cell, value=iso)
+                count += 1
+    if count:
+        g.notes.append(f"OCR에서 점으로 읽힌 생년월일 구분자 {count}건을 정리했어요. 날짜를 원본과 대조해 주세요.")
+
+
+def payroll_rows(g):
+    """동일한 직원 표 재판독에 쓸 근거. 행을 고치지 않고 원본에 있는 세 합계를 확인한다."""
+    from collections import Counter
+    from . import headers as H
+    from .extract import _is_name, _norm_birth
+    from .normalize import parse_amount, valid_birth
+    found = []
+    for r in range(1, min(g.nrows, 20)+1):
+        fields = {c: H.lookup(v) for c, v in g.row_values(r)}
+        roles = Counter(v[0] for v in fields.values() if v)
+        if roles[H.PAY] and roles[H.DED] and sum(roles[k] for k in (H.GROSS, H.DEDTOT, H.NET)) >= 2:
+            found.append((r, fields))
+    if len(found) != 1:
+        return
+    top, labels = found[0]
+    # 중간 소계·주석·두 줄 표는 다른 판독으로 대체하지 않는다.
+    if top == g.nrows or any(len(g.row_values(r)) < 6 for r in range(top+1, g.nrows+1)):
+        return
+    name = next((c for c, role in labels.items() if role == (H.ID, "성명")), None)
+    birth = next((c for c, role in labels.items() if role == (H.ID, "생년월일")), None)
+    sums = (H.GROSS, H.DEDTOT, H.NET)
+    roles = Counter(role[0] for role in labels.values() if role)
+    complete = bool(name and birth and len(labels) == g.ncols and None not in labels.values()
+                    and len(set(labels.values())) == g.ncols and all(roles[k] == 1 for k in sums))
+    identities, verified = Counter(), Counter()
+    for r in range(top+1, g.nrows+1):
+        person = g.get(r, name)
+        born = _norm_birth(g.get(r, birth))
+        if not _is_name(person) or not born or not valid_birth(born):
+            continue
+        key = person, born
+        identities[key] += 1
+        if not complete:
+            continue
+        values = {role: parse_amount(g.get(r, c)).value for c, role in labels.items()
+                  if role[0] in (*sums, H.PAY, H.DED)}
+        if None in values.values():
+            continue
+
+        def total(side):
+            return sum(v for (role, _), v in values.items() if role == side)
+
+        if (total(H.PAY) == total(H.GROSS) and total(H.DED) == total(H.DEDTOT)
+                and total(H.GROSS) - total(H.DEDTOT) == total(H.NET)):
+            verified[(key, tuple(sorted(values.items())))] += 1
+    return g.nrows - top, labels, identities, verified
+
+
+def prefer_table(before, after):
+    """온전히 검산한 원래 내역·식별자·열의 의미를 잃지 않고 더 많은 행을 검산했을 때만 교체한다."""
+    if not before or not after:
+        return False
+    n, old, ids, checked = before
+    m, new, new_ids, new_checked = after
+    return (n == m and ids <= new_ids and checked < new_checked and new_checked.total()*2 >= m
+            and all(new.get(c) == label for c, label in old.items() if label))
 
 
 def fix_number(t: str) -> str:
