@@ -19,7 +19,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, ROUND_HALF_UP
 
-from . import attendance, bilingual, headers as H, leave_table
+from . import attendance, bilingual, closing, headers as H, leave_table
 from . import ledger as LG
 from .context import (DEFAULT_YEAR, UNIT_LABELS, find_pay_date, find_period, find_unit,
                       find_workplace, parse_date, row_field, title_fields)
@@ -54,6 +54,7 @@ class FileResult:
     origin: dict | None = None                          # 작성처(사무소) 감지 결과 (offices.detect_origin)
     llm: dict | None = None                             # LLM 보조 요약 (docs/22, 켰을 때만)
     ai_provider: str | None = None                      # 웹 자료함의 최초 판독 설정
+    joined_pages: set = field(default_factory=set)      # 사번으로 이어 읽은 쪽 (공제 원장·이체 목록) — 빠진 급여표로 세지 않음
 
 
 # ───────────────────────── 공통 도우미
@@ -331,7 +332,30 @@ def extract_file(path: str, default_year=DEFAULT_YEAR, *, join_attendance=True) 
             _join_id_tables(g, res)
         except Exception as e:
             res.errors.append(f"시트 '{g.sheet}' 사번 표 잇기 실패: {type(e).__name__}: {e}")
+    try:
+        closing.join(grids, res)
+    except Exception as e:
+        res.errors.append(f"공제 원장·전표 잇기 실패: {type(e).__name__}: {e}")
+    _flag_differ(grids, res)
     return res
+
+
+def _flag_differ(grids, res: FileResult):
+    """스캔을 여러 번 읽어 갈렸거나 글자 폭과 안 맞는 금액 칸을 그 직원의 질문으로 남긴다."""
+    doubt = {}
+    for g in grids:
+        page = next((c.ref.page for c in g.cells.values()), None)
+        for text in g.ocr_differ:
+            r, c = map(int, re.match(r"(\d+)행 (\d+)열", text).groups())
+            doubt[page, r, c] = text
+    if not doubt:
+        return
+    for rec in res.records:
+        amounts = [rec.gross, rec.deduction_total, rec.net, *(i.amount for i in rec.items)]
+        hits = dict.fromkeys(doubt.get((a.source.page, a.source.row, a.source.col)) for a in amounts if a and a.source)
+        hits.pop(None, None)
+        if hits:
+            rec.questions.append("스캔 숫자가 읽을 때마다 다름 — 원본과 먼저 대조: " + " · ".join(list(hits)[:6]))
 
 
 def _join_id_tables(g, res: FileResult):

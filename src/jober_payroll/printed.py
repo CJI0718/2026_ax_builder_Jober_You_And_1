@@ -412,7 +412,7 @@ def flag_pages(grids, res):
         if g.print_layout == "continued":
             note = f"PDF 다음 쪽에 항목명이 없어요. {g.sheet}의 지급·공제 열 순서를 앞쪽과 대조해 주세요."
         elif (g.kind in ("pdf", "ocr") and re.fullmatch(r"p\d+", g.sheet)
-              and int(g.sheet[1:]) not in covered and (
+              and int(g.sheet[1:]) not in covered and g.sheet not in res.joined_pages and (
                   tail or g.print_layout or int(g.sheet[1:]) in turns
                   or (g.kind == "ocr" and (g.cells or res.kind in ("tif", "tiff"))) or any(len(g.row_values(r)) >= 6 and sum(
                       parse_amount(v).value is not None for _, v in g.row_values(r)) >= 5

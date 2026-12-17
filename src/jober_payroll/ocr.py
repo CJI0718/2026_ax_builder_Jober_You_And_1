@@ -104,7 +104,7 @@ def _prepare(image_path: str, angle: float | None = None, *, low_resolution=Fals
     return tmp, scale
 
 
-def read_words(image_path: str, *, low_resolution=False, table_width=0) -> tuple[list[dict], str]:
+def read_words(image_path: str, *, low_resolution=False, table_width=0, flat=False) -> tuple[list[dict], str]:
     """이미지 → [{'text','x0','x1','top','bottom'}] (좌표는 원본 이미지 픽셀). 같은 파일은 다시 읽지 않는다."""
     with open(image_path, "rb") as f:
         key = (f"table:{table_width}:" if table_width else "low:" if low_resolution else "") + hashlib.sha1(f.read()).hexdigest()
@@ -113,7 +113,7 @@ def read_words(image_path: str, *, low_resolution=False, table_width=0) -> tuple
     name = engine_name()
     if not name:
         raise OcrUnavailable("이 PC에 쓸 수 있는 OCR 엔진이 없어요")
-    tmp, scale = _prepare(image_path, low_resolution=low_resolution, table_width=table_width)
+    tmp, scale = _prepare(image_path, 0.0 if flat else None, low_resolution=low_resolution, table_width=table_width)
     try:
         out = ENGINES[name](tmp)
     finally:

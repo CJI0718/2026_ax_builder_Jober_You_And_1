@@ -27,7 +27,7 @@ _WORKPLACE = re.compile(r"(?:회사명|사업장명|(?<![가-힣])사업장|상�
 _REGISTRATION = re.compile(r"\s*\(\s*\d{3}-\d{2}-\d{5}\s*\)$")
 _FULL_DATE = r"20\d{2}(?:\d{4}|\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2})(?!\d)\s*일?"
 _PAY_BEFORE = re.compile(r"(?:임금\s*지급일자?|지급일자?|급여일)\s*[:：]?\s*(" + _FULL_DATE + r")")
-_PAY_AFTER = re.compile(r"(?<!\d)(" + _FULL_DATE + r")\s*지급(?![일액])")
+_PAY_AFTER = re.compile(r"(?<!\d)(" + _FULL_DATE + r")\.?\s*지급(?![일액]|\s*완료)")
 _PAY_LABEL = re.compile(r"(?<![가-힣])지급\s+(" + _FULL_DATE + r")")   # '지급 2026-11-10' (팀원 시험 2차 02 제목 줄)
 _NON_PERIOD = re.compile(
     r"(?:지급일자?|급여일|작성일자?|출력일자?)\s*[:：]?\s*(?:" + _FULL_DATE + r"|20\d{2}\s*년\s*\d{1,2}\s*월)"

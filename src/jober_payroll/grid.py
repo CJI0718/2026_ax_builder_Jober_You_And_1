@@ -49,6 +49,7 @@ class Grid:
     print_layout: str = ""                        # PDF 쪽별 명세서, 다단표, 제목 없는 이어진 쪽
     pdf_turns: dict[int, int] = field(default_factory=dict)  # 원본 쪽별 글자 회전, 0은 방향 혼합
     scan_boxes: dict = field(default_factory=dict)    # 단독 숫자 단어의 OCR 확대 전 좌표만 보관
+    ocr_differ: list = field(default_factory=list)   # 스캔을 여러 번 읽어 서로 다르게 나온 금액 칸 (사람이 먼저 볼 곳)
     scan_dpi: int = 0                                # PDF에서 선택한 스캔 쪽의 렌더링 해상도
     section_title: str = ""                          # 여러 급여 제목 중 이 표의 제목이 있는 문단 또는 쪽·행
     pdf_people: tuple | None = None                  # 쪽 제목 없이 이어진 직원의 물리 쪽·행. 빈 튜플은 연결 실패
@@ -335,6 +336,8 @@ def load_pdf(path):
             if len(words) < 5 and not (grids and pno == end and not page.images
                                        and printed.short_tail(grids[0], words)):
                 sg = _scanned_page(path, fname, pno)
+                if len(tables := getattr(sg, "ruled", ())) > 1:
+                    sections[pno] = tables           # 한 쪽에 선으로 나뉜 급여표가 여럿 (근무조별 등)
                 grids.append(sg)
                 pages_lines.append(None)
                 ocr_lines.append(getattr(sg, "ocr_lines", None))
@@ -357,7 +360,12 @@ def load_pdf(path):
             joined = printed.continuous_table(first, pages_lines)
         elif first is not grids[0] and first.print_layout == "card":
             joined = printed.continuous_cards(first, pages_lines)
-    if sections:
+    split = None
+    if any(getattr(g, "ruled", ()) for g in grids) and all(ocr_lines):
+        split = _split_scan(fname, ocr_lines)         # 지급표·공제표로 나뉜 스캔은 표마다 읽기보다 사번으로 잇기가 먼저
+    if split is not None:
+        grids = [split]
+    elif sections:
         grids = [part for pno, g in enumerate(grids, 1) for part in sections.get(pno, [g])]
     elif joined is not None:
         grids = [joined]
@@ -372,6 +380,15 @@ def load_pdf(path):
     return grids
 
 
+def _split_scan(fname, ocr_lines, scanned=True):
+    from . import pdfsplit
+    sg, _ = pdfsplit.build(fname, ocr_lines)
+    if sg is not None and scanned:
+        sg.kind = "ocr"
+        sg.notes.insert(0, "스캔본 — 글자는 OCR로 읽음 (숫자 오인식 가능, 합계 행 검산으로 확인)")
+    return sg
+
+
 def _assemble_pdf(fname, grids, pages_lines, ocr_lines):
     from . import printed
     if len(grids) > 1 and all(pages_lines) and grids[0].print_layout == "card":
@@ -380,12 +397,8 @@ def _assemble_pdf(fname, grids, pages_lines, ocr_lines):
             return [series]
     grids = _join_pages(grids)
     if all(ocr_lines):                               # 지급표·공제표로 나뉜 PDF(스캔본 포함) → 사번으로 이어 직원별 표 하나로
-        from . import pdfsplit
-        sg, _ = pdfsplit.build(fname, ocr_lines)
+        sg = _split_scan(fname, ocr_lines, scanned=not all(pages_lines))
         if sg is not None:
-            if not all(pages_lines):
-                sg.kind = "ocr"
-                sg.notes.insert(0, "스캔본 — 글자는 OCR로 읽음 (숫자 오인식 가능, 합계 행 검산으로 확인)")
             return [sg]
     if all(pages_lines):                             # 개인별 명세서 카드가 좌우로 나란한 PDF → 직원별 표 하나로
         from . import pdfcard
@@ -432,6 +445,56 @@ def _scan_header(g):
 
 
 def _scanned_page(path, fname, pno, dpi=300):
+    """스캔 한 쪽. 표의 칸 선이 뚜렷하면 칸대로 읽고(ruled), 아니면 글자 간격으로 짐작한다."""
+    base = _spaced_page(path, fname, pno, dpi)
+    import tempfile
+    import pymupdf as fitz
+    fd, tmp = tempfile.mkstemp(suffix=".png"); os.close(fd)
+    try:
+        with fitz.open(path) as d:
+            d[pno - 1].get_pixmap(dpi=base.scan_dpi or dpi).save(tmp)
+        return with_ruled(base, fname, pno, tmp)
+    finally:
+        os.remove(tmp)
+
+
+def with_ruled(base, fname, pno, image_path):
+    """선을 따라 읽은 표가 더 나으면 그것을, 아니면 처음 판독(base)을 쓴다."""
+    if base.nrows == 1 and str(base.get(1, 1)).startswith("OCR 불가"):
+        return base
+    import subprocess
+    from . import ruled
+    from .ocr import date_marks, header_hints, payroll_rows, read_words
+
+    def read_image(im):
+        import tempfile
+        fd, tmp = tempfile.mkstemp(suffix=".png"); os.close(fd)
+        try:
+            im.save(tmp)
+            return read_words(tmp, table_width=im.width, flat=True)[0]
+        finally:
+            os.remove(tmp)
+
+    try:
+        tables = ruled.build(fname, pno, image_path, lambda w: read_words(image_path, table_width=w)[0], read_image)
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
+        base.notes.append(f"표의 칸 선으로 다시 읽지 못했어요 ({type(e).__name__}). 첫 OCR 결과를 원본과 대조해 주세요.")
+        return base
+    if not tables:
+        return base
+    for g in tables:
+        header_hints(g)
+        date_marks(g)
+        g.scan_dpi = base.scan_dpi
+        g.ocr_lines = getattr(base, "ocr_lines", None)
+    before, after = payroll_rows(base), payroll_rows(tables[0]) if len(tables) == 1 else None
+    if before and after and before[3].total() > after[3].total():
+        return base                                   # 처음 판독이 더 많은 직원을 검산까지 맞춘 경우
+    tables[0].ruled = tables
+    return tables[0]
+
+
+def _spaced_page(path, fname, pno, dpi=300):
     import tempfile
     import pymupdf as fitz
     fd, tmp = tempfile.mkstemp(suffix=".png"); os.close(fd)
