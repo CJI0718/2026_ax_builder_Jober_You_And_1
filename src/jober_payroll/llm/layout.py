@@ -256,7 +256,7 @@ _CTX_WORDS = re.compile(r"귀속|지급일|급여일|사업장|회사명|상호|
 def flatten(g: Grid, spec: dict, vid: str | None = None) -> Grid:
     """보기 격자 → 제목 줄 + 헤더 1줄 + 직원 1줄씩. 셀은 원본 Cell(출처 포함)을 그대로 옮긴다."""
     fields = [f for f in spec["fields"] if ROLES[f["role"]] is not None]
-    out = Grid(g.file, g.sheet, kind=g.kind)
+    out = Grid(g.file, g.sheet, kind=g.kind, section_title=g.section_title)
     r = 0
     # 맥락 = 배치표가 고른 글자 + 보기 밖 글자(PDF 표 위아래) + 첫 블록 위의 '한 칸짜리' 줄(제목·단위).
     # 여러 칸짜리 헤더 줄은 넣지 않는다 — 넣으면 규칙 엔진이 그 줄을 헤더로 잡을 수 있다.
@@ -286,9 +286,16 @@ def flatten(g: Grid, spec: dict, vid: str | None = None) -> Grid:
     for t in original + chosen:
         if t not in ctx:
             ctx.append(t)
+    # 다단표를 펼칠 때도 원문과 일대일로 대응하는 제목만 실제 주소를 유지한다.
+    title_cells = {}
+    if g.section_title:
+        for row in range(1, first):
+            if len(g.row_values(row)) == 1 and (cell := g.cell(row, 1)):
+                title_cells.setdefault(str(cell.value), []).append(cell.ref)
     for t in ctx:
         r += 1
-        out.cells[(r, 1)] = Cell(str(t), _ctx_ref(g, t))
+        refs = title_cells.get(str(t), [])
+        out.cells[(r, 1)] = Cell(str(t), refs[0] if len(refs) == 1 else _ctx_ref(g, t))
     r += 1
     hdr = r
     for i, f in enumerate(fields, 1):

@@ -256,12 +256,16 @@ def upload_ai_notice():
     return ""
 
 
-def _ocr_blocked(path):
-    """스캔본 글자 인식이 막혔는지. 깨진 파일(열 수 없는 PDF 등)이면 화면이 멈추지 않게 False."""
+def _ocr_issue(path):
+    """OCR 실행 불가와 실행 후 직원 표를 찾지 못한 경우를 구분한다."""
     try:
-        return any(str(c.value).startswith("OCR 불가") for g in RV._grids(path) for c in g.cells.values())
+        scans = [g for g in RV._grids(path) if g.kind == "ocr"]
+        if any(str(c.value).startswith("OCR 불가") for g in scans for c in g.cells.values()):
+            return "스캔본·사진은 이 서버에서 읽을 수 없어요. 글자를 선택할 수 있는 PDF나 원본 급여대장을 요청해 주세요."
+        if scans:
+            return "스캔에서 직원 표를 찾지 못했어요. 글자를 선택할 수 있는 PDF나 항목명과 금액이 선명한 원본을 요청해 주세요."
     except Exception:
-        return False
+        return None
 
 
 def _unread():
@@ -291,10 +295,16 @@ def _unread():
             why = "오늘 AI로 읽을 수 있는 파일 수를 다 썼어요"
         elif any("값이 서로 너무 멀리" in err for err in res.errors):
             why = "원본의 값이 너무 멀리 떨어져 있어요. 제목과 단위, 표를 새 시트에 모아 다시 올려 주세요."
+        elif any(err.startswith(("파일 열기 실패: 암호가 걸린", "파일 열기 실패: 배포용 한글")) for err in res.errors):
+            why = "보호된 문서라 읽을 수 없어요. 작성처에 열람 가능한 급여대장을 요청해 주세요."
+        elif any(err.startswith("파일 열기 실패: 문단") for err in res.errors):
+            why = "문단마다 항목의 수나 순서가 달라요. 탭이나 세로줄을 확인하거나 칸이 나뉜 표를 요청해 주세요."
+        elif any(err.startswith("파일 열기 실패: 겹친 표") for err in res.errors):
+            why = "겹친 표의 직원 범위를 구별하기 어려워요. 바깥 틀을 빼고 급여표만 저장해 주세요."
         elif any("파일 열기 실패" in err for err in res.errors):
             why = "파일을 열지 못했어요. 실제 형식과 확장자, 암호 설정이나 파일 손상 여부를 확인해 주세요."
-        elif _ocr_blocked(STATE["paths"][k]):
-            why = "스캔본·사진은 이 서버에서 읽을 수 없어요 (글자 인식은 Windows에서만 돼요)"
+        elif issue := _ocr_issue(STATE["paths"][k]):
+            why = issue
         else:
             why = "직원 표를 찾지 못했어요" + ("" if "LLM 보조" in log else " (AI 보조가 꺼져 있어요)")
         out.append((res.file, why))
@@ -562,8 +572,14 @@ def co_check(wp, period):
     group = next((g for i, g in enumerate(groups) if str(i) == request.args.get("topic")), None)
     if group:
         rows = [r for r in rows if r.record_id in group["records"]]
+    spans = {r.record_id: span for r in rows if (span := RV.source_span(r))}
+    source_order = bool(spans) and request.args.get("order") != "name"
+    if source_order:
+        rows.sort(key=lambda r: (order.get(r.status, 3), worklist.queue_key(r)))
+    matched = sum(len(r.checks) == 3 and all(c.ok for c in r.checks) for r in rows if r.record_id in spans)
     return _co_render("co_check.html", wp, period, rows=rows, s=_summary(recs), classify=RV.classify,
-                      groups=groups, group=group, review_title=worklist.review_title)
+                      groups=groups, group=group, review_title=worklist.review_title, spans=spans,
+                      source_order=source_order, matched=matched)
 
 
 def _notice_lines(wp, period, recs):
@@ -905,7 +921,8 @@ def upload():
                 names.append(name)
     if not names and not conflict:
         return render_template("message.html", title="지원하지 않는 형식",
-                               body="엑셀, CSV, PDF, 한글, 워드, 이미지 파일을 선택해 주세요. "
+                               body="엑셀, CSV, PDF, 한글(HWP·HWPX), 워드(DOCX), 이미지를 선택해 주세요. "
+                                    "옛 워드(.doc)나 Google 문서는 DOCX 또는 PDF로 저장해 주세요. "
                                     "엑셀에서 만든 임시 파일은 건너뛰어요."), 400
     load_all()
     read = [STATE["results"][_key("upload", n)] for n in names if _key("upload", n) in STATE["results"]]
@@ -1356,7 +1373,7 @@ def review_view(rid):
     key, rec = STATE["index"].get(rid) or abort(404)
     res = STATE["results"][key]
     _notice_lines(rec.workplace, _pkey(rec), _co_records(rec.workplace, _pkey(rec)))   # docs/20: 저장된 고지내역 대조를 붙여 둠
-    win = RV.original_window(STATE["paths"][key], rec, res.tables)
+    win = RV.original_window(STATE["paths"][key], rec, res.tables, scan_previews=True)
     qs = [(q, RV.classify(q)) for q in rec.questions]
     mode = _queue_mode()
     if mode == "office":
@@ -1369,6 +1386,7 @@ def review_view(rid):
                                                  ("deduction_total", "공제총액", rec.deduction_total),
                                                  ("net", "실지급액", rec.net))]
     return render_template("review.html", rec=rec, key=key, res=res, win=win, qs=qs, amounts=amounts,
+                           source_span=RV.source_span(rec), individual_ack=RV.INDIVIDUAL_ACK,
                            remaining=len(remaining), position=number, more=len(remaining) > int(bool(number)),
                            balance=worklist.check_amounts(rec),
                            legal=legal_checklist(rec), Status=Status, cands=_memo_cands(rec),
@@ -1377,7 +1395,9 @@ def review_view(rid):
                            calc_items=[i for i in rec.pay_items() if i.amount.value],
                            msg=request.args.get("msg"), msgkind=request.args.get("k", ""),
                            linked=RV.linked_candidates(rec), ledger=RV.same_ledger(STATE["results"]).get(key),
-                           missing_date_n=sum(1 for r in res.records if not r.pay_date), file_n=len(res.records))
+                           individual_title=RV.individual_title(rec),
+                           missing_date_n=sum(1 for r in res.records if not r.pay_date), file_n=len(res.records)), {
+                               "Cache-Control": "private, no-store"}
 
 
 def _result_msg(before, rec, extra="", head="조치를 반영하고"):
@@ -1405,6 +1425,10 @@ def review_act(rid):
            "period": rec.period, "status_before": before.value}
     extra = ""
     try:
+        if scope_file and op == "ack" and RV.individual_title(rec):
+            raise ValueError("급여표마다 사업장이나 날짜가 달라요. 직원별로 근거를 확인해 주세요.")
+        if scope_file and op in RV.TITLE_ACTIONS and RV.individual_title(rec):
+            raise ValueError("급여표마다 제목이 달라요. 현재 직원의 사업장과 날짜만 입력해 주세요.")
         if op == "set_amount":
             if not reason:
                 raise ValueError("금액을 고칠 때는 사유(예: 원본 확인, 사무소 회신)를 꼭 적어 주세요.")
@@ -1533,10 +1557,8 @@ def review_act(rid):
             question = f.get("question") or (questions[0] if len(questions) == 1 else None)
             if question not in questions:
                 return _stale_review(rid)
-            if scope_file and code == "other":
-                raise ValueError("기타 사유는 같은 직원의 질문도 하나씩 대조한 뒤 확인해 주세요.")
-            if scope_file and code == "formula_link":
-                raise ValueError("다른 직원을 참조한 수식은 직원별로 각 칸의 근거를 확인해 주세요.")
+            if scope_file and code in RV.INDIVIDUAL_ACK:
+                raise ValueError(RV.INDIVIDUAL_ACK[code])
             args = {"code": code} if scope_file else {"code": code, "question": question}
             STORE.add_action("ack", target, args, by, reason, ctx)
         else:

@@ -24,6 +24,7 @@ def test_tax_and_total_qualifiers(tmp_path, monkeypatch, kind):
     ("근로소득세（지방）", "지방소득세"), ("급여분 지방 소득세액", "지방소득세"),
     ("Income tax WITHHELD (local)", "지방소득세"), ("Municipal income tax", "지방소득세"),
     ("Income tax (National)", "소득세"), ("income tax (municipal)", "지방소득세"),
+    ("근로 원천세(국세)", "소득세"), ("근로 원천세(지방세)", "지방소득세"),
     ("Pay after deductions", "실지급액"), ("Total before deductions", "지급총액"),
     ("Total deductions", "공제총액"), ("공제 후 입금 합계", "실지급액"),
 ])
@@ -37,6 +38,7 @@ def test_qualifier_not_silently_dropped(header, std):
     *[v for patch in L.MIXED_UNSAFE.values() for v in patch.values()],
     "소득세(지방세 제외)", "Local and national tax", "Income tax (excluding local)",
     "지방소득세(국세 포함)", "Income tax (non-local)", "소득세(지방세 합산)",
+    "근로 원천세(국세 및 지방세)", "근로 원천세(지방세 제외)", "기타 원천세(지방세?)",
 ])
 def test_contradictory_headings_need_a_source_check(raw):
     assert H.conflict(raw)

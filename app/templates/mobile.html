@@ -8,6 +8,7 @@
 <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='payroll.svg') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+<script defer src="{{ url_for('static', filename='source-search.js') }}"></script>
 </head>
 <body class="mbody">
 {% macro demo_inputs(action) -%}
@@ -202,8 +203,15 @@
         <details>
           <summary>{{ g.label }} <span>{{ g.lines|length }}건</span></summary>
           <p>{{ g.ask }}</p>
+          {% if g.lines|length > 10 %}
+          <div class="source-search" hidden>
+            <input type="search" aria-label="{{ g.label }} 내역 검색" placeholder="이름 또는 원본 위치" autocomplete="off" spellcheck="false">
+            <button type="button">전체 보기</button>
+            <div role="status" class="small"></div>
+          </div>
+          {% endif %}
           {% for x in g.lines %}
-          <a class="source-item" href="{{ url_for('review_view', rid=x.rid) }}">{{ x.who }} {{ x.fact }} <b>{{ x.loc }} ›</b></a>
+          <a class="source-item" href="{{ url_for('mobile.row' if x.multirow else 'review_view', rid=x.rid) }}">{{ x.who }} {{ x.fact }} <b>{{ x.loc }} ›</b></a>
           {% endfor %}
         </details>
         {% endfor %}

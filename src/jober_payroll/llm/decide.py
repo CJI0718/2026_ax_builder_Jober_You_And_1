@@ -423,7 +423,24 @@ def run_decisions(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
         return ans
 
     try:
-        if known := row_structure(views):
+        from . import titles
+        pages = titles.multiline(views) if cfg.titles_only else None
+        if pages:
+            # 구조와 원본 좌표는 로컬에서 대조했다. 승인된 제목만 한 번에 분류한다.
+            answers = call(titles.questions(cfg.decision_model, pages), "다단 제목")
+            selected = [_top(answers, f"item{i}", 1) for i in range(len(pages.money))]
+            picked = [p[0][0] if p and p[0][1] >= LOW_P else "unknown" for p in selected]
+            spec = titles.specification(pages, picked)
+            from .assist import _ok
+            if spec:
+                ev = L.evaluate(spec, views, year)
+                if _ok(ev) and ev["n"] == len(pages.starts):
+                    run.tries.append({"spec": spec, "eval": ev})
+                    run.final_spec, run.final_eval, run.stop = spec, ev, "다단 제목과 전원 검산 통과"
+            options = []
+        elif cfg.titles_only:
+            options = []
+        elif known := row_structure(views):
             vid, top = known
             options = [(1., vid, 1, top)]
             run.trace.append({"turn": 0, "tool": "구조 확인", "view": vid, "first": top, "height": 1})

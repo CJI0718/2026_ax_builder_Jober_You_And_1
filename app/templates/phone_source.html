@@ -1,15 +1,17 @@
 {% macro show(sl, kind='', expanded=false) -%}
 {% if sl and sl.entries %}
 <details class="msource"{{ ' open' if expanded }}>
-  <summary>{{ kind }} {{ sl.entries[0].value }} · 원본 {{ sl.source }}{% if sl.marked %} · 변경 {{ sl.marked }}칸{% endif %}</summary>
+  <summary>{{ kind }} {{ sl.entries[0].value }} · {{ '스캔 판독' if sl.ocr else '원본' }} {{ sl.span or sl.source }}{% if sl.marked %} · 변경 {{ sl.marked }}칸{% endif %}</summary>
   <p>{{ sl.file }}{% if sl.sheet %} · {{ sl.sheet }}{% endif %}</p>
+  {% if sl.title %}<p class="scan-help">표마다 제목이 달라요. 이 직원의 사업장과 날짜를 확인하세요.<br><b>{{ sl.context }}</b></p>{% endif %}
+  {% if sl.ocr %}<p class="scan-help">글자를 잘못 읽거나 조각 밖에 숫자가 더 있을 수 있어요. 원본 파일에서 성명·날짜·금액 전체를 확인하세요.</p>{% endif %}
   <table aria-label="직원별 원본 대조">
-    <thead><tr><th>위치와 항목</th><th>원본 값</th></tr></thead>
+    <thead><tr><th>위치와 항목</th><th>{{ '판독값' if sl.ocr else '원본 값' }}</th></tr></thead>
     <tbody>
     {% for e in sl.entries %}
     <tr class="{{ 'chg' if e.changed else 'alert' if e.warning else 'me' if loop.first else '' }}">
       <th scope="row"><span>{{ e.address }}</span>{{ e.label }}</th>
-      <td>{% if e.changed %}<span>변경</span>{% endif %}{{ e.value }}</td>
+      <td>{% if e.changed %}<span>변경</span>{% endif %}{{ e.value }}{% if e.scan %}<span>스캔 조각</span><img src="{{ e.scan }}" alt="{{ e.label }} 스캔 조각">{% endif %}{% if e.corrected %}<strong>수정값 {{ e.corrected }}</strong>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>

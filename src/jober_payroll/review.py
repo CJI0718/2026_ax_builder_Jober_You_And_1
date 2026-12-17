@@ -25,7 +25,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from .headers import lookup, norm
-from .normalize import valid_birth
+from .normalize import parse_amount, valid_birth
 from .context import missing_workplace
 from .schema import Amount, IncomeType, ItemKind, LineItem, PayrollRecord, SourceRef, Status
 from .verify import hours_text, legal_checklist, memo_candidates, won
@@ -86,6 +86,26 @@ KINDS = [
          "소득세와 지방소득세 열이 바뀌어도 공제 합계는 같아요. 작성처의 코드표로 각 항목을 확인하고 근거를 남겨 주세요. 다르면 항목명이 표기된 원본으로 교체해 주세요."),
     Kind("pattern_check", r"반복 양식의 합계 오류로 배치 대조 필요", OWNER_STAFF, "ack", "반복 양식 원본 대조",
          "다른 직원과 항목 위치가 같은지 원본을 보고 근거를 남겨 주세요. 실제 금액 오류는 별도로 고쳐야 합니다."),
+    Kind("slip_scope", r"연속 인쇄한 명세서의 직원별 구역 확인", OWNER_STAFF, "ack", "직원별 명세서 범위",
+         "성명부터 실지급액까지 같은 직원의 지급·공제 내역인지 원본과 대조해 주세요."),
+    Kind("pdf_page", r"PDF 개인 명세서 대조|PDF 다음 쪽에 항목명이 없어요|PDF 회전 쪽 대조|PDF에 이어진 급여표", OWNER_STAFF, "ack", "PDF 쪽별 항목 대조",
+         "해당 쪽의 직원명과 지급·공제 열을 원본과 대조하고 확인한 근거를 남겨 주세요."),
+    Kind("pdf_incomplete", r"(?:PDF|TIFF?)에 읽지 못한 급여표 후보가 있어요", OWNER_OFFICE, "none", "누락 가능성이 있는 쪽",
+         "직원 수와 항목을 확인하고, 각 쪽에 제목과 항목이 모두 있는 급여대장을 요청해 주세요."),
+    Kind("paragraph", r"문단으로 작성된 급여대장", OWNER_STAFF, "ack", "문단별 항목 순서 확인",
+         "빈 문단을 제외한 순서로 표시했어요. 직원 한 명의 원본 문단과 각 항목 순서를 대조해 주세요."),
+    Kind("mixed_doc", r"급여표의 바깥 틀이나 문단", OWNER_STAFF, "ack", "표와 문단의 직원 범위",
+         "표 안의 표 또는 문단으로 이어진 급여표입니다. 원본의 직원과 항목 순서를 한 명씩 대조해 주세요."),
+    Kind("doc_title", r"급여표별 제목이 달라요", OWNER_STAFF, "ack", "표별 사업장과 날짜",
+         "직원 바로 위 제목과 사업장·귀속월·지급일이 일치하는지 대조하세요. 소속이 불명확하면 나눠 저장한 파일을 요청하세요."),
+    Kind("doc_section", r"문서에 읽지 못한 급여 구역", OWNER_OFFICE, "none", "읽지 못한 급여 구역",
+         "각 표에 사업장·귀속월·지급일과 항목명이 있는지 확인하고 구역별 원본을 요청해 주세요."),
+    Kind("doc_incomplete", r"문서의 일부 급여표에 합계", OWNER_OFFICE, "none", "일부 표에 합계 누락",
+         "지급총액, 공제총액, 실지급액이 모두 표시된 대장을 요청해 주세요."),
+    Kind("pending_adjustment", r"정산 대기 금액이 있어요", OWNER_OFFICE, "none", "정산 대기 금액",
+         "대상 직원과 귀속월이 확인되면 정산 결과를 반영한 급여대장으로 교체해 주세요."),
+    Kind("partial_block", r"여러 줄 급여대장에서 일부 줄만 읽었어요", OWNER_OFFICE, "none", "누락된 급여 항목",
+         "직원마다 지급과 공제 내역이 모두 보이도록 한 줄로 정리한 급여대장을 요청해 주세요."),
     Kind("block_layout", r"여러 줄 급여대장 배치 확인|한 칸에 여러 값이 있음", OWNER_STAFF, "ack", "직원별 여러 줄 대조",
          "직원 한 명의 지급·공제와 실지급액이 어느 줄까지 이어지는지 원본과 나란히 확인하세요."),
     Kind("source_identity", r"직원 식별 정보가 서로 다름|직원 식별 정보가 없고 참고용", OWNER_OFFICE, "none", "직원 식별 정보 대조",
@@ -157,6 +177,8 @@ KINDS = [
          "대상이 아니면 이 직원을 제외하세요."),
     Kind("hidden_col", r"숨긴 열의 금액", OWNER_STAFF, "ack", "숨긴 열 금액",
          "원본 엑셀에서 숨긴 열의 금액도 읽었어요. 이번 달 지급·공제에 들어가는 열이 맞는지 확인하세요."),
+    Kind("doc_strike", r"문서 원본에 취소선", OWNER_STAFF, "ack", "문서 취소선 확인",
+         "한글·Word 원본의 해당 칸을 확인하세요. 이번 급여 대상이 맞으면 한 명씩 근거를 남기고, 금액이 바뀌었다면 최종본을 요청하세요."),
     Kind("strike", r"취소선", OWNER_STAFF, "ack", "취소선 표시",
          "원본에서 취소선을 그은 행·칸이에요. 보통 '빼라'는 표시예요. 대상이 아니면 제외하고, 대상이면 근거를 적고 '확인 처리'로 닫으세요."),
     Kind("color_mark", r"색으로 표시된 칸", OWNER_STAFF, "ack", "색 표시 칸",
@@ -171,11 +193,22 @@ KINDS = [
     Kind("masked_name", r"성명 일부가 가려져", OWNER_OFFICE, "ack", "가린 이름",
          "원본에 이름 일부가 가려져(예: 김*우) 있어요. 명세서에는 실명이 들어가야 하니 사무소에 실명을 확인하세요."),
     Kind("ocr_scan", r"스캔본\(OCR\)", OWNER_STAFF, "ack", "스캔본 금액 대조",
-         "스캔본·사진은 글자 인식(OCR)으로 읽어 숫자를 잘못 읽을 수 있어요. 왼쪽 원본과 금액을 대조해 다른 칸은 고치고, "
+         "표는 글자 인식 결과라 숫자가 다를 수 있어요. 원본 파일에서 성명·날짜·금액을 한 칸씩 대조해 다른 값은 고치고, "
          "모두 맞으면 근거(예: '원본 이미지와 대조')를 적고 '확인 처리'로 닫으세요. 가능하면 사무소에 엑셀·PDF 원본을 요청하세요."),
 ]
 _OTHER = Kind("other", "", OWNER_STAFF, "ack", "기타", "내용을 확인한 뒤 '확인 처리'로 닫을 수 있어요.")
 ACKABLE = {k.code for k in KINDS if k.form == "ack"} | {"other"}
+INDIVIDUAL_ACK = {
+    "other": "기타 사유는 같은 직원의 질문도 하나씩 대조한 뒤 확인해 주세요.",
+    "formula_link": "다른 직원을 참조한 수식은 직원별로 각 칸의 근거를 확인해 주세요.",
+    "slip_scope": "직원마다 명세서의 시작과 끝이 달라요. 원본 범위를 한 명씩 확인해 주세요.",
+    "pdf_page": "PDF의 쪽마다 직원과 항목 위치가 다를 수 있어요. 원본과 한 명씩 대조해 주세요.",
+    "doc_strike": "문서에서 취소선을 표시한 직원과 항목을 한 명씩 대조해 주세요.",
+    "paragraph": "직원마다 문단의 칸이 다를 수 있어요. 한 명씩 항목 순서를 확인해 주세요.",
+    "mixed_doc": "원본 표와 문단에서 직원별로 각 칸을 확인해 주세요.",
+    "doc_title": "표마다 사업장이나 날짜가 달라요. 직원별로 소속과 지급일을 대조해 주세요.",
+    "ocr_scan": "스캔본은 직원마다 잘못 읽은 칸이 다를 수 있어요. 이름과 금액을 한 명씩 대조해 주세요.",
+}
 # 금액은 맞지만 법정 기재사항 5(계산방법·시간 수)만 원본에 없어 보류한 사유. 사장님이 '그냥 보내기'로 닫을 수 있다
 # (2026-12-15 팀 결정, docs/05) — 금액 검산·합계·식별 사유는 여기 넣지 않는다 (그건 고쳐야 풀린다)
 WAIVABLE = {"hours", "reproduce", "prorate", "weekly_hours"}
@@ -639,6 +672,14 @@ RULE_LABELS = {
 }
 
 
+def individual_title(rec):
+    """제목 확인 뒤에도 같은 파일의 다른 구역에 일괄 수정을 적용하지 않는다."""
+    return any("급여표별 제목이 달라요" in q for q in rec.questions + [a.get("question", "") for a in rec.resolved])
+
+
+TITLE_ACTIONS = {"set_period", "set_workplace", "set_pay_date"}
+
+
 def apply_pre(records: list[PayrollRecord], store: Store | None):
     if store is None:
         return
@@ -646,7 +687,9 @@ def apply_pre(records: list[PayrollRecord], store: Store | None):
         for a in store.actions:
             if not _target_match(a, rec):
                 continue
-            if not _same_version(a, rec):
+            if (not _same_version(a, rec)
+                    or ("file" in a["target"] and (a["op"] in TITLE_ACTIONS or a["op"] == "ack")
+                        and individual_title(rec))):
                 rec.stale.append(a)
                 continue
             if a["op"] != "ack" and _apply_op(rec, a):
@@ -719,11 +762,16 @@ def apply_post(records: list[PayrollRecord], store: Store | None):
             if not _target_match(a, rec) or not _same_version(a, rec):
                 continue
             code = a["args"]["code"]
+            exact = a["args"].get("question")
+            # 한 파일 안에서 회사나 날짜가 다르면 배치 등을 확인한 옛 일괄 기록도 재사용하지 않는다.
+            if "file" in a["target"] and individual_title(rec):
+                continue
+            if code in INDIVIDUAL_ACK and ("rid" not in a["target"] or not exact):
+                continue
             keep, closed = [], False
             for q in rec.questions:
                 k = classify(q)
-                exact = a["args"].get("question")
-                if k.code == code and (k.code in ACKABLE or k.code in WAIVABLE) and (q == exact if exact else code not in {"other", "formula_link"}):
+                if k.code == code and (code in ACKABLE or code in WAIVABLE) and (not exact or q == exact):
                     rec.resolved.append({"question": q, "reason": a["reason"], "by": a["by"], "at": a["at"],
                                          "action_id": a["id"]})
                     closed = True
@@ -881,7 +929,53 @@ def _attendance_row(grids, rec, positions):
                 "name": _fmt(g.get(src.row, aux["cols"]["성명"]))}
 
 
-def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
+def _table_cell(ref):
+    match = re.fullmatch(r"(표\d+(?: 안쪽)?) (\d+)행 \d+열", ref.cell or "") if ref else None
+    return (match[1], int(match[2])) if match else None
+
+
+def source_span(rec):
+    """여러 줄인 경우 실제 파일의 표 또는 쪽 안에서만 범위를 표시한다."""
+    ref = rec.row_source
+    if ref and (pos := re.match(r"문단 \d+행", ref.cell or "")):
+        return pos[0]
+    if ref and (pos := _table_cell(ref)) and ("안쪽" in pos[0] or any(
+            "급여표의 바깥 틀이나 문단" in q or "문서 원본에 취소선" in q
+            or ("급여표별 제목이 달라요" in q and rec.layout in ("가로표", "카드형")) for q in rec.questions)):
+        return f"{pos[0]} {pos[1]}행"
+    if ref and ref.page and ref.row and rec.layout == "PDF 가로표" and any(
+            "PDF 회전 쪽 대조" in q or "급여표별 제목이 달라요" in q
+            or "PDF 다음 쪽에 항목명이 없어요" in q or "PDF에 이어진 급여표" in q for q in rec.questions):
+        return f"{ref.page}쪽 {ref.row}행"
+    if not ref or not ref.row or not (
+            rec.layout in ("연속 명세서", "다단 급여대장", "한 칸 여러 금액", "세로 명세", "번호가 있는 직원 블록")
+            or (rec.layout == "카드형" and ref.page) or rec.layout.startswith("LLM배치")):
+        return ""
+    table = _table_cell(ref)
+    prefix = f"{table[0]} " if table else f"{ref.page}쪽 " if ref.page else ""
+    start = end = table[1] if table else ref.row
+    end_page = ref.page
+    for a in (rec.gross, rec.deduction_total, rec.net, *(item.amount for item in rec.items)):
+        if not a or not a.source or a.source.sheet != ref.sheet or not a.source.row:
+            continue
+        if a.source.page != ref.page:
+            if rec.layout not in ("연속 명세서", "다단 급여대장") or not ref.page or not a.source.page or a.source.page < ref.page:
+                return ""
+            end_page, end = max((end_page, end), (a.source.page, a.source.row))
+            continue
+        if table:
+            place = _table_cell(a.source)
+            if not place or place[0] != table[0]:
+                return ""
+            end = max(end, place[1])
+        elif end_page == ref.page:
+            end = max(end, a.source.row)
+    if end_page != ref.page:
+        return f"{prefix}{start}행~{end_page}쪽 {end}행"
+    return f"{prefix}{start}~{end}행" if end > start else ""
+
+
+def original_window(path: str, rec: PayrollRecord, tables, *, scan_previews=False) -> dict | None:
     """레코드 값이 나온 원본 칸 주변을 표로 잘라 준다. 읽은 칸은 표시, 같은 행인데 읽지 않은 숫자 칸도 표시."""
     if not os.path.exists(path) or rec.row_source is None:
         return None
@@ -947,7 +1041,14 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
     cols = {c for _, c in hits}
     transposed = rec.layout == "전치형" or len(rows) > len(cols) * 2
     masked = set()
-    if transposed:
+    if rec.layout == "연속 명세서" or grid.print_layout == "card":
+        # 첫 장의 이름은 공통 머리글이 아니다. 이 사람의 금액과 바로 왼쪽 항목명만 함께 보여 준다.
+        transposed = False
+        rset = list(range(min(rows), max(rows) + 1))
+        cset = sorted(cols | {c - 1 for c in cols if c > 1})
+        masked = {(r, c) for r in rset for c in cset if (r, c) not in hits and (r, c + 1) not in hits
+                  and norm(grid.get(r, c)) not in {"지급항목", "공제항목", "지급액", "공제액"}}
+    elif transposed:
         rset = list(range(min(rows), max(rows) + 1))
         if rec.layout == "전치형":
             # 표 정보에 기록한 헤더 위치는 원본에서 항목명이 있는 열이다.
@@ -961,6 +1062,18 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
         rmin = min(rows)
         hdr = [t.header_row for t in tables if t.sheet == grid.sheet and t.header_row and t.header_row <= rmin]
         hrow = max(hdr) if hdr else None
+        if grid.kind in ("docx", "hwp", "hwpx") and hrow and rec.layout == "가로표":
+            # 파서는 반복 머리글을 한 표로 합치기도 한다. 화면에는 현재 직원 바로 앞의 실제 머리글을 우선한다.
+            pos = _table_cell(rec.row_source)
+            start = max(hrow, rmin - pos[1] + 1) if pos else hrow
+            for candidate in range(rmin - 1, start - 1, -1):
+                cells = grid.row_values(candidate)
+                if len(cells) < 3 or any(parse_amount(v).value is not None for _, v in cells):
+                    continue
+                labels = {lookup(v) for _, v in cells}
+                if {("id", "성명"), ("id", "생년월일")} <= labels:
+                    hrow = candidate
+                    break
         extra = set()
         if hrow:
             # 2단 헤더는 윗줄(그룹)·아랫줄(항목) 위치가 표마다 달라 앞뒤 한 줄씩 보되, 비어 있지 않은 줄만
@@ -983,11 +1096,20 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
                     masked = {(rmin + dr, c) for c, labels in headers.items() for dr, text in labels
                               if norm(text) in ("주민앞자리", "부양가족", "계좌번호", "지급은행")}
             extra = {h for h in range(hrow - 1, header_end + 1) if 0 < h < rmin and grid.row_values(h)}
+            if grid.kind in ("docx", "hwp", "hwpx", "pdf", "ocr"):
+                # 단일 머리글 바로 아래의 첫 직원을 다른 직원의 머리글로 보여 주지 않는다.
+                extra = {h for h in extra if not any(parse_amount(v).value is not None for _, v in grid.row_values(h))}
         rset = sorted(rows | extra)
         cset = [c for c in range(min(cols), max(cols) + 1) if c not in grid.hidden_cols or c in cols]
     rec_rows = {r for (r, _), lab in hits.items()}
     out_rows = []
     blank = {pos for ref, pos in refs.items() if ref in formulas}
+    multiple = {ref for ref, labels in shared.items() if len(labels) > 1}
+    scans = {}
+    if scan_previews and grid.kind == "ocr" and not transposed:
+        from .scan_preview import previews
+        exclude = multiple | set(metadata) | set(formulas) | {ref for ref, pos in refs.items() if pos in masked}
+        scans = previews(path, rec, grid, refs, exclude)
     unread = 0
     for r in rset:
         cells = []
@@ -1003,11 +1125,25 @@ def original_window(path: str, rec: PayrollRecord, tables) -> dict | None:
                 state, lab = "unread", "이 숫자 칸은 데이터에 넣지 않았어요"
                 unread += 1
             cells.append({"v": _fmt(v), "state": state, "label": lab or "", "id": f"cell-{r}-{c}"})
-        out_rows.append({"r": r, "cells": cells, "is_rec": r in rec_rows})
+            if (r, c) in scans:
+                cells[-1]["scan"] = scans[r, c]
+            if grid.kind in ("docx", "hwp", "hwpx") and (cell := grid.cell(r, c)) and cell.strike:
+                cells[-1]["strike"] = True
+        row = {"r": r, "cells": cells, "is_rec": r in rec_rows}
+        if grid.kind in ("docx", "hwpx", "hwp", "pdf", "ocr"):
+            ref = next((grid.cell(r, c).ref for c in cset if grid.cell(r, c)), None)
+            pos = _table_cell(ref)
+            if pos:
+                row["location"] = f"{pos[0]} {pos[1]}행"
+            elif ref and (pos := re.match(r"문단 \d+행", ref.cell or "")):
+                row["location"] = pos[0]
+            elif ref and ref.page:
+                row["location"] = f"{ref.page}쪽 {ref.row}행"
+        out_rows.append(row)
     positions = {ref: f"cell-{r}-{c}" for ref, (r, c) in refs.items()}
     aux = _attendance_row(grids, rec, positions)
     return {"sheet": grid.sheet, "kind": grid.kind, "cols": [_col_name(grid, c) for c in cset], "rows": out_rows,
-            "positions": positions, "aux": aux, "shared": {ref for ref, labels in shared.items() if len(labels) > 1},
+            "positions": positions, "aux": aux, "shared": multiple, "has_scans": bool(scans),
             "transposed": transposed, "unread": unread}
 
 

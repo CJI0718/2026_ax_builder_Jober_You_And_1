@@ -3,6 +3,7 @@ const cellNote = document.getElementById('cell-note');
 if (cellNote) {
   let previousLink;
   const back = cellNote.querySelector('button');
+  const peek = document.getElementById('scan-peek');
   document.querySelectorAll('.cell-link').forEach(link => {
     link.addEventListener('click', event => {
       const cell = document.getElementById(link.hash.slice(1));
@@ -18,8 +19,27 @@ if (cellNote) {
         ? link.dataset.item + '  |  원본 한 칸에 여러 항목이 있어요. ' + origin
         : cell.classList.contains('formula') ? link.textContent + ' · 수식의 계산 결과가 저장되지 않았어요.'
         : cell.title + ' · ' + origin;
+      if (peek) {
+        const shot = cell.dataset.scan;
+        const img = peek.querySelector('img');
+        peek.hidden = !shot;
+        peek.querySelector('b').textContent = shot ? cell.textContent : '';
+        if (shot) {
+          img.src = shot;
+          cellNote.querySelector('span').textContent = cell.title + ' · ' + link.textContent;
+        } else {
+          img.removeAttribute('src');
+          cellNote.querySelector('span').textContent += ' · 조각이 없어 원본 파일에서 확인해야 해요.';
+        }
+      }
       cellNote.hidden = false;
-      cell.scrollIntoView({block: 'center', inline: 'center'});
+      cell.scrollIntoView({block: 'center', inline: 'nearest'});
+      const frame = cell.closest('.origwrap');
+      // 이전에 오른쪽 끝 칸을 봤어도 이번 칸이 첫 화면에 들어가면 행 번호와 성명을 함께 보여 준다.
+      if (frame.scrollLeft > 0 && cell.getBoundingClientRect().right + frame.scrollLeft
+          <= frame.getBoundingClientRect().left + frame.clientWidth) {
+        frame.scrollLeft = 0;
+      }
       back.focus({preventScroll: true});
     });
   });
@@ -52,6 +72,9 @@ if (search) {
     const state = filters.find(b => b.getAttribute('aria-pressed') === 'true')?.dataset.state || 'all';
     const query = simplify(search.value);
     const terms = period ? search.value.trim().split(/\s+/).map(simplify) : [query];
+    const match = prefix === 'check' && window.payrollSourceQuery
+      ? window.payrollSourceQuery(search.value)
+      : text => terms.every(t => text.includes(t));
     let visible = 0, ready = 0, sent = 0, held = 0, deferred = 0;
     clients.forEach((el, index) => {
       const status = el.dataset.status;
@@ -59,7 +82,7 @@ if (search) {
         ? Number(el.dataset[state]) > 0
         : state === 'all' || state === status || (state === 'todo' && ['office', 'check'].includes(status));
       el.hidden = !show || (period?.value && el.dataset.period !== period.value)
-        || !terms.every(t => matches[index].includes(t));
+        || !match(matches[index]);
       if (!el.hidden) {
         visible += 1;
         ready += Number(el.dataset.ready || 0);

@@ -46,6 +46,12 @@ class Grid:
     uncached_refs: dict = field(default_factory=dict)  # 펼친 표에서도 미계산 칸은 금액 셀과 별도로 원본 위치만 보존
     separate_table: str = ""                       # 같은 시트에서 급여와 분리한 표의 원본 위치
     notes: list = field(default_factory=list)       # 격자를 만들며 남긴 메모 (원장·카드를 펼친 경우) → 읽은 레코드 메모로
+    print_layout: str = ""                        # PDF 쪽별 명세서, 다단표, 제목 없는 이어진 쪽
+    pdf_turns: dict[int, int] = field(default_factory=dict)  # 원본 쪽별 글자 회전, 0은 방향 혼합
+    scan_boxes: dict = field(default_factory=dict)    # 단독 숫자 단어의 OCR 확대 전 좌표만 보관
+    scan_dpi: int = 0                                # PDF에서 선택한 스캔 쪽의 렌더링 해상도
+    section_title: str = ""                          # 여러 급여 제목 중 이 표의 제목이 있는 문단 또는 쪽·행
+    pdf_people: tuple | None = None                  # 쪽 제목 없이 이어진 직원의 물리 쪽·행. 빈 튜플은 연결 실패
 
     def get(self, r, c):
         cell = self.cells.get((r, c))
@@ -266,15 +272,68 @@ def drop_watermark(page):
     return page.filter(lambda o: not slant(o)) if any(slant(c) for c in page.chars) else page
 
 
+def text_page(page):
+    """글자와 숫자 방향이 일치할 때만 한 쪽의 사본을 바로 세운다. 원본과 스캔은 변경하지 않는다."""
+    from collections import Counter
+    from copy import copy
+    from pdfplumber.page import Page
+
+    page = drop_watermark(page)
+    facing, digits = Counter(), Counter()
+    for char in page.chars:
+        text = char["text"].strip()
+        if not text:
+            continue
+        x, y = char["matrix"][:2]
+        direction = (0 if x >= 0 else 180) if abs(x) >= abs(y) else (90 if y < 0 else 270)
+        facing[direction] += 1
+        if text.isdigit():
+            digits[direction] += 1
+    if sum(n for angle, n in digits.items() if angle) < 12:
+        return page, None
+    angle, count = digits.most_common(1)[0]
+    if not angle or count < sum(digits.values()) or facing[angle] < .95 * sum(facing.values()):
+        return page, 0
+    obj = copy(page.page_obj)
+    obj.rotate = (page.rotation - angle) % 360
+    obj.attrs = dict(obj.attrs, Rotate=obj.rotate)
+    upright = Page(page.pdf, obj, page.page_number, initial_doctop=page.initial_doctop)
+    return drop_watermark(upright), angle
+
+
+def _empty_print_page(page):
+    """Word가 표 다음에 공백 문자 하나만 인쇄한 쪽. 워터마크를 거르기 전의 원본으로 판정한다."""
+    if page.page_obj.attrs.get("Annots") or any(items for kind, items in page.objects.items() if kind != "char"):
+        return False
+    return all(not ch["text"].strip() for ch in page.chars)
+
+
 def load_pdf(path):
     import pdfplumber
+    from . import printed
     fname = os.path.basename(path)
     grids, pages_lines, ocr_lines = [], [], []      # ocr_lines: 글자 쪽은 글자 줄, 스캔 쪽은 OCR 줄
+    turns = {}
+    sections = {}
+    blank_count = 0
     with pdfplumber.open(path) as pdf:
+        end = len(pdf.pages)
+        while end > 2 and _empty_print_page(pdf.pages[end-1]):
+            end -= 1
         for pno, page in enumerate(pdf.pages, 1):
-            page = drop_watermark(page)
+            # 이미 두 쪽 이상 이어진 글자 급여표만 해당한다. 중간 쪽·스캔·선·주석은 건너뛰지 않는다.
+            if not sections and pno == end + 1 and all(pages_lines):
+                head = printed.opening(grids[0], pages_lines)
+                if (printed.is_continuation(head, pages_lines) or
+                        (head.print_layout == "card" and printed.continuous_cards(head, pages_lines) is not None)):
+                    blank_count = len(pdf.pages) - end
+                    break
+            page, turn = text_page(page)
+            if turn is not None:
+                turns[pno] = turn
             words = page.extract_words(keep_blank_chars=False, use_text_flow=False)
-            if len(words) < 5:                       # 글자 레이어가 없는 쪽 = 스캔본 → OCR
+            if len(words) < 5 and not (grids and pno == end and not page.images
+                                       and printed.short_tail(grids[0], words)):
                 sg = _scanned_page(path, fname, pno)
                 grids.append(sg)
                 pages_lines.append(None)
@@ -283,7 +342,42 @@ def load_pdf(path):
             lines = _group_lines(words)
             pages_lines.append(lines)
             ocr_lines.append(lines)
-            grids.append(_pdf_grid(fname, pno, lines, rects=page.rects))
+            parts = printed.titled_sections(fname, pno, lines, page.rects)
+            if parts:
+                sections[pno] = parts
+                grids.append(parts[0])  # 쪽 번호와 목록 순서를 맞추고 전체를 읽은 뒤 구역을 펼친다.
+                continue
+            raw = _pdf_grid(fname, pno, lines, rects=page.rects)
+            grids.append(printed.narrow(raw, lines, pno))
+    candidate, joined = False, None
+    if not sections and len(grids) > 1 and all(pages_lines):
+        first = printed.opening(grids[0], pages_lines)
+        candidate = printed.is_continuation(first, pages_lines)
+        if candidate:
+            joined = printed.continuous_table(first, pages_lines)
+        elif first is not grids[0] and first.print_layout == "card":
+            joined = printed.continuous_cards(first, pages_lines)
+    if sections:
+        grids = [part for pno, g in enumerate(grids, 1) for part in sections.get(pno, [g])]
+    elif joined is not None:
+        grids = [joined]
+    else:
+        grids = _assemble_pdf(fname, grids, pages_lines, ocr_lines)
+        if grids and candidate:
+            grids[0].pdf_people = ()
+    if blank_count and len(grids) == 1:
+        grids[0].notes = [*grids[0].notes, f"PDF 끝에 빈 쪽이 {blank_count}장 있어 앞쪽 급여표만 읽었어요."]
+    if grids and turns:
+        grids[0].pdf_turns = turns
+    return grids
+
+
+def _assemble_pdf(fname, grids, pages_lines, ocr_lines):
+    from . import printed
+    if len(grids) > 1 and all(pages_lines) and grids[0].print_layout == "card":
+        series = printed.continuous_cards(grids[0], pages_lines)
+        if series is not None:
+            return [series]
     grids = _join_pages(grids)
     if all(ocr_lines):                               # 지급표·공제표로 나뉜 PDF(스캔본 포함) → 사번으로 이어 직원별 표 하나로
         from . import pdfsplit
@@ -299,7 +393,42 @@ def load_pdf(path):
             cg, _ = pdfcard.build(fname, pages_lines)
             if cg is not None:
                 return [cg]
+    for i in range(1, len(grids)):
+        grids[i] = printed.carry_header(grids[i-1], grids[i])
     return grids
+
+
+def _scan_resolution(page):
+    """한 장의 저해상도 종이 스캔만 원본에 가까운 해상도로 펼친다. 합성 페이지에는 적용하지 않는다."""
+    if page.rotation:
+        return
+    images = page.get_image_info()
+    if len(images) != 1:
+        return
+    image, rect = images[0], page.rect
+    if (not rect.width or not rect.height or rect.height > 1.55*rect.width
+            or any(abs(a-b) > 1.0 for a, b in zip(rect, image["bbox"]))):
+        return
+    x = image["width"] * 72 / rect.width
+    y = image["height"] * 72 / rect.height
+    if 70 <= x < 140 and abs(x-y) <= 1 and image["width"] < 2200:
+        return round((x+y) / 2)
+
+
+def _scan_header(g):
+    """첫 판독에 성명이 빠진 금액표인지, 대체 판독에서 직원 표 전체를 찾았는지 구별한다."""
+    from . import headers as H
+    missing = False
+    for r in range(1, min(20, g.nrows)+1):
+        fields = [H.lookup(v) for _, v in g.row_values(r)]
+        roles = {f[0] for f in fields if f}
+        if (H.ID, "성명") in fields:
+            complete = ({H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET} <= roles
+                        and (H.ID, "생년월일") in fields and fields.count((H.ID, "성명")) == 1)
+            return "complete" if complete and r < g.nrows else "other"
+        if H.PAY in roles and H.DED in roles and roles.intersection({H.NET, H.GROSS, H.DEDTOT}):
+            missing = True
+    return "missing" if missing else "other"
 
 
 def _scanned_page(path, fname, pno, dpi=300):
@@ -308,25 +437,79 @@ def _scanned_page(path, fname, pno, dpi=300):
     fd, tmp = tempfile.mkstemp(suffix=".png"); os.close(fd)
     try:
         with fitz.open(path) as d:
-            d[pno - 1].get_pixmap(dpi=dpi).save(tmp)
-        return ocr_grid(fname, pno, tmp)
+            page = d[pno - 1]
+            native = _scan_resolution(page)
+            page.get_pixmap(dpi=native or dpi).save(tmp)
+            result = ocr_grid(fname, pno, tmp, low_resolution=bool(native))
+            render_dpi = native or dpi
+            result.scan_dpi = render_dpi
+            if native:
+                result = retry_table(result, pno, tmp)
+                result.scan_dpi = native
+                result.notes.append(f"낮은 해상도({native}dpi)의 스캔본을 확대했어요. 원본의 이름과 숫자를 확인해 주세요.")
+            elif dpi > 150 and _scan_header(result) == "missing":
+                # 추정한 성명 열을 끼워 넣거나 두 판독의 값을 섞지 않는다.
+                page.get_pixmap(dpi=150).save(tmp)
+                render_dpi = 150
+                retry = ocr_grid(fname, pno, tmp)
+                if _scan_header(retry) == "complete":
+                    result = retry
+                    result.scan_dpi = render_dpi
+                    result.notes.append("첫 판독에서 성명 열이 빠져 다른 해상도로 한 쪽 전체를 다시 읽었어요. 직원 수를 대조해 주세요.")
+            if not native:
+                result = retry_table(result, pno, tmp)
+                if not result.scan_dpi:
+                    result.scan_dpi = render_dpi
+        return result
     finally:
         os.remove(tmp)
 
 
-def ocr_grid(fname, pno, image_path):
-    """이미지 한 장 → OCR 단어 → PDF와 같은 줄·열 복원. 실패하면 이유 한 줄짜리 격자 (직원 0명으로 끝나고 이유가 남음)."""
-    from .ocr import OcrUnavailable, read_words
+def retry_table(result, pno, image_path):
+    """가로형 급여표의 절반 이상을 검산할 수 없을 때만 폭을 달리해 쪽 전체를 다시 읽는다."""
+    from PIL import Image
+    from .ocr import payroll_rows, prefer_table
+    before = payroll_rows(result)
+    if not before or before[3].total()*2 > before[0]:
+        return result
+    with Image.open(image_path) as src:
+        if src.width < src.height or src.width < 750:
+            return result
+        width = 3300 if src.width < 1000 else 1750
+    import subprocess
     try:
-        words, engine = read_words(image_path)
+        other = ocr_grid(result.file, pno, image_path, table_width=width)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        result.notes.append("다른 크기로 다시 읽지 못했어요. 첫 OCR 결과를 원본과 대조해 주세요.")
+        return result
+    if prefer_table(before, payroll_rows(other)):
+        other.notes.append("글자와 금액이 불분명해 한 쪽 전체를 다른 크기로 다시 읽었어요. 직원별 원본을 확인해 주세요.")
+        return other
+    return result
+
+
+def ocr_grid(fname, pno, image_path, *, low_resolution=False, table_width=0):
+    """이미지 한 장 → OCR 단어 → PDF와 같은 줄·열 복원. 실패하면 이유 한 줄짜리 격자 (직원 0명으로 끝나고 이유가 남음)."""
+    from .ocr import OcrUnavailable, date_marks, header_hints, read_words
+    try:
+        options = {"table_width": table_width} if table_width else {"low_resolution": True} if low_resolution else {}
+        words, engine = read_words(image_path, **options)
     except OcrUnavailable as e:
         g = Grid(fname, f"p{pno}", kind="ocr", nrows=1, ncols=1)
         g.cells[(1, 1)] = Cell(f"OCR 불가: {e}", SourceRef(fname, page=pno, row=1, col=1))
         return g
     hs = sorted(w["bottom"] - w["top"] for w in words) or [10]
     tol = max(3.0, hs[len(hs) // 2] * 0.45)          # 줄 묶음 허용 폭 = 글자 높이의 절반쯤
-    g = _pdf_grid(fname, pno, _group_lines(words, tol), cluster=True)
+    lines = _group_lines(words, tol)
+    if (len(lines) > 3 and len(lines[1]) == 1 and lines[1][0]["text"] == ","
+            and any("귀속" in w["text"] for w in lines[0])
+            and any(w["text"] == "성명" for w in lines[2])):
+        # 제목 날짜 사이의 쉼표만 아래로 내려간 경우, 별도 직원 줄로 세지 않는다.
+        lines[0].extend(lines.pop(1))
+    g = _pdf_grid(fname, pno, lines, cluster=True)
     g.kind = "ocr"
+    header_hints(g)
+    date_marks(g)
     # 지급표·공제표 잇기(pdfsplit)용 줄: 글자 높이를 PDF 글자 크기(약 9pt)로 맞춘 좌표 (위치 비교만 쓰고 금액은 OCR 글자 그대로)
     k = 9.0 / max(hs[len(hs) // 2], 1)
     pts = [dict(w, x0=w["x0"] * k, x1=w["x1"] * k, top=w["top"] * k, bottom=w["bottom"] * k) for w in words]
@@ -409,12 +592,19 @@ def _join_pages(grids):
     out = []
     for g in grids:
         prev = out[-1] if out else None
-        if prev is None or prev.kind != "pdf" or g.kind != "pdf" or "OCR" in (g.sheet or ""):
+        if (prev is None or prev.kind != "pdf" or g.kind != "pdf" or "OCR" in (g.sheet or "")
+                or prev.print_layout or g.print_layout):
             out.append(g)
             continue
         h1, s1 = _header_sig(prev)
         h2, s2 = _header_sig(g)
         if not s1 or s1 != s2:
+            out.append(g)
+            continue
+        if h1 > 1 and h2 > 1 and prev.row_values(h1-1) != g.row_values(h2-1) and all(
+                re.search(r"(급여|임금)\s*(대장|명세)", str(src.get(h-1, 1)))
+                for src, h in ((prev, h1), (g, h2))):
+            # 같은 사번이 있어도 독립적인 급여 제목을 버리면 뒷쪽의 사업장·월이 바뀔 수 있다.
             out.append(g)
             continue
         hdr_n = 2 if s2[1] else 1
@@ -535,9 +725,19 @@ def _pdf_grid(fname, pno, lines, cluster=False, rects=None):
     hs = sorted(w["bottom"] - w["top"] for w in lines[first]) or [10]
     line_gap = hs[len(hs) // 2] * 2.5
     table_top = _table_top(rects, lines[first]) if (rects and not cluster) else None
+    from .printed import repeated_header
     while i >= 0 and not _is_data_line(lines[i]):
         t = " ".join(w["text"] for w in lines[i])
         if ":" in t or len(lines[i]) <= 1:
+            break
+        if not cluster and hdr and re.search(r"(?:급여|임금|상여)\s*(?:대장|명세)|귀속\s*\d{4}", t):
+            # Word가 PDF로 인쇄한 제목은 글자가 여러 칸에 걸쳐 있어도 머리글에 합치지 않는다.
+            break
+        if (not cluster and len(hdr) == 1
+                and re.fullmatch(r"(?:직원정보|인적사항|사원정보)?지급(?:내역|항목)?공제(?:내역|항목)?(?:합계|총계)?",
+                                 re.sub(r"\s+", "", t))
+                and repeated_header(lines[hdr[0]], len(cols), col_of)):
+            # 하단에 단독으로 유효한 제목이 모두 있으면 상단 그룹명은 원본의 별도 줄로 둔다.
             break
         if table_top is not None and max(w["bottom"] for w in lines[i]) < table_top:
             break                                    # 표 테두리 위쪽 글자 = 제목·안내문 (머리글 아님)
@@ -591,11 +791,12 @@ def _pdf_grid(fname, pno, lines, cluster=False, rects=None):
     for li in range(first, len(lines)):
         r += 1
         ws = lines[li]
-        if li <= last and (_is_data_line(ws)):
+        if li <= last and (_is_data_line(ws) or (not cluster and repeated_header(ws, len(cols), col_of))):
             for w in ws:
                 k = col_of(w)
                 key = (r, k + 1)
                 if key in g.cells:  # 같은 열에 두 단어(예: 이름 띄어쓰기)
+                    g.scan_boxes.pop(key, None)
                     prev = g.cells[key]
                     joined = None
                     if cluster:     # OCR이 '11,000'을 '11' '000'으로 끊어 읽은 경우
@@ -605,6 +806,8 @@ def _pdf_grid(fname, pno, lines, cluster=False, rects=None):
                 else:
                     g.cells[key] = Cell(w["text"], SourceRef(
                         fname, page=pno, row=li + 1, col=k + 1, raw_text=w["text"]))
+                    if cluster and re.fullmatch(r"[-+]?\d[\d,.]{0,16}", w["text"]):
+                        g.scan_boxes[key] = w["x0"], w["top"], w["x1"], w["bottom"]
         else:
             t = " ".join(w["text"] for w in ws)
             g.cells[(r, 1)] = Cell(t, SourceRef(fname, page=pno, row=li + 1, col=1, raw_text=t))

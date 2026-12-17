@@ -44,6 +44,10 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
     steps = []
 
     def snap(label, caption="", target=None, action=""):
+        # 링크를 누른 직후에는 fonts.ready가 스타일시트보다 먼저 풀릴 수 있다.
+        page.wait_for_load_state("load")
+        if page.evaluate("""[...document.querySelectorAll('link[rel="stylesheet"]')].some(link => !link.sheet)"""):
+            errors.append((label, "스타일시트 로드 실패"))
         if target:
             target.scroll_into_view_if_needed()
         page.evaluate("document.fonts.ready")

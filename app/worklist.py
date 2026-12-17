@@ -83,7 +83,9 @@ def reading(result, records=None):
                     "합계가 맞아도 각 항목이 원본의 어느 열인지 확인해 주세요.")
         if info.get("source") in ("캐시", "앞선 시도"):
             return "저장된 배치표", "이전에 읽은 양식과 대조하고 이번 파일의 원본 칸을 다시 읽었어요."
-        name = {"decisions": "Decisions", "react": "ReAct"}.get(info.get("solved_by"), "AI")
+        if info.get("solved_by") == "masked":
+            return "ReAct · 다단표", "항목명과 한 직원분의 칸 배치만으로 구조를 확인했어요. 원본의 순서와 금액을 대조해 주세요."
+        name = {"decisions": "Decisions", "react": "ReAct", "titles": "항목명 재검토"}.get(info.get("solved_by"), "AI")
         if info.get("mode") == "cascade":
             name = "Cascade · " + name
         if info.get("label_review") == "같은 원본 열의 빈 항목명 보완":
@@ -97,7 +99,7 @@ def reading(result, records=None):
         if table.layout == "PDF 항목별 금액":
             return "규칙 · PDF 항목별 금액", (f"총 {len(result.tables)}쪽에서 {len(result.records)}명의 금액 앞에 적힌 "
                                          "항목명을 읽었어요. 각 쪽의 사번과 금액을 확인해 주세요.")
-        if table.layout in ("코드 범례", "세로 명세", "다단 급여대장", "한 칸 여러 금액", "번호가 있는 직원 블록"):
+        if table.layout in ("코드 범례", "세로 명세", "다단 급여대장", "한 칸 여러 금액", "번호가 있는 직원 블록", "연속 명세서"):
             return "규칙 · " + table.layout, table.note
     return "기본 규칙", "원본의 표 제목과 항목명을 기준으로 직원별 칸을 찾았어요."
 
@@ -107,7 +109,7 @@ def review_title(rec):
     order = {"source_identity": 0, "nonnumeric": 0, "no_formula_result": 0, "pay_sum": 1, "ded_sum": 1, "net": 2,
              "header_scope": 1, "header_mismatch": 1, "unknown_tax": 2,
              "no_gross": 2, "prorate": 3, "hours": 3, "negative": 3, "total_row": 6,
-             "color_mark": 7, "block_layout": 7, "legal": 8}
+             "color_mark": 7, "block_layout": 7, "slip_scope": 7, "legal": 8}
     q = min(rec.questions, key=lambda item: order.get(review.classify(item).code, 4))
     kind = review.classify(q)
     if kind.code in {"pay_sum", "ded_sum"} and (m := re.search(r"([\d,]+원) 다름", q)):
@@ -145,7 +147,7 @@ def needs_office(rec, question):
 def queue_key(rec):
     """한 건을 해결해 보류에서 빠져도 앞뒤 거래처의 순서가 바뀌지 않는다."""
     ref = rec.row_source
-    return (rec.workplace or "", rec.period or "", rec.file, getattr(ref, "sheet", None) or "",
+    return (rec.workplace or "", rec.period or "", rec.file, getattr(ref, "page", None) or 0, getattr(ref, "sheet", None) or "",
             getattr(ref, "row", None) or 0, rec.record_id)
 
 

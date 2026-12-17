@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>자버 급여 · 마지막 직원까지 원본 대조</title>
+<style>
+:root{--ink:#152943;--ink2:#354961;--sub:#5a697c;--hr:#394ddd;--bg:#f2f5f9;--line:#d8e0ea;--mint:#b5f2ce;--teal:#026451;--paper:white}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.62 "Pretendard","Malgun Gothic",sans-serif;letter-spacing:-.03em;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+h1,h2,h3,p{margin:0}button,summary{cursor:pointer}button{border:0;color:inherit;font:inherit;letter-spacing:inherit;background:none;border-radius:10px;padding:10px 15px;font-weight:bold}
+button:hover:not(:disabled){background:#e1e7fc;color:#2437b1}button:focus-visible,summary:focus-visible{outline:3px solid #e37c17;outline-offset:2px}
+button:disabled{opacity:.42;cursor:default}button.main,button[aria-pressed=true]{background:var(--ink);color:white}
+[hidden]{display:none!important}
+.wrap{width:min(94%,1580px);margin:auto}
+header{background:var(--paper);border-bottom:1px solid var(--line)}
+.top,.tools,nav,.controls,.stepbar,.foot{display:flex;align-items:center;gap:10px}
+.top,.tools,.foot{justify-content:space-between}.top{min-height:74px}.brand{font-size:21px;font-weight:900;letter-spacing:-.07em}
+.brand small,.date,.foot,.hint,.tools{font-size:13px;font-weight:500;color:var(--sub)}
+.brand small{margin-left:12px;letter-spacing:0}.date{font-variant-numeric:tabular-nums}
+nav{gap:4px}nav button{font-size:15px;min-height:42px}
+main{padding:26px 0 14px}.tools{margin-bottom:15px;gap:6px}.tools span{display:inline-flex;align-items:center;gap:8px}
+.tools span:before{content:"";height:8px;width:8px;background:#23896a;border-radius:50%}
+#steps{display:flex;gap:6px;flex-wrap:wrap}#steps button{font-size:14px;min-height:39px;border:1px solid var(--line);background:white;padding:7px 13px}
+#steps button[aria-current=true]{background:#dfe4ff;border-color:#8795f5;color:#2238b0}
+#steps button:hover{border-color:var(--hr)}#steps .sep{margin-left:12px}
+.stage{display:grid;grid-template-columns:minmax(270px,25%) 1fr;gap:18px;margin:17px 0;align-items:stretch}
+aside,.viewer,.panel,.tile,details{border:1px solid var(--line);border-radius:20px;overflow:hidden;background:white}
+aside{background:var(--ink);color:white;display:flex;flex-direction:column;align-items:flex-start;padding:clamp(20px,2.2vw,40px);border-color:var(--ink)}
+.kicker,.tag{font-size:14px;font-weight:700;color:var(--hr);letter-spacing:0}.tag{color:var(--mint)}
+h1{font-size:clamp(25px,2.45vw,42px);line-height:1.32;letter-spacing:-.058em}
+aside h1{margin:clamp(16px,3.4vh,40px) 0 16px}
+aside p{font-size:clamp(15px,1.2vw,20px);color:#dae4f7;line-height:1.75}
+.value{margin-top:auto;padding-top:20px;width:100%}.value div{font-weight:900;font-size:clamp(24px,2.3vw,38px);letter-spacing:-.05em;color:var(--mint)}
+.value small{display:block;font-size:14px;color:#e0eafa}
+.viewer{padding:6px;display:flex;align-items:center;justify-content:center;min-width:0;min-height:380px;background:#fff;position:relative}
+.viewer .open{padding:0;border-radius:12px;cursor:zoom-in;width:100%;height:100%;min-width:0}
+.viewer .open:hover{background:transparent}
+#capture{display:block;object-fit:contain;width:100%;height:clamp(390px,calc(100dvh - 320px),760px);border-radius:15px;margin:auto}
+.zoom{position:absolute;right:12px;bottom:10px;background:#edeeff;color:#243795;pointer-events:none;font-size:13px;padding:6px 12px;border-radius:10px}
+.stage.phone{grid-template-columns:1fr 1.6fr}.phone aside{justify-content:center}.phone .value{margin-top:24px}
+.phone .viewer{background:#e4e9f6}.phone #capture{height:clamp(500px,calc(100dvh - 320px),820px);width:auto;max-width:100%;box-shadow:0 6px 24px #0b18481a}
+.controls{margin-left:auto}.controls button{min-width:84px;border:1px solid #bac8d9}.controls button.main{border-color:var(--ink)}
+.stepbar{gap:18px}.stepbar b{font-size:14px}.rail{background:#dbe3ef;height:7px;width:min(32vw,450px);border-radius:8px;overflow:hidden}#progress{width:0;height:100%;background:var(--hr)}
+.foot{margin-top:18px;border-top:1px solid var(--line);padding:14px 0;flex-wrap:wrap}
+.panel{padding:clamp(22px,3vw,60px);margin-bottom:20px}.panel h1{margin:7px 0 12px}
+.lead{color:var(--ink2);font-size:17px;max-width:67em;margin-bottom:22px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px}
+.tile{padding:24px;background:#f7f9fc;border-radius:16px}
+.tile h2{font-size:21px;line-height:1.42;margin:0 0 10px}.tile p{color:var(--ink2)}
+.tile strong{color:var(--teal);font-size:25px;display:block;margin-bottom:6px}
+.tile.warn{background:#fff7e8;border-color:#f8dbab}.warn strong{color:#98410f}
+.tableBox{overflow-x:auto}
+table{border-collapse:collapse;width:100%;margin-top:16px;text-align:right}
+th,td{padding:11px 14px;border-bottom:1px solid var(--line)}thead th{color:var(--sub);font-size:14px;background:#f5f8fc}
+th:first-child,td:first-child{text-align:left}td{white-space:nowrap}
+.bars{display:grid;grid-template-columns:90px 1fr minmax(110px,auto);gap:20px;align-items:center;margin-top:18px}
+.bar{background:#e5ebf4;height:16px;border-radius:5px;overflow:hidden}.bar i{display:block;background:var(--hr);height:100%}
+.bars b:last-child{text-align:right}.panel .hint{margin-top:16px}
+details{margin-top:12px;border-radius:12px}summary{font-size:18px;font-weight:bold;padding:18px 20px}
+details[open] summary{background:#f0f3ff;color:#293aa7}details p{padding:18px 25px;max-width:65em}
+#compare{margin-top:22px;border-color:#a0afe4}
+#compare summary{background:#f0f3ff;color:#293aa7}
+.picker{padding:16px clamp(10px,2vw,26px) 20px}
+.fields{display:grid;grid-template-columns:1.2fr .8fr 1.2fr 1fr;gap:12px}
+.fields label{min-width:0;color:var(--ink2);font-size:14px;font-weight:700}
+.fields select{display:block;width:100%;min-height:44px;margin-top:5px;padding:6px;border-radius:8px;border:1px solid #a4b5ca;background:white;font:inherit;color:var(--ink)}
+.fields select:focus-visible{outline:3px solid #e37c17;outline-offset:2px}
+#compare table{table-layout:fixed;margin:10px auto}
+#compare th:first-child{width:46%}
+#compare td:last-child{background:#edfaf5;color:var(--teal);font-weight:bold}
+#eval-summary{display:block;margin-top:16px;color:var(--ink)}
+#caption{font-size:14px;color:var(--ink2)}
+@media(max-width:940px){.fields{grid-template-columns:1fr 1fr}}
+@media(max-width:540px){.fields{grid-template-columns:1fr;gap:8px}.fields label{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:center}.fields select{margin:0}.picker{font-size:14px}#compare th:first-child{width:43%}}
+dialog{max-width:98vw;width:max-content;max-height:96dvh;border:none;border-radius:14px;padding:12px}
+dialog::backdrop{background:#081425c9}dialog div{overflow:auto;max-height:calc(96dvh - 90px)}
+dialog button{margin-bottom:8px;float:right}dialog img{display:block;max-width:none}dialog div{clear:both}
+@media(max-width:1080px){.top{flex-wrap:wrap;padding:10px 0}.date{display:none}.stage{grid-template-columns:31% 1fr}.tools .hint{display:none}#steps .sep{margin-left:0}#steps button{padding-inline:10px}.stepbar .hint{display:none}}
+@media(max-width:800px){.stage,.stage.phone,.grid{grid-template-columns:minmax(0,1fr)}.top{gap:6px}.brand{font-size:18px}nav{width:100%;gap:3px}nav button{flex:1;white-space:nowrap;font-size:14px;padding:7px 4px}
+main{padding-top:14px}.tools{margin-bottom:10px}.tools span{font-size:12px}#steps{flex-wrap:nowrap;overflow:auto;padding-bottom:5px}#steps button{white-space:nowrap}aside{padding:18px 20px}.value,.phone .value{padding:0;margin:14px 0 0;display:flex;align-items:baseline;flex-wrap:wrap;gap:10px}
+.value div{font-size:22px}.value small{font-size:13px}aside h1{margin:7px 0 10px;font-size:23px}aside p{font-size:15px}.stage{margin:8px 0 12px;gap:10px}
+.viewer{min-height:0;border-radius:13px}#capture{height:auto;max-height:70dvh}.phone #capture{height:auto;max-height:68dvh}
+.zoom{bottom:5px;right:5px;font-size:11px;padding:4px 8px}.stepbar{position:sticky;bottom:0;z-index:2;background:var(--bg);padding:8px 0 max(8px,env(safe-area-inset-bottom));gap:10px}
+.controls{gap:6px}.controls button{min-width:0;padding:8px 12px;min-height:44px}.rail{flex:1}.foot{margin-top:6px;font-size:12px}
+.panel{padding:18px 14px}.tile{padding:16px}.lead{font-size:15px}.bars{grid-template-columns:56px 1fr auto;gap:8px;font-size:14px}summary{font-size:16px}th,td{padding:9px 7px;font-size:13px;white-space:normal}thead th{font-size:12px}td:last-child{white-space:nowrap}}
+@media(max-width:365px){nav button{font-size:12px}.brand small{font-size:11px}.controls button{font-size:13px}.hint{font-size:12px}.tile strong{font-size:22px}}
+#jump{display:none}
+@media(min-width:801px){
+  #steps.extended{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px}
+  #steps.long{grid-template-columns:repeat(10,minmax(0,1fr))}
+  #steps.extended button{min-height:34px;margin:0;padding:5px 0;font-size:13px}
+  #steps.extended button:nth-child(n+9):not([aria-current=true]){background:#f5f6fc}
+}
+@media(max-width:800px){
+  .stepbar{position:static}
+  #steps{display:none}
+  #jump{display:block;width:100%;background:white;color:var(--ink);border:1px solid var(--line);font:inherit;font-weight:700;border-radius:10px;padding:10px}
+  td{white-space:nowrap}th,td{padding-inline:4px}
+  .viewer{flex-direction:column}.zoom{position:static;align-self:flex-end;margin-top:5px}
+}
+@media print{body{background:white}header nav,.controls,.tools,#steps,#jump,.zoom,.stepbar{display:none}.panel,.tile{break-inside:avoid}.panel{padding:10px;border:0}#evidence,#costs{display:block!important;break-before:page}main{padding:0}}
+</style>
+</head>
+<body>
+<header><div class="wrap top"><div class="brand">자버 급여 <small>급여대장 원본 대조</small></div>
+<nav aria-label="검증 브리핑"><button data-page="demo" aria-pressed="true">시연 화면</button><button data-page="evidence">문서 검증</button><button data-page="costs">모델·비용</button><button data-page="faq">예상 질문</button></nav>
+<div class="date">2026. 12. 17</div></div></header>
+<main class="wrap">
+<section id="demo">
+<div class="tools"><span>합성 자료를 사용한 실제 화면 기록</span><div class="hint">PDF를 먼저 보시고 한글과 Word의 뒷표를 비교해 보세요.</div></div>
+<div id="steps" aria-label="장면 고르기"></div>
+<select id="jump" aria-label="시연 장면 선택"></select>
+<div class="stage" id="stage"><aside aria-live="polite"><div class="tag" id="role"></div><h1 id="title"></h1><p id="body"></p><div class="value"><div id="metric"></div><small id="meaning"></small></div></aside>
+<div class="viewer"><button class="open" id="open" aria-label="원본 크기로 확대"><img id="capture" alt=""></button><div class="zoom">＋ 원본 크기</div></div></div>
+<div class="stepbar"><b id="counter"></b><div class="rail"><div id="progress"></div></div><span class="hint">방향키 ← → 로 이동</span>
+<div class="controls"><button id="prev">← 이전</button><button class="main" id="next">다음 →</button></div></div>
+</section>
+<section class="panel" id="evidence" hidden>
+<div class="kicker">문서 검증 · 합성 원본과 결과 비교</div>
+<h1>한 파일의 마지막 직원까지 대조했습니다</h1>
+<p class="lead">여덟 가지 배치를 글자 PDF, HWP, HWPX, DOCX로 만들었습니다. 모든 직원의 신원, 금액, 항목 역할과 원본 위치가 일치한 정상 파일이 <b>1,600개에서 2,048개</b>로 늘었습니다.</p>
+<div class="bars"><b>PDF</b><div class="bar"><i style="width:62.5%"></i></div><b>320 → 512</b>
+<b>HWP</b><div class="bar"><i style="width:87.5%"></i></div><b>448 → 512</b>
+<b>HWPX</b><div class="bar"><i style="width:75%"></i></div><b>384 → 512</b>
+<b>DOCX</b><div class="bar"><i style="width:87.5%"></i></div><b>448 → 512</b></div>
+<div class="hint">파란색은 개선 전 일치한 파일, 옅은 부분은 개선 후 추가로 일치한 파일입니다. 형식마다 512개씩 비교했습니다.</div>
+<details id="compare" hidden>
+<summary>형식과 배치별 전후 비교</summary>
+<div class="picker">
+<div class="fields">
+<label>실험<select id="trial"></select></label>
+<label>형식<select id="format"></select></label>
+<label>배치<select id="layout"></select></label>
+<label>조건<select id="fault"></select></label>
+</div>
+<div aria-live="polite">
+<b id="eval-summary"></b>
+<table aria-label="같은 조건의 합성 자료 판독 비교">
+<thead><tr><th scope="col">대조 항목</th><th scope="col">개선 전</th><th scope="col">개선 후</th></tr></thead>
+<tbody id="scores"></tbody>
+</table>
+<div id="caption"></div>
+</div>
+<div class="hint">실험별로 같은 자료를 개선 전후에 읽었습니다. 같은 내역이 여러 형식에 쓰였습니다. 검토 대상의 확정 건수에는 값이 틀린 확정도 포함됩니다.</div>
+</div>
+</details>
+<div class="grid">
+<div class="tile"><h2>얼마나 자동으로 확정했나요?</h2><strong>10,672 / 14,848건</strong><p>정상 파일에서 값과 위치가 일치해도 4,176건은 쪽별 범위나 항목 순서를 확인하도록 남겼습니다.</p></div>
+<div class="tile"><h2>합계와 정산 조건을 바꾸면?</h2><strong>위험한 자동 확정 0건</strong><p>실지급액을 1원 바꾼 2,048개와 미반영 정산액을 넣은 2,048개에서 대조가 필요한 건을 보류했습니다.</p></div>
+<div class="tile"><h2>도중에 양식이 바뀌면?</h2><strong>1,482건 → 2,856건</strong><p>표 안의 표나 문단으로 이어지는 별도 문서 384개에서 뒤쪽 1,374건을 더 찾았습니다. 한글과 Word 모두 직원별 대조를 거칩니다.</p></div>
+<div class="tile"><h2>Word에서 PDF로 저장하면?</h2><strong>23개 → 160개</strong><p>Word가 직접 내보낸 정상 PDF 160개를 같은 파일로 전후 비교했습니다. 제목과 직원 표의 경계를 고쳐 1,104건의 값과 위치가 맞았습니다.</p></div>
+<div class="tile"><h2>다른 값으로 바꿔도 맞을까요?</h2><strong>3,200개 · 22,144건</strong><p>새 합성 자료로 정상 파일을 다시 확인했습니다. 네 형식에서 모든 내역이 원본과 맞았고 그중 15,916건을 자동 확정했습니다.</p></div>
+<div class="tile"><h2>뒤쪽 표의 회사나 날짜가 바뀌면?</h2><strong>잘못된 확정 2,256건 → 0건</strong><p>별도 문서 2,560개에서 표별 제목을 확인했습니다. 사업장·귀속월·지급일이 달라지면 직원별로 확인을 요청합니다.</p></div>
+<div class="tile"><h2>마지막 쪽이 옆으로 돌아가면?</h2><strong>1,761건 → 4,872건</strong><p>글자를 선택할 수 있는 정상 PDF 672개에서 회전된 쪽을 바로 세워 값과 위치를 대조했습니다. 회전된 파일은 확인 대상으로 남겼습니다.</p></div>
+<div class="tile"><h2>62명이 있는 Word PDF라면?</h2><strong>9개 → 72개</strong><p>정상 PDF 72개에서 전원 일치한 파일 수입니다. 뒷장에 숫자 세 개만 남은 경우까지 보완해 4,464건의 값과 위치를 대조했습니다.</p></div>
+<div class="tile"><h2>한 줄씩 쪽 나눔을 옮기면?</h2><strong>852개 → 1,008개</strong><p>정상 PDF 1,008개에서 전원이 맞았습니다. 별도로 1원 차이 1,008개와 정산 미반영 1,080개는 모두 확인 대상으로 남겼습니다.</p></div>
+<div class="tile warn"><h2>희미한 스캔본도 괜찮을까요?</h2><strong>72dpi에서 8 / 230건</strong><p>맑은 고딕 저해상도 시험에서 모든 직원의 값과 위치가 맞는 파일은 32개 중 하나도 없었습니다. 스캔 조각과 원본을 대조하고 선명한 자료를 요청합니다.</p></div>
+<div class="tile"><h2>Word가 빈 쪽을 붙이면?</h2><strong>23명 → 79명</strong><p>공백 한 칸만 있는 마지막 쪽을 스캔으로 분류해 앞쪽 23명만 보이던 사례입니다. 빈 쪽을 구분하고 56명을 더 찾았습니다. 정상 PDF 40개 모두에서 전원이 일치했습니다.</p></div>
+<div class="tile warn"><h2>스캔할 때 글꼴도 중요한가요?</h2><strong>393 / 1,152개</strong><p>4개 글꼴과 12가지 조건을 맞춘 새 시험에서 전원 일치한 파일 수입니다. 150dpi PDF도 글꼴별로 152건 중 2건에서 152건까지 차이가 났습니다. 스캔은 모두 보류합니다.</p></div></div>
+<p class="hint">시드 197147 · 197253 · 311957 · 901257 · 182253 · 905267 · 905553 · 905637 · 991933 · 993103. 합성 데이터를 여러 형태로 재사용한 건수입니다. 실제 고객 자료의 정확도, 고유 인원 수, 현장 시간 절감률은 측정하지 않았습니다.</p>
+</section>
+<section class="panel" id="costs" hidden>
+<div class="kicker">모델 비교 · 같은 비표준 다단 엑셀 48개</div>
+<h1>어떤 정보가 모델에 전달되나요?</h1>
+<p class="lead">새 다단표 경로에서는 앱이 직원 경계와 원본 칸을 찾습니다. 모델이 제목을 분류하거나 가린 배치의 연결을 제안하면 앱은 원본 금액과 세 합계를 다시 검증합니다.</p>
+<div class="tableBox"><table><thead><tr><th>실험 경로</th><th>전체 일치</th><th>유료 요청</th><th>표본 비용 USD</th></tr></thead><tbody>
+<tr><th>규칙만</th><td>0/48</td><td>0</td><td>0</td></tr>
+<tr><th>OpenAI Sol · 제목</th><td>48/48</td><td>48</td><td>0.123874</td></tr>
+<tr><th>OpenAI Cascade</th><td>48/48</td><td>64</td><td>0.078153</td></tr>
+<tr><th>OpenAI ReAct · 가린 배치</th><td>48/48</td><td>48</td><td>0.483297</td></tr>
+<tr><th>OpenGateway Ergo UltraFast</th><td>48/48</td><td>48</td><td>0.003386</td></tr>
+<tr><th>OpenGateway DeepSeek UltraFast</th><td>48/48</td><td>48</td><td>0.007772</td></tr>
+</tbody></table></div>
+<p class="hint">사용한 표는 규칙 사전 밖의 합성 제목에 집중했습니다. 시드 179711, 349건입니다. 표에 적은 비용은 이 48개의 실험에만 해당합니다. 스캔 인식, 전체 모델 성능, 운영 비용으로 일반화할 수 없습니다.</p>
+<div class="grid"><div class="tile"><h2>이번 실험 전체 비용</h2><strong>완료분 약 $1.28</strong><p>OpenAI 416회 약 $1.2496, OpenGateway 200회 약 $0.0280입니다. OpenAI 오류 세 건의 예비액을 더한 관리 금액은 약 $1.50입니다. 청구서와 차이가 날 수 있습니다.</p></div>
+<div class="tile"><h2>전송 범위</h2><p>OpenGateway에는 승인한 열 제목과 고정 선택지만 전달합니다. 일반 OpenAI 모드는 원문 전송 가능성이 있습니다. 모델 응답만으로 국내 처리, 무보관, 미이전을 입증할 수 없어 운영 전 계약 확인이 필요합니다.</p></div></div>
+</section>
+<section class="panel" id="faq" hidden>
+<div class="kicker">발표 보충 · 질의응답</div><h1>심사위원이 물어볼 질문</h1>
+<details open><summary>합계가 맞는데도 왜 사람이 확인하나요?</summary><p>소득세와 지방소득세가 서로 바뀌어도 공제 합은 같습니다. 직원과 항목 역할, 각 금액이 나온 위치를 다시 확인합니다. 예를 들어 ‘정산 미반영 37,000’이 누구의 것인지 불분명하면 마지막 직원에게 더하지 않습니다.</p></details>
+<details><summary>한글 파일도 실제로 열어 봤나요?</summary><p>설치된 한글로 가상 표와 문단을 HWP 5.0에 저장한 뒤 판독기로 다시 읽었습니다. HWPX는 본문 XML을 합성했습니다. Word에서 다시 저장한 DOCX와 PDF도 검사했습니다. 구형 DOC는 지원하지 않아 DOCX나 PDF로 변환해야 합니다. Google Docs 실계정 내보내기는 시험하지 않았습니다.</p></details>
+<details><summary>Cascade와 ReAct도 실제로 호출했나요?</summary><p>예. Cascade는 32개를 첫 단계에서 마치고 16개를 다시 분류했습니다. 가린 배치 ReAct는 48개 모두 첫 응답으로 도구 검증을 통과했습니다. 앱 연결과 두 번째 수정 요청은 모의 응답으로 시험했습니다. 별도의 기존 직접 대화 시험에서는 503 오류가 세 번 발생해 유료 실험을 마쳤습니다.</p></details>
+<details><summary>사무소가 보고 사장님이 보내는 과정도 확인했나요?</summary><p>같은 임시 자료함에서 브라우저 두 화면을 열어 대조, 확인, 문의 초안까지 검증했습니다. 휴대폰 화면은 PC에서 너비를 바꾸어 시험했습니다. 실제 고객 발송과 운영 배포는 진행하지 않았습니다.</p></details>
+<details><summary>자버와 실제로 연결하려면 무엇이 남았나요?</summary><p>계정과 사업장별 접근 권한을 맞추고 발송 API 성공·실패, 중복 방지, 이력과 정정 절차를 실제 연동 환경에서 검증해야 합니다. Windows OCR이 없는 서버는 글자를 선택할 수 있는 PDF나 원본 대장을 요청합니다.</p></details>
+</section>
+<footer class="foot"><span>시연용 합성 자료 · PC와 모바일 웹 · 외부 발송 없음</span><span>검증일 2026년 12월 17일</span></footer>
+</main>
+<dialog id="zoom" aria-label="원본 화면 확대"><button id="close" class="main">닫기 ×</button><div><img id="large" alt=""></div></dialog>
+<script>
+const frames=[/*CAPTURES*/];
+const byId=id=>document.getElementById(id);
+const results=null/*RESULTS*/;
+if(results?.groups.length){
+  const names={
+    cards:"개인별 명세서",continue:"제목 없는 뒷표",flat:"기본 표",groups:"병합된 제목",moved:"열 순서 변경",
+    unit:"원 단위 표기",department:"부서와 단위 두 줄",dateline:"귀속월과 지급일 별도 문단",
+    afterpipe:"둘째 회사는 세로줄 문단",twoline:"원 단위 표기와 두 줄 급여표",
+    repeat:"반복 머리글",stacked:"두 줄에 한 사람",wrapped:"제목 줄바꿈",pipe:"세로줄 구분",tabs:"탭 구분",
+    wide:"전각 세로줄",nested:"표 안의 표",cut:"세 합계 없는 뒷표",contact:"부서 연락처",
+    amount:"금액 취소선",bold:"굵은 글씨",deletion:"삭제 표시",double:"이중 취소선",hidden:"숨긴 글자",
+    insertion:"삽입 표시",name:"이름 취소선",underline:"밑줄",default:"기본 조건",normal:"정상",
+    net:"실지급액 1원 차이",pending:"정산 미반영",broken:"칸 누락",changed:"열 순서 변경",
+    employer:"다른 사업장",month:"귀속월·지급일 변경",payday:"다른 지급일",nodate:"귀속월 변경·지급일 누락",same:"같은 정보",
+    phone:"휴대폰 사진 모사",png:"PNG",bmp:"BMP",exif:"회전 정보가 있는 사진",tiff:"여러 장 TIFF",
+    tif_partial:"일부 누락 TIFF",hybrid:"글자 뒤 스캔",hybrid_first:"스캔 뒤 글자",two_scans:"두 쪽 모두 스캔"
+  };
+  function describe(key){
+    const [kind,angle]=key.split("_last_");
+    if(angle)return names[kind]+" · "+angle+"°";
+    return /^scan\d+$/.test(key)?"PDF "+key.slice(4)+" dpi":names[key]||key.toUpperCase();
+  }
+  const trial=byId("trial"),format=byId("format"),layout=byId("layout"),fault=byId("fault");
+  const group=()=>results.groups[trial.selectedIndex];
+  function options(select,keys,all){
+    const unique=[...new Set(keys)];
+    select.replaceChildren();
+    if(all&&unique.length>1)select.add(new Option("전체",""));
+    for(const key of unique)select.add(new Option(describe(key),key));
+  }
+  function update(){
+    const sample=group().rows.filter(r=>(!format.value||format.value===r.fmt)&&
+      (!layout.value||layout.value===r.layout)&&fault.value===r.fault);
+    const total=(key,i)=>sample.reduce((sum,row)=>sum+row[key][i],0).toLocaleString("ko-KR");
+    byId("eval-summary").textContent="파일 "+total("counts",0)+"개 · 기대 내역 "+total("counts",1)+"건 · 시드 "+group().seed;
+    byId("scores").replaceChildren();
+    results.metrics.forEach((metric,i)=>{
+      const tr=byId("scores").insertRow();
+      const th=document.createElement("th");
+      th.scope="row";
+      th.textContent=metric==="검토 대상 자동 확정 포함"?"검토 대상 중 자동 확정":metric;
+      tr.appendChild(th);
+      for(const key of ["before","after"])tr.insertCell().textContent=total(key,i);
+    });
+    const notes={
+      net:"파일마다 직원 한 명의 실지급액을 1원 바꿨습니다. 전원 일치 파일은 0개가 맞습니다. 잘못된 값이 자동 확정됐는지 확인하세요.",
+      pending:"정산액이 누구의 것인지 정해지지 않았습니다. 전원 일치해도 확인할 때까지 보류합니다.",
+      broken:"칸이 빠진 문서는 오류를 알려야 합니다.",changed:"문단 중간에 열 순서가 달라지면 오류를 알려야 합니다."
+    };
+    byId("caption").textContent=notes[fault.value]||(format.value==="ocr"
+      ?"스캔과 사진은 전원 일치해도 원본 대조를 기다립니다. 글꼴에 따라 결과가 달라집니다."
+      :"전원 일치 파일은 직원 수와 모든 직원의 값·원본 위치가 맞은 파일입니다. 자동 확정 여부는 따로 확인합니다.");
+  }
+  function filterLayout(){
+    const rows=group().rows.filter(r=>!format.value||format.value===r.fmt);
+    const previous=layout.value;
+    options(layout,rows.map(r=>r.layout).sort((a,b)=>a.localeCompare(b,"en",{numeric:true})),true);
+    if(rows.some(r=>r.layout===previous))layout.value=previous;
+    update();
+  }
+  function filterTrial(){
+    const rows=group().rows;
+    options(format,rows.map(r=>r.fmt),true);
+    options(fault,rows.map(r=>r.fault),false);
+    for(const key of ["normal","same"])if(rows.some(r=>r.fault===key))fault.value=key;
+    layout.replaceChildren();
+    filterLayout();
+  }
+  results.groups.forEach((g,i)=>trial.add(new Option(g.label,i)));
+  trial.onchange=filterTrial;
+  format.onchange=filterLayout;
+  layout.onchange=fault.onchange=update;
+  filterTrial();
+  byId("compare").hidden=false;
+}
+let current=0;
+function page(name){
+  document.querySelectorAll("main > section").forEach(el=>el.hidden=el.id!==name);
+  document.querySelectorAll("nav button").forEach(el=>el.setAttribute("aria-pressed",el.dataset.page===name));
+  window.scrollTo(0,0);
+}
+document.querySelectorAll("nav button").forEach(el=>el.onclick=()=>page(el.dataset.page));
+function show(n){
+  if(n>=frames.length){page("evidence");return;}
+  if(n<0)return;
+  current=n;
+  const item=frames[n];
+  for(const k of ["title","role","body","metric","meaning"])byId(k).textContent=item[k];
+  byId("stage").classList.toggle("phone",item.mobile);
+  byId("capture").src=item.src;
+  byId("capture").alt=item.role+" · "+item.title;
+  byId("prev").disabled=n===0;
+  byId("next").textContent=n===frames.length-1?"문서 검증 →":"다음 →";
+  byId("counter").textContent=String(n+1).padStart(2,"0")+" / "+frames.length;
+  byId("progress").style.width=(n+1)/frames.length*100+"%";
+  const steps=byId("steps");
+  byId("jump").value=String(n);
+  [...steps.children].forEach((button,i)=>button.setAttribute("aria-current",i===n));
+  const chosen=steps.children[n];
+  if(steps.scrollWidth>steps.clientWidth)steps.scrollLeft=chosen.offsetLeft-steps.clientWidth/2+chosen.offsetWidth/2;
+  if(window.innerWidth<=800)window.scrollTo(0,0);
+}
+byId("steps").classList.toggle("extended",frames.length>11);
+byId("steps").classList.toggle("long",frames.length>16);
+frames.forEach((item,n)=>{
+  const button=document.createElement("button");
+  button.textContent=item.label;
+  if(n===8)button.className="sep";
+  button.onclick=()=>show(n);
+  byId("steps").appendChild(button);
+  byId("jump").add(new Option(String(n+1).padStart(2,"0")+" · "+item.label,n));
+});
+byId("jump").onchange=e=>show(Number(e.target.value));
+byId("prev").onclick=()=>show(current-1);
+byId("next").onclick=()=>show(current+1);
+byId("open").onclick=()=>{
+  byId("large").src=frames[current].src;
+  byId("large").alt=byId("capture").alt;
+  byId("zoom").showModal();
+};
+byId("close").onclick=()=>byId("zoom").close();
+document.addEventListener("keydown",e=>{
+  if(byId("zoom").open||byId("demo").hidden||e.altKey||e.ctrlKey||e.metaKey||e.target===byId("jump"))return;
+  if(e.key==="ArrowRight"||e.key==="ArrowLeft"){e.preventDefault();show(current+(e.key==="ArrowRight"?1:-1));}
+});
+if(frames.length)show(0);
+else{
+  byId("stage").hidden=true;
+  document.querySelector(".stepbar").hidden=true;
+  document.querySelector(".tools").textContent="브리핑 서식입니다. 시연자료에서 자버_급여_검증브리핑.html을 열어 주세요.";
+  page("evidence");
+}
+</script></body></html>

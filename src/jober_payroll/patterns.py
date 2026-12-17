@@ -80,9 +80,9 @@ def _complete(fields, require_id=True):
             and (H.ID, "성명") in keys and (not require_id or any((H.ID, s) in keys for s in ("생년월일", "사번"))))
 
 
-def _covered(g, used, top):
+def _covered(g, used, top, *, allow_formula=False):
     """알아보지 못한 금액이나 계산되지 않은 셀이 하나라도 있으면 이 규칙으로 확정하지 않는다."""
-    if g.uncached:
+    if g.uncached and not allow_formula:
         return False
     for (r, c), cell in g.cells.items():
         if r >= top and (r, c) not in used and parse_amount(cell.value).value is not None:
@@ -181,9 +181,12 @@ def _cards(g, vid):
 def _stacked(g, vid):
     """여러 줄 헤더와 직원 블록이 같은 모양으로 쌓인 표. 하나라도 어긋나면 포기한다."""
     from .extract import _is_name
+    from . import page_blocks
     for h in range(1, min(30, g.nrows) + 1):
         header = g.row_values(h)
-        if not any(H.lookup(v) and H.lookup(v)[0] in (H.PAY, H.DED) for _, v in header):
+        # 첫 줄에는 세 합계만, 뒤의 줄들에 세부 항목을 배치한 인쇄형도 있다.
+        if not any((hit := H.lookup(v)) and hit[0] in (H.PAY, H.DED, H.GROSS, H.DEDTOT, H.NET)
+                   for _, v in header):
             continue
         for height in range(2, 6):
             first = h + height
@@ -205,14 +208,20 @@ def _stacked(g, vid):
                 name = next(f for f in fields if f["std"] == "성명")
                 if name["dr"] != 0:
                     continue
-                starts = list(range(first, g.nrows + 1, height))
+                pages = page_blocks.starts(g, h, height, name["c"])
+                starts = pages or list(range(first, g.nrows + 1, height))
                 if len(starts) < 2 or not all(_is_name(g.get(r, name["c"])) for r in starts):
                     continue
                 used = {(r + f["dr"], f["c"]) for r in starts for f in fields}
-                if not _covered(g, used, first):
+                details = {(r + f["dr"], f["c"]) for r in starts for f in fields if f["role"] in (H.PAY, H.DED)}
+                gap = bool(pages and len(pages) >= 3 and len(g.uncached) == 1 and set(g.uncached) <= details)
+                if not _covered(g, used, first, allow_formula=gap):
                     continue
                 spec = {"views": [vid], "first_data_row": first, "block_height": height, "fields": fields}
-                return Pattern("다단 급여대장", spec, starts, f"원본 {g.sheet} {h}~{first - 1}행의 항목과 "
+                if pages:
+                    spec["start_rows"] = pages
+                offset = g.cell(1, 1).ref.row - 1 if g.kind == "pdf" and g.section_title else 0
+                return Pattern("다단 급여대장", spec, starts, f"원본 {g.sheet} {h+offset}~{first-1+offset}행의 항목과 "
                                f"직원별 {height}행 블록이 같은 배치로 반복됨", h)
 
 
@@ -401,7 +410,7 @@ def recover(path, res):
     if res.kind == "pdf" and not res.records and not res.errors:
         from . import pdf_blocks
         return pdf_blocks.recover(path, res)
-    if res.errors or res.kind not in ("xlsx", "xlsm", "csv", "xls"):
+    if res.errors or res.kind not in ("xlsx", "xlsm", "csv", "xls", "docx", "hwpx", "hwp"):
         return False
     from .grid import source_grids
     from .extract import FileResult
@@ -414,6 +423,9 @@ def recover(path, res):
             r for r in res.records if r.row_source and r.row_source.sheet == g.sheet]
         partial = FileResult(res.file, res.kind, records=current[:])
         if not _recover_one(g, partial):
+            if len(grids) == 1 and current:
+                from .page_blocks import mark_partial
+                mark_partial(g, current)
             continue
         if current:
             existing = {id(r) for r in current}
@@ -433,13 +445,31 @@ def _recover_one(g, res):
     from .extract import TableInfo
     from .verify import run_checks
     vid = "grid:" + g.sheet
-    if all(any(q.startswith(("직원 한 명이 2줄보다 긴 블록", "둘째 줄의 금액 항목"))
-               for q in r.questions) for r in res.records):
+    incomplete = all(any(q.startswith(("직원 한 명이 2줄보다 긴 블록", "둘째 줄의 금액 항목"))
+                         for q in r.questions) for r in res.records)
+    if g.kind in ("docx", "hwpx", "hwp", "pdf"):
+        if not incomplete:
+            return False
+        pat = _stacked(g, vid)
+    elif incomplete:
         pat = identify(g, vid) or _paired(g, vid) or _stacked(g, vid)
     elif all(any(a is None or a.value is None for a in (r.gross, r.deduction_total, r.net))
              for r in res.records):
         pat = _paired(g, vid)
     else:
+        return False
+    if incomplete and (not pat or pat.label == "다단 급여대장"):
+        # 명시적으로 반영을 보류한 마지막 정산 메모는 직원 행이 아니다.
+        # 원본은 그대로 두며, pipeline의 check_pending이 해당 시트에 별도의 경고를 붙인다.
+        from .sheets import pending_note
+        last = g.row_values(g.nrows)
+        if len(last) <= 2 and pending_note(last) and g.nrows not in g.hidden_rows:
+            trimmed = replace(g, nrows=g.nrows-1, cells={k: v for k, v in g.cells.items() if k[0] < g.nrows})
+            # 마지막 쪽만 일정한 간격으로 보일 때도 첫 쪽부터 모두 대조한 후보를 우선한다.
+            candidate = _stacked(trimmed, vid)
+            if candidate and candidate.spec.get("start_rows"):
+                g, pat = trimmed, candidate
+    if g.kind in ("docx", "hwpx", "hwp", "pdf") and (not pat or not pat.spec.get("start_rows")):
         return False
     if not pat:
         from . import numbered
@@ -449,14 +479,26 @@ def _recover_one(g, res):
     except layout.SpecError:
         return False
     records = parsed.records
-    if (parsed.errors or parsed.unread or len(records) != len(pat.starts)
-            or [r.row_source.row for r in records] != pat.starts):
+    if parsed.errors or parsed.unread or len(records) != len(pat.starts):
+        return False
+    if g.pdf_people:
+        if [(r.row_source.page, r.row_source.row) for r in records] != list(g.pdf_people):
+            return False
+    elif g.kind == "pdf" and g.section_title:
+        # 구역 안의 행과 원본 쪽에서의 행이 다르므로 실제 직원 칸의 주소로 비교한다.
+        for rec, start in zip(records, pat.starts):
+            cell = g.cell(start, rec.row_source.col)
+            if not cell or cell.ref != rec.row_source:
+                return False
+    elif [r.row_source.row for r in records] != pat.starts:
         return False
     if res.records and [(r.row_source, r.employee.name) for r in res.records] != [(r.row_source, r.employee.name) for r in records]:
         return False
     failed = []
     for r in records:
-        if not (r.period and r.workplace_source and r.pay_date):
+        # 인쇄된 두 줄 표는 지급일이 비어도 직원 내역을 보존한다. 지급일 누락은 검산에서 보류한다.
+        printed_rows = pat.label == "다단 급여대장" and (g.print_layout == "stacked" or g.section_title)
+        if not (r.period and r.workplace_source and (r.pay_date or printed_rows)):
             return False
         if any(a is None or a.value is None for a in (r.gross, r.deduction_total, r.net)):
             return False
@@ -470,7 +512,9 @@ def _recover_one(g, res):
     if failed:
         # 손상된 원본에서 추정한 배치를 확정하지 않는다. 원문이 유일하고 나머지 직원이 같은 배치를
         # 뒷받침할 때만 '확인용'으로 복원한다. 한 칸 안에서 금액을 나누는 경우는 적용하지 않는다.
-        if (len(failed) != 1 or len(records) < 3 or pat.label not in ("다단 급여대장", "코드 범례", "세로 명세")
+        # 쪽 단위 PDF는 2명만 있어도 표제와 두 줄의 실제 열 위치를 모두 대조한 경우에만 보류로 표시한다.
+        min_rows = 2 if g.print_layout == "stacked" and pat.spec.get("start_rows") else 3
+        if (len(failed) != 1 or len(records) < min_rows or pat.label not in ("다단 급여대장", "코드 범례", "세로 명세")
                 or any("part" in field for field in pat.spec["fields"])):
             return False
         res.skipped.append(f"'{g.sheet}': {failed[0].row_source.short()}에서 시작하는 직원의 검산 불일치로 "

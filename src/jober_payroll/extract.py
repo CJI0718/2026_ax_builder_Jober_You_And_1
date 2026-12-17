@@ -5,7 +5,7 @@
 - 2단헤더: 윗줄에 근태/지급/공제 그룹, 아랫줄에 항목
 - 2행1인: 직원 한 명이 두 줄 (나하고 출력형). 아랫줄에 근무일수·시간
 - 전치형: 직원이 열 → 격자를 뒤집어 가로표로 읽는다
-- 카드형: 시트 하나 = 직원 한 명, 라벨-값 쌍
+- 카드형: 라벨과 값이 짝을 이룬 명세서. 한 시트에 세로로 인쇄한 여러 장도 구분한다.
 
 금액은 모두 원본 셀에서 읽고 SourceRef를 붙인다.
 """
@@ -281,7 +281,12 @@ def extract_file(path: str, default_year=DEFAULT_YEAR, *, join_attendance=True) 
     try:
         grids = source_grids(path)
     except Exception as e:  # NF-5: 죽지 않고 미지원 표시
-        res.errors.append(f"파일 열기 실패: {e}")
+        reason = str(e)
+        if res.kind == "pdf" and (type(e).__name__ == "PDFPasswordIncorrect"
+                                  or type(e.__context__).__name__ == "PDFPasswordIncorrect"
+                                  or reason == "PDFPasswordIncorrect"):
+            reason = "암호가 걸린 PDF예요. 작성처에 열람 가능한 급여대장을 요청해 주세요."
+        res.errors.append(f"파일 열기 실패: {reason or '파일 형식과 손상 여부를 확인해 주세요.'}")
         return res
     file_texts = []  # 다른 시트에서 볼 맥락 (예: 거래처 목록)
     for g in grids:
@@ -302,7 +307,17 @@ def extract_file(path: str, default_year=DEFAULT_YEAR, *, join_attendance=True) 
             payroll = leave_table.payroll_grid(g)
             if payroll.separate_table:
                 res.skipped.append(payroll.separate_table)
-            _extract_grid(payroll, res, default_year, file_texts)
+            if payroll.print_layout == "stacked":
+                from .patterns import _recover_one
+                partial = FileResult(fname, res.kind)
+                if _recover_one(payroll, partial):
+                    res.records.extend(partial.records)
+                    res.tables.extend(partial.tables)
+                    res.skipped.extend(partial.skipped)
+                else:
+                    res.skipped.append(f"'{g.sheet}' 다단 급여표의 모든 직원과 합계를 대조할 수 없어요.")
+            else:
+                _extract_grid(payroll, res, default_year, file_texts)
             for rec in res.records[n0:]:
                 rec.notes.extend(notes)
         except Exception as e:
@@ -412,6 +427,9 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
     if g.nrows == 0:
         return
     if _looks_card(g):
+        from .slips import read_series
+        if read_series(g, res, year):
+            return
         _parse_card(g, res, year)
         return
     orig = g
@@ -433,7 +451,7 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
         first = next(r for r in range(1, orig.nrows + 1) if H.lookup(orig.get(r, lc)))
     else:
         first = hdr_rows[0]
-    top = [(f"제목({orig.sheet} {r}행)", title_fields([v for _, v in orig.row_values(r)]) or _row_text(orig, r))
+    top = [(f"제목({_title_row(orig, r)})", title_fields([v for _, v in orig.row_values(r)]) or _row_text(orig, r))
            for r in range(1, first) if orig.row_values(r)]
     foot = []
     for r in range(1, orig.nrows + 1):
@@ -447,7 +465,8 @@ def _extract_grid(g: Grid, res: FileResult, year, file_texts):
     # → 합계 행이 없는 위쪽 조각 직원들이 합계 검산 없이 확정됐다.
     repeats = set()
     if not g.transposed:
-        sig = lambda r: tuple(H.norm(v) if isinstance(v, str) else v for _, v in g.row_values(r))
+        # 다음 쪽의 제목 순서가 같아도 열이 이동하면 기존 항목 위치를 재사용할 수 없다.
+        sig = lambda r: tuple((c, H.norm(v) if isinstance(v, str) else v) for c, v in g.row_values(r))
         kept = []
         for h in hdr_rows:
             if kept and h == kept[-1] + 1 and (_same_header_meaning(g, kept[-1], h)
@@ -566,6 +585,16 @@ def _looks_card(g):
     return "지급항목" in norms and "공제항목" in norms
 
 
+def _title_row(g, row):
+    """두 번째 구역의 첫 줄도 실제 PDF 쪽·행이나 문서 문단 번호로 안내한다."""
+    if g.section_title and (cell := g.cell(row, 1)):
+        if cell.ref.page and cell.ref.row:
+            return f"{cell.ref.page}쪽 {cell.ref.row}행"
+        if (cell.ref.cell or "").startswith("문단 "):
+            return cell.ref.cell
+    return f"{g.sheet} {row}행"
+
+
 def _block_title(g, h, prev_h):
     """헤더 바로 위의 제목 및 이름·값 쌍 (예: '[2] 시간강사 강사료', '11월분 (2026. 12. 10 지급)').
     빈 줄을 만나면 멈춘다 (빈 줄 위는 시트 제목)."""
@@ -576,14 +605,14 @@ def _block_title(g, h, prev_h):
         if not vals:
             break
         if title := title_fields([v for _, v in vals]):
-            out.insert(0, (f"블록 제목({g.sheet} {r}행)", title))
+            out.insert(0, (f"블록 제목({_title_row(g, r)})", title))
             r -= 1
             continue
         if len(vals) == 1 and isinstance(vals[0][1], str) and not _is_total(vals[0][1]):
             if _PAGE_NO_RE.fullmatch(vals[0][1].strip()):   # '- 2 -', '2/3', 'p.2' 같은 쪽 번호는 제목이 아님
                 r -= 1
                 continue
-            out.insert(0, (f"블록 제목({g.sheet} {r}행)", vals[0][1].strip()))
+            out.insert(0, (f"블록 제목({_title_row(g, r)})", vals[0][1].strip()))
             r -= 1
             continue
         break
@@ -1704,6 +1733,7 @@ def _build_record(g, r, cols, name_col, layout, income, unit, unit_src, section,
 # ───────────────────────── 카드형 (시트 = 직원 1명)
 
 def _parse_card(g: Grid, res: FileResult, year):
+    from .sheets import pending_note
     pos = {}
     for (r, c), cell in g.cells.items():
         if isinstance(cell.value, str):
@@ -1749,6 +1779,13 @@ def _parse_card(g: Grid, res: FileResult, year):
                         period_source=psrc, pay_date=pay_date,
                         pay_date_source=f"'{g.sheet}'!{pd_cell.ref.cell}" if pd_cell else None,
                         employee=emp, row_source=name_cell.ref)
+    if g.print_layout == "card" or g.section_title:
+        if not pd_cell:
+            rec.pay_date, rec.pay_date_source = find_pay_date(title, year)
+    if g.print_layout == "card":
+        rec.questions.append(f"PDF 개인 명세서 대조 — {g.sheet}의 직원과 좌우 지급·공제 항목을 확인해 주세요.")
+    elif g.section_title:
+        rec.questions.append(f"연속 인쇄한 명세서의 직원별 구역 확인 — 원본 {g.section_title} 아래 직원과 금액을 확인")
     _record_unit(rec, unit, unit_src)
     for label, std in (("근무일수", "근무일수"), ("연장근로시간", "연장시간"), ("야간·휴일", "야간·휴일시간")):
         c = right(label)
@@ -1763,7 +1800,7 @@ def _parse_card(g: Grid, res: FileResult, year):
         r = hr + 1
         while r <= g.nrows:
             lab = g.get(r, hc)
-            if lab is None:
+            if lab is None or (isinstance(lab, str) and len(values := g.row_values(r)) == 2 and pending_note(values)):
                 r += 1
                 continue
             hit = H.lookup(lab)

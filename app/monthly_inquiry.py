@@ -6,9 +6,23 @@ import re
 from jober_payroll import review
 from jober_payroll.schema import Status
 
-_OFFICE = {"total_row", "scale", "fraction", "ocr_scan", "color_mark", "hidden_col"}
+_OFFICE = {"total_row", "scale", "fraction", "ocr_scan", "color_mark", "hidden_col", "slip_scope", "pdf_page", "paragraph", "mixed_doc", "doc_strike", "doc_title"}
+_SPANS = {"slip_scope", "block_layout", "pdf_page", "paragraph", "mixed_doc", "doc_title"}
 _GROUP = dict.fromkeys(("pay_sum", "ded_sum", "net", "total_row", "no_gross"), "sum")
 _TOPICS = {
+    "slip_scope": ("직원별 명세서 범위", "이름부터 실지급액까지 같은 직원의 내역인지 아래 행을 대조해 주세요."),
+    "pdf_page": ("PDF 쪽별 항목 대조", "각 쪽의 직원명과 지급·공제 열이 맞는지 확인해 주세요."),
+    "pdf_incomplete": ("읽지 못한 쪽", "모든 직원이 포함되도록 각 쪽에 항목명이 표시된 파일을 부탁드립니다."),
+    "paragraph": ("문단별 항목 순서", "탭이나 세로줄로 구분한 급여 항목의 순서가 맞는지 확인해 주세요."),
+    "mixed_doc": ("표와 문단의 직원 범위", "아래 위치의 성명과 지급·공제 항목이 맞는지 대조해 주세요."),
+    "doc_title": ("표별 사업장과 날짜", "해당 직원이 속한 표의 사업장·귀속월·지급일이 맞는지 확인해 주세요."),
+    "doc_section": ("누락 가능성이 있는 표", "각 표의 제목과 항목명이 보이도록 구역을 나눠 원본을 보내 주세요."),
+    "doc_incomplete": ("일부 표에 합계 누락", "지급총액과 공제총액, 실지급액이 빠지지 않은 원본을 부탁드립니다."),
+    "doc_strike": ("취소선이 있는 칸", "표시한 직원이나 금액을 이번 달 급여에서 제외하는지 확인해 주세요."),
+    "ocr_scan": ("스캔 원본 요청", "직원 수와 금액을 확인할 수 있도록 글자를 선택할 수 있는 PDF나 원본 급여대장을 부탁드립니다."),
+    "block_layout": ("여러 줄에 걸친 급여", "직원별로 지급·공제 항목이 아래 행에 모두 포함되었는지 확인해 주세요."),
+    "pending_adjustment": ("정산 대기 금액", "표에 남은 정산 금액의 대상 직원과 귀속월을 확인하고 수정본을 부탁드립니다."),
+    "partial_block": ("누락된 급여 항목", "지급·공제 항목과 총액이 직원별로 한 줄에 표시된 자료를 부탁드립니다."),
     "source_identity": ("사번·생년월일 대조", "해당 열을 이번 달 급여 대상자 기준으로 구분한 수정본을 부탁드립니다."),
     "no_formula_result": ("수식 결과가 없는 칸", "엑셀에서 금액이 표시되는지 확인하고 계산 결과가 저장된 파일을 다시 부탁드립니다."),
     "sum": ("합계가 맞지 않는 곳", "누락된 행과 합계 수식을 확인하고 올바른 금액을 반영한 수정본을 부탁드립니다."),
@@ -27,11 +41,13 @@ _TOPICS = {
     "block_month": ("귀속월 확인", "이번 달 급여인지 소급분인지 알려 주세요."),
     "masked_name": ("직원 이름 확인", "성명을 확인할 수 있는 원본을 부탁드립니다."),
 }
-_ORIGINAL = {"scale", "fraction", "ocr_scan", "no_formula_result", "unread_pdf", "unread_sheet", "unit_conflict"}
+_ORIGINAL = {"scale", "fraction", "no_formula_result", "unread_pdf", "unread_sheet", "unit_conflict"}
 
 
 def office_question(rec, q):
     k = review.classify(q)
+    if k.code == "block_layout" and rec.layout == "다단 급여대장":
+        return True
     return k.owner == review.OWNER_OFFICE or k.code in _OFFICE or k.code in rec.escalated
 
 
@@ -54,6 +70,23 @@ def _detail(rec, code, label, q):
         return ("표 합계", m[2] if m else label, m[1] if m else _loc(rec.row_source))
     title = rec.employee.name or "성명 확인"
     src = _loc(rec.row_source)
+    if code == "ocr_scan":
+        # 불확실한 OCR 이름을 사무소에 그대로 전달하지 않는다.
+        page = rec.row_source.page if rec.row_source else None
+        return "급여대장", "", f"{page}쪽" if page else ""
+    if code in _SPANS and (span := review.source_span(rec)):
+        return title, "", span
+    if code == "pdf_incomplete":
+        page = re.search(r"p(\d+)에 빠진", q)
+        return "급여대장", "", f"{page[1]}쪽" if page else ", ".join(re.findall(r"\d+쪽", q))
+    if code == "doc_incomplete":
+        return "급여대장", "", ", ".join(re.findall(r"표\d+(?: 안쪽)?", q))
+    if code == "doc_strike":
+        where = re.findall(r"표\d+(?: 안쪽)? \d+행 \d+열", q)
+        return title, "", ", ".join(where) or src
+    if code == "pending_adjustment":
+        where = re.search(r"(\d+행(?:, \d+행)*)에 정산 대기", q)
+        return "급여대장", "", where[1] if where else ""
     if code == "source_identity" and rec.identity_conflicts:
         keys = [name for name in rec.identity_conflicts if name in q] or list(rec.identity_conflicts)
         return title, "·".join(keys), "·".join(_loc(ref) for k in keys for ref in rec.identity_conflicts[k])
@@ -121,6 +154,8 @@ def topics(records, skip):
                 fact = ""
             key = (origin, who, fact, loc)
             entry = group["entries"].setdefault(key, dict(who=who, fact=fact, loc=loc, origin=origin, rid=rec.record_id))
+            if (code in _SPANS or code == "doc_strike") and review.source_span(rec):
+                entry["multirow"] = True
             if code in review.HEADER_ASK:
                 ids = group.setdefault("affected", {}).setdefault(key, set())
                 ids.add(rec.record_id)

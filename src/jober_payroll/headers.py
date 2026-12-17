@@ -191,7 +191,7 @@ def _tax_region(raw, words):
     if ((local and national) or re.search(r"제외|아님|아니|합산|포함|및|\+|[?？]", raw)
             or words & {"not", "non", "excluding", "except", "combined", "including", "without"}):
         return _CONFLICT
-    if re.fullmatch(r"(?:근로)?소득원천징수(?:분|액)?\((?:국세|지방|지방세)\)", raw):
+    if re.fullmatch(r"(?:(?:근로)?소득원천징수(?:분|액)?|근로원천세)\((?:국세|지방|지방세)\)", raw):
         return DED, "지방소득세" if local else "소득세"
     if re.fullmatch(r"지방(?:소득)?세특별징수(?:분|액)?", raw):
         return DED, "지방소득세"
