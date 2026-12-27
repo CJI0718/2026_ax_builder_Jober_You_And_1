@@ -30,6 +30,14 @@
       </details>
     </section>
 
+    {% if not config.PT_MODE %}
+    <section class="mtodo mset">
+      <div class="mtodo-t">급여대장 판독</div>
+      <div class="mtodo-b"><b>{{ ai_names[ai_choice()] }}</b> · PC와 함께 쓰는 설정이에요.</div>
+      <a class="chip" href="{{ url_for('ai_preferences', via='mobile') }}">판독 방식 바꾸기</a>
+    </section>
+    {% endif %}
+
     <section class="mtodo mset">
       <div class="mtodo-t">세무사·노무사 사무소</div>
       {% for o in offs %}

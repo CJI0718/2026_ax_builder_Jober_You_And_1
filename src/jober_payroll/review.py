@@ -76,6 +76,12 @@ KINDS = [
          "급여대장과 근태표의 사번·생년월일·귀속월과 시간을 확인해 주세요. 한 직원의 한 달 근태가 한 행에 있는 최종본으로 교체하세요."),
     Kind("layout_verify", r"LLM 배치표로 읽은 표", OWNER_STAFF, "ack", "AI가 연결한 열 확인",
          "왼쪽 원본에서 직원, 지급·공제 항목과 합계의 열이 맞는지 확인해 주세요. 맞으면 대조한 근거를 남기세요."),
+    Kind("unknown_tax", r"세금 항목 구분 필요", OWNER_OFFICE, "ack", "세금 항목 확인",
+         "공제 합계만으로는 세금 종류를 알 수 없어요. 작성처에 어떤 세금인지 확인하고 근거를 남겨 주세요. 제목이 잘못됐다면 원본을 교체해 주세요."),
+    Kind("header_mismatch", r"원본의 항목명과 AI 분류가 다름", OWNER_OFFICE, "none", "원본 항목명 대조",
+         "검산이 맞아도 지급·공제 항목이 바뀌었을 수 있어요. 코드 대신 항목명이 적힌 원본으로 교체해 주세요."),
+    Kind("header_scope", r"원본 열 제목의 구분이 충돌함", OWNER_OFFICE, "none", "세금·공제 열 제목 확인",
+         "국세와 지방세, 공제 전과 공제 후가 구분되는지 확인해 주세요. 작성처에 열 제목이 명확한 원본을 요청해 교체해 주세요."),
     Kind("code_legend", r"원본 코드에 항목명 범례가 없음", OWNER_OFFICE, "ack", "급여 항목 코드 대조",
          "소득세와 지방소득세 열이 바뀌어도 공제 합계는 같아요. 작성처의 코드표로 각 항목을 확인하고 근거를 남겨 주세요. 다르면 항목명이 표기된 원본으로 교체해 주세요."),
     Kind("pattern_check", r"반복 양식의 합계 오류로 배치 대조 필요", OWNER_STAFF, "ack", "반복 양식 원본 대조",
@@ -748,6 +754,33 @@ def finalize(rec: PayrollRecord):
 
 # ───────────────────────── 사무소 확인 요청 (메시지 초안만 — 자동 발송하지 않음)
 
+HEADER_ASK = {
+    "header_scope": "국세와 지방세, 공제 전과 공제 후를 구분할 수 있도록 해당 열 제목을 수정한 원본을 부탁드립니다.",
+    "header_mismatch": "항목 코드와 판독 결과가 다릅니다. 해당 열에 지급·공제 항목명을 적은 원본을 부탁드립니다.",
+    "unknown_tax": "해당 공제 열이 어떤 세금인지 알려 주세요. 제목이 잘못됐다면 수정본을 부탁드립니다.",
+}
+
+
+def header_location(rec, code, question):
+    """공통 제목 문의에는 직원 정보나 미확인 원문을 넣지 않고 원본 열 위치만 쓴다."""
+    ref = rec.row_source
+    cols = []
+    if code == "unknown_tax":
+        for item in rec.deduction_items():
+            if item.name_raw and question.startswith(f"세금 항목 구분 필요 — '{item.name_raw}'의 세목을 "):
+                ref = item.amount.source
+                if ref and ref.col:
+                    cols.append(ref.col)
+    elif code in HEADER_ASK and (m := re.search(r"\(([0-9]{1,5}(?:, [0-9]{1,5}){0,5})열\)", question)):
+        cols = [int(n) for n in m[1].split(", ")]
+    if not cols or any(not 1 <= c <= 16384 for c in cols):
+        return "열 제목"
+    if ref and ref.cell and re.fullmatch(r"[A-Z]{1,3}\d+", ref.cell):
+        from openpyxl.utils import get_column_letter
+        return "·".join(get_column_letter(c) for c in cols) + "열"
+    return "·".join(map(str, cols)) + "열"
+
+
 def office_inquiry(res) -> dict:
     """한 파일(= 한 사무소가 보낸 급여대장)에서 사무소가 답해야 할 보류 사유를 묶어 확인 요청문 초안을 만든다."""
     groups: dict[tuple, list] = {}
@@ -760,7 +793,11 @@ def office_inquiry(res) -> dict:
                 continue
             loc = rec.row_source.short() if rec.row_source else ""
             # 이름·금액이 빠진 같은 문장은 묶는다 (예: 임시값 각주 3명)
-            groups.setdefault((k.code, q), []).append((rec, loc))
+            if k.code in HEADER_ASK:
+                sheet = rec.row_source.sheet if rec.row_source else ""
+                loc = " ".join(filter(None, (sheet, header_location(rec, k.code, q))))
+                q = HEADER_ASK[k.code]
+            groups.setdefault((k.code, q, loc if k.code in HEADER_ASK else ""), []).append((rec, loc))
     if not groups:
         return {"n": 0, "items": [], "text": ""}
     first = res.records[0]
@@ -768,11 +805,13 @@ def office_inquiry(res) -> dict:
     period = first.period or ""
     pm = f"{period[:4]}년 {int(period[5:])}월 " if period else ""
     items = []
-    for (code, q), recs in groups.items():
+    for (code, q, common), recs in groups.items():
         k = next(x for x in KINDS if x.code == code)
-        who = ", ".join(f"{r.employee.name}{'(' + r.employee.birth + ')' if r.employee.birth else ''}" for r, _ in recs)
-        items.append({"label": k.label, "who": who, "question": q, "locs": ", ".join(l for _, l in recs if l),
-                      "rids": [r.record_id for r, _ in recs]})
+        rids = list(dict.fromkeys(r.record_id for r, _ in recs))
+        who = f"공통 열 · {len(rids)}명" if common else ", ".join(r.employee.name or "성명 확인" for r, _ in recs)
+        items.append({"label": k.label, "who": who, "question": q,
+                      "locs": common or ", ".join(l for _, l in recs if l), "rids": rids,
+                      "shared": bool(common), "replace": bool(common) and k.form == "none"})
     lines = [f"[임금명세서 발송 전 확인 요청] {wp} {pm}급여대장", "",
              f"안녕하세요. {wp} 급여 담당자입니다.",
              f"보내 주신 '{res.file}'로 직원별 임금명세서를 만드는 중, 아래 {len(items)}건은 원본만으로 확정할 수 없어 확인을 부탁드립니다.", ""]

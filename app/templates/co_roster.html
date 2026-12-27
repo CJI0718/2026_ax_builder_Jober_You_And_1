@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}직원 명부 대조 · {{ wp }}{% endblock %}
 {% block body %}
+{% with payroll_upload=false %}{% include 'upload_notice.html' %}{% endwith %}
 <h1>직원 명부 대조 <span class="muted small">{{ wp }} · {{ period }}</span></h1>
 {% if err %}<div role="alert" class="flash hold">{{ err }}</div>{% endif %}
 {% if not n %}

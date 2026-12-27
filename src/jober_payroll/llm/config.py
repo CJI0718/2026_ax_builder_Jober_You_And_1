@@ -1,6 +1,8 @@
 """LLM 보조 설정 — 전부 환경변수(또는 저장소 루트 .env, git 제외)로. 기본은 꺼짐 (docs/22).
 
 JOBER_LLM=1                켜기 (없으면 아무 것도 import·호출하지 않음)
+JOBER_LLM_PROVIDER         openai(기본) · ergo · deepseek · off
+OPENGATEWAY_API_KEY        OpenGateway 전용 키. 또는 OPENGATEWAY_API_KEY_FILE에 키 파일 경로
 JOBER_LLM_MODE             cascade(기본, 2026-12-10 잠정: decisions → 실패 시 react) · react(GPT ReAct만) · decisions(Decisions API 객관식만)
 JOBER_LLM_MODEL            기본 gpt-6.2-sol (react)
 JOBER_LLM_DECISION_MODEL   기본 gpt-6-luna (decisions)
@@ -10,6 +12,7 @@ JOBER_LLM_MAX_TOOLS        도구 호출 상한 (기본 24)
 JOBER_LLM_MAX_TOKENS       누적 입력+출력 토큰 상한 (기본 400000)
 JOBER_LLM_MAX_IMAGES       페이지 이미지 상한 (기본 2)
 JOBER_LLM_TRUST=1          검산 통과 시 규칙 엔진 판정대로 확정 허용 (기본: LLM 배치 표는 한 번 사람 확인 → 보류)
+JOBER_LLM_REVIEW_LABELS=1  단일 가로표에서 미분류 열 제목이 있으면 ReAct로 추가 검토 (기본 꺼짐, 신뢰 모드 제외)
 JOBER_LLM_DAILY_FILES      하루에 AI로 풀 파일 수 상한 (기본 0 = 제한 없음, 프로세스가 다시 뜨면 0부터)
 JOBER_LLM_CACHE=0          배치표 캐시 끄기 (기본 켜짐: outputs/llm_cache)
 JOBER_LLM_REPLAY=경로      녹화된 응답(jsonl)으로 재생 — 네트워크 없음 (테스트용)
@@ -25,6 +28,9 @@ import sys
 from dataclasses import dataclass
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+GATEWAY_MODELS = {"ergo": "amazon/ergo-1.0-ultrafast", "deepseek": "deepseek/deepseek-v4.1-flash-ultrafast"}
+PROVIDERS = {"openai": "OpenAI", "ergo": "Ergo 1.0 UltraFast", "deepseek": "DeepSeek V4.1 Flash UltraFast",
+             "off": "규칙만 사용"}
 
 
 def _dotenv(path):
@@ -44,7 +50,12 @@ def _env(name, default=None):
 
 
 def enabled() -> bool:
-    return _env("JOBER_LLM") == "1"
+    return _env("JOBER_LLM") == "1" and default_provider() != "off"
+
+
+def default_provider():
+    name = _env("JOBER_LLM_PROVIDER", "openai")
+    return name if name in PROVIDERS else "off"
 
 
 @dataclass
@@ -64,17 +75,24 @@ class Config:
     cache: bool = True
     replay: str | None = None
     record: str | None = None
+    review_labels: bool = False
+    provider: str = "openai"
+    cache_only: bool = False
 
 
-def load() -> Config:
-    return Config(model=_env("JOBER_LLM_MODEL", "gpt-6.2-sol"), mode=_env("JOBER_LLM_MODE", "cascade"),
+def load(provider=None, *, cache_only=False) -> Config:
+    provider = default_provider() if provider is None else provider
+    return Config(provider=provider, cache_only=cache_only,
+                  model=GATEWAY_MODELS.get(provider, _env("JOBER_LLM_MODEL", "gpt-6.2-sol")),
+                  mode=_env("JOBER_LLM_MODE", "cascade"),
                   decision_model=_env("JOBER_LLM_DECISION_MODEL", "gpt-6-luna"),
                   dec_tries=int(_env("JOBER_LLM_DEC_TRIES", 3)), effort=_env("JOBER_LLM_EFFORT", "medium"),
                   max_turns=int(_env("JOBER_LLM_MAX_TURNS", 12)), max_tools=int(_env("JOBER_LLM_MAX_TOOLS", 24)),
                   max_tokens=int(_env("JOBER_LLM_MAX_TOKENS", 400_000)),
                   max_images=int(_env("JOBER_LLM_MAX_IMAGES", 2)),
                   trust=_env("JOBER_LLM_TRUST") == "1", daily_files=int(_env("JOBER_LLM_DAILY_FILES", 0)), cache=_env("JOBER_LLM_CACHE", "1") != "0",
-                  replay=_env("JOBER_LLM_REPLAY"), record=_env("JOBER_LLM_RECORD"))
+                  replay=_env("JOBER_LLM_REPLAY"), record=_env("JOBER_LLM_RECORD"),
+                  review_labels=_env("JOBER_LLM_REVIEW_LABELS") == "1")
 
 
 def _key():
@@ -105,21 +123,50 @@ def _safe_error(e: Exception, key: str) -> str:
     return f"{type(e).__name__}"
 
 
+class ProviderBusy(RuntimeError):
+    """잠시 처리할 수 없는 경우. 오류 본문이나 자격증명을 보관하지 않는다."""
+
+    def __init__(self, retry_after=None):
+        from datetime import datetime, timezone
+        from email.utils import parsedate_to_datetime
+        import math
+        self.seconds = 60
+        value = str(retry_after or "").strip()
+        if re.fullmatch(r"[0-9]{1,8}", value):
+            self.seconds = max(1, int(value))
+        elif value:
+            try:
+                delta = parsedate_to_datetime(value) - datetime.now(timezone.utc)
+                if delta.total_seconds() > 0:
+                    self.seconds = math.ceil(delta.total_seconds())
+            except (TypeError, ValueError, OverflowError):
+                pass
+        super().__init__("HTTP 503 - AI 서비스 일시 지연")
+
+
 def transport(cfg: Config, endpoint: str = "responses"):
     """body → 응답 dict. 재생 모드면 녹화본을 순서대로 돌려준다. endpoint: responses / decisions"""
+    if cfg.provider != "openai" or cfg.cache_only:
+        raise RuntimeError("현재 판독 방식에서는 OpenAI를 호출하지 않습니다.")
     if cfg.replay:
         lines = [json.loads(x) for x in open(cfg.replay, encoding="utf-8") if x.strip()]
         it = iter(lines)
         return lambda body: next(it)["response"]
 
     def call(body):
+        import urllib.error
         import urllib.request
         key = _key()
         req = urllib.request.Request(f"https://api.openai.com/v1/{endpoint}", data=json.dumps(body).encode(),
                                      headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
         try:
-            resp = json.load(urllib.request.urlopen(req, timeout=300))
+            with urllib.request.urlopen(req, timeout=300) as response:
+                resp = json.load(response)
         except Exception as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code == 503:
+                retry = (e.headers or {}).get("Retry-After")
+                e.close()
+                raise ProviderBusy(retry) from None
             why = _safe_error(e, key)
             print(f"[AI 호출 실패] {endpoint} {body.get('model')}: {why}", file=sys.stderr, flush=True)    # 서버 로그용
             raise RuntimeError(why) from None

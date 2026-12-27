@@ -45,12 +45,17 @@
           <input type="hidden" name="back" value="{{ 'chat' if view == 'chat' else '' }}">
           <button class="mmenu-btn">새 메일 확인<span>{{ m.profile.office_name }} 메일 · 30분마다 자동{% if m.mail_checked_at %} · 마지막 {{ m.mail_checked_at[11:16] }}{% endif %}</span></button></form>
         {% endif %}
+        {% if stage != 'ready' and not config.PT_MODE %}
+        <a class="mmenu-item" href="{{ url_for('ai_preferences', via='setup') }}">환경설정<span>급여대장 판독 방식</span></a>
+        {% endif %}
         {% if stage == 'ready' %}
         <a class="mmenu-item mmenu-set" href="{{ url_for('mobile.settings') }}">⚙️ 설정 · 고치기<span>받는 방법 · 사무소 · 직원 번호 · 보내는 시각</span></a>
         <a class="mmenu-item" data-tour="archive" href="{{ url_for('mobile.archive') }}">보관함<span>몇 월에 무엇을 받고 보냈는지 · 연말정산</span></a>
         <a class="mmenu-item" data-tour="contacts" href="{{ url_for('mobile.contacts_page') }}">세무사·노무사 연락처<span>{% if calls %}{{ calls|map(attribute='role')|join(' · ') }}{% if not config.PT_MODE %} · 바로 전화{% endif %}{% else %}문제가 생기면 바로 연락하도록 저장{% endif %}</span></a>
         <a class="mmenu-item" href="{{ url_for('mobile.home', tour=1) }}">기능 소개 다시 보기<span>화면 어디에 무엇이 있는지</span></a>
+        {% include 'upload_notice.html' %}
         <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mmenu-item">
+          <input type="hidden" name="ai_at_open" value="{{ ai_choice() }}">
           <label>급여대장 직접 올리기<span>메일로 안 온 파일 · 엑셀·csv·pdf·한글·워드·사진</span>
             <input type="file" name="file" multiple accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwp,.hwpx,.png,.jpg,.jpeg,.tif,.tiff,.bmp" onchange="this.form.submit()" hidden></label>
         </form>
@@ -268,7 +273,7 @@
       {% elif hero and hero.scope %}두 파일의 명단을 먼저 비교해 주세요. 선택 후 급여 검토를 이어 갈 수 있어요.
       {% elif hero and hero.roster %}급여 검토를 마쳤어요. 명부에서 이름과 생년월일, 전화번호를 확인해 주세요.
       {% elif waits %}새로 확인할 일은 없어요. 아래에서 사무소에 문의한 내용을 볼 수 있어요.
-      {% elif hero and hero.link and hero.link.label == '발송 대상 확인' %}급여 검토가 끝났어요. 받을 직원과 연락처를 확인한 뒤 보내세요.
+      {% elif hero and hero.link and hero.link.label == '발송 대상 확인' %}급여 검토가 끝났어요. 직원과 연락처를 확인해 주세요.
       {% elif hero and hero.n and hero.sent_n == hero.n %}이번 달 명세서 발송을 마쳤어요. 직원이 정정을 요청하면 여기에 표시해요.
       {% else %}추가로 검토할 급여 항목이 없어요.{% endif %}</p>
     {% endfor %}
@@ -331,13 +336,16 @@
       {% set choose_company = x.kind == 'upload' and x.link and stage == 'upload' and loop.last and m.company_prompt %}
       {% if x.link %}<a class="{{ 'chip dark' if choose_company else 'mlink' }}" href="{{ x.link.href }}">{{ x.link.label }} →</a>{% endif %}
       {% if x.kind == 'roster' and stage == 'roster' and loop.last %}
+      {% with payroll_upload=false %}{% include 'upload_notice.html' %}{% endwith %}
       <form action="{{ url_for('mobile.roster_upload') }}" method="post" enctype="multipart/form-data" class="mupload">
         <label class="chip dark">📎 직원 명단 파일 고르기
           <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv" onchange="this.form.submit()" hidden></label>
       </form>
       {% endif %}
       {% if x.kind == 'upload' and stage == 'upload' and loop.last %}
+      {% include 'upload_notice.html' %}
       <form action="{{ url_for('mobile.upload') }}" method="post" enctype="multipart/form-data" class="mupload">
+        <input type="hidden" name="ai_at_open" value="{{ ai_choice() }}">
         <label class="chip {{ '' if choose_company else 'dark' }}">{{ '다른 파일 올리기' if choose_company else '📎 급여대장 파일 고르기' }}
           <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwp,.hwpx,.png,.jpg,.jpeg,.tif,.tiff,.bmp" onchange="this.form.submit()" hidden></label>
       </form>
@@ -391,11 +399,13 @@
     e.preventDefault(); depth = 0; zone.hidden = true;
     var files = e.dataTransfer.files; if (!files.length) return;
     var fd = new FormData();
+    fd.append('ai_at_open', {{ ai_choice()|tojson }});
     for (var i = 0; i < files.length; i++) fd.append('file', files[i]);
     document.getElementById('mdropname').textContent = Array.prototype.map.call(files, function (f) { return f.name; }).join(', ');
     busy.hidden = false;
     fetch('{{ url_for('mobile.upload') }}', { method: 'POST', body: fd, credentials: 'same-origin' })
       .then(function (r) {
+        if (r.status === 409) throw new Error('판독 설정이 바뀌었어요. 새로고침 후 파일을 다시 선택해 주세요.');
         if (!r.ok) throw new Error(r.status === 413 ? '한 번에 올린 파일이 너무 커요. 나눠서 올려 주세요.' : '');
         location.href = r.redirected ? r.url : '{{ url_for('mobile.home') }}';
       })

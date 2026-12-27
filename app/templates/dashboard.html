@@ -1,12 +1,14 @@
 {% extends "base.html" %}
 {% block title %}거래처 급여 현황{% endblock %}
 {% block body %}
+{% include 'upload_notice.html' %}
 <div class="page-context"><span>세무·노무 대리인</span><span>{{ processed_at or '—' }} 기준</span></div>
 <div class="head-row desk-title">
   <div><h1>거래처 급여 현황</h1>
     <p class="muted">사업장 {{ counts.clients }}곳 · 급여대장 {{ rows|length }}개 · 급여 내역 {{ tot.n }}건</p>
   </div>
   <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data" class="inline" data-upload>
+    <input type="hidden" name="ai_at_open" value="{{ ai_choice() }}">
     <input type="hidden" name="next" value="admin">
     <button type="button" class="btn" onclick="this.form.elements.file.click()">＋ 급여대장 올리기</button>
     <input type="file" name="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" multiple hidden>
@@ -30,29 +32,44 @@
   <div><b>{{ tot['보류'] }}</b>직원별 보류<span>사유 {{ owners['담당자'] + owners['사무소'] }}건</span>
     {% if counts.queue %}<a class="queue-start" href="{{ url_for('next_review', queue='all') }}" aria-label="거래처 전체 {{ counts.queue }}건 검토">전체 {{ counts.queue }}건 검토 →</a>{% endif %}</div>
   <div><b>{{ tot['확정'] }}</b>확정된 내역<span>자동&nbsp;{{ how['자동'] }} · 위임&nbsp;{{ how['위임 규칙'] }} · 직접&nbsp;{{ how['담당자 확인'] }}</span></div>
-  <div><b>{{ clients|sum(attribute='ready') }}</b>발송 가능<span>발송 완료 {{ clients|sum(attribute='sent') }}건 제외</span></div>
+  <div><b>{{ clients|sum(attribute='ready') }}</b>발송 가능<span>발송 완료 {{ clients|sum(attribute='sent') }}건{% if counts.with_deferred %} · 발송 전 확인 {{ clients|sum(attribute='deferred') }}건{% endif %} 제외</span></div>
 </div>
 <div class="head-row work-tools">
   <div class="filter-list" role="group" aria-label="거래처 상태">
     {% for k, label, count in [('all','전체',clients|length),('todo','검토 필요',counts.todo),('office','사무소 확인',counts.office),('ready','발송 가능',counts.with_ready),('sent','발송 이력 있음',counts.with_sent)] %}
     <button type="button" aria-pressed="{{ 'true' if loop.first else 'false' }}" data-state="{{ k }}">{{ label }} {{ count }}</button>
     {% endfor %}
+    {% if counts.with_deferred %}<button type="button" aria-pressed="false" data-state="deferred">발송 전 확인 {{ counts.with_deferred }}</button>{% endif %}
   </div>
-  <input type="search" aria-label="거래처 찾기" placeholder="회사명 · 귀속월 · 파일명 검색" id="client-find">
+  <div class="desk-search">
+    <select id="client-period" aria-label="급여 귀속월">
+      <option value="">모든 귀속월</option>
+      {% for p in clients|map(attribute='period')|unique|sort(reverse=true) %}
+      <option value="{{ p }}">{{ p if p != '미상' else '귀속월 미상' }}</option>
+      {% endfor %}
+    </select>
+    <input type="search" aria-label="거래처 찾기" placeholder="회사명 · 파일명 · 지급일" id="client-find">
+    <button class="desk-clear" type="button" id="client-clear" aria-label="거래처 검색과 필터 초기화" disabled>초기화</button>
+  </div>
 </div>
 <div class="small muted desk-foot"><span id="client-count" aria-live="polite">사업장·귀속월 기준 {{ clients|length }}건</span>
   {% if tot['보류'] > counts.queue %} · 명단이 겹친 파일의 보류 {{ tot['보류'] - counts.queue }}건은 명단 비교부터 진행하세요.{% endif %}</div>
 <section class="client-list" aria-label="사업장과 귀속월별 진행 상황">
 <div class="client-head"><span>거래처 · 귀속월</span><span>진행 상태</span><span>우선 확인할 내용</span><span>발송 가능</span><span>다음 작업</span></div>
 {% for c in clients %}
-<article class="client-row" data-status="{{ c.state }}" data-files="{{ c.files|join(' ') }}" data-ready="{{ c.ready }}" data-sent="{{ c.sent }}">
+<article class="client-row" data-status="{{ c.state }}" data-period="{{ c.period }}" data-hold="{{ c.hold }}" data-files="{{ c.files|join(' ') }}" data-dates="{{ c.dates|join(' ') }}" data-ready="{{ c.ready }}" data-sent="{{ c.sent }}" data-deferred="{{ c.deferred }}">
   <div><a href="{{ url_for('co_home', wp=c.wp, period=c.period) }}"><b>{{ c.wp }}</b></a>
-    <div class="muted small">{{ c.period }} · 내역 {{ c.n }}건 · <a href="{{ url_for('co_files', wp=c.wp, period=c.period) }}">파일 {{ c.files|length }}개</a></div></div>
+    <div class="muted small">{{ c.period }} · 내역 {{ c.n }}건 · <a href="{{ url_for('co_files', wp=c.wp, period=c.period) }}">파일 {{ c.files|length }}개</a></div>
+    {% if c.dates or c.missing_date %}<div class="client-payday small">
+      {% if c.dates %}지급일 {{ c.dates[:2]|join(' · ') }}{% if c.dates|length > 2 %} 외 {{ c.dates|length-2 }}일{% endif %}{% endif %}
+      {% if c.missing_date %}<span class="hold">지급일 미확인 {{ c.missing_date }}건</span>{% endif %}
+    </div>{% endif %}</div>
   <div><span class="badge b-{{ '보류' if c.state in ('office', 'check') else '제외' if c.state == 'excluded' else '확정' }}">{{ {'office':'사무소 확인', 'check':'확정본 확인' if c.locked else '검토 필요', 'ready':'발송 가능', 'sent':'발송 완료','excluded':'대상 없음'}[c.state] }}</span></div>
   <div>{% if c.scope %}파일 선택 · 기존 {{ c.scope.prior_count }}명과 새 파일 {{ c.scope.new.records|length }}명
        {% elif c.repeated %}중복 내역 대조 · {{ c.repeated }}건
        {% elif c.focus %}{{ c.focus.label }}{% if c.hold %} <span class="small muted">· 보류 {{ c.hold }}건</span>{% endif %}
        {% elif c.locked %}사무소 확정본 여부{% elif history_issue %}발송 이력 확인{% elif c.sent %}발송 완료 {{ c.sent }}건{% else %}—{% endif %}
+       {% if c.deferred %}<div class="small hold deferred-reason">확정 {{ c.deferred }}건 발송 전 확인 · {{ c.defer_reason }}</div>{% endif %}
        {% if c.ins %}<div class="small"><a href="{{ url_for('co_insurance', wp=c.wp, period=c.period) }}">보험료 대조 {{ c.ins }}건</a></div>{% endif %}</div>
   <div>{% if c.ready %}<a class="ready-link" href="{{ url_for('co_send', wp=c.wp, period=c.period) }}" aria-label="{{ c.wp }} {{ c.period }} 발송 가능 {{ c.ready }}건"><b>{{ c.ready }}건 →</b></a>{% else %}<b>0건</b>{% endif %}
     {% if c.sent %}<a class="small muted client-sent" href="{{ url_for('sent', wp=c.wp, period=c.period) }}">보냄 {{ c.sent }}건</a>{% endif %}</div>
@@ -65,7 +82,7 @@
 {% endif %}
 <details class="card" {% if not clients %}open{% endif %}>
 <summary>파일별 인식 결과와 관리 · {{ rows|length }}개</summary>
-<p class="muted small">{{ where_processed() }} · 여러 파일을 한 번에 선택할 수 있어요.</p>
+<p class="muted small">{% if config.HOSTED and not config.PT_MODE %}인터넷 시험 서버에서 처리{% else %}{{ where_processed() }}{% endif %} · 여러 파일을 한 번에 선택할 수 있어요.</p>
 
 {% if rows %}<section class="actions">
   {% if tot.n %}<form action="{{ url_for('save') }}" method="post" class="inline" data-save>

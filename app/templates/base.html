@@ -65,6 +65,7 @@
 {% block body %}{% endblock %}
 </main>
 <footer class="foot no-print">팀 유&amp;일 시제품 · 자버 공식 서비스 아님 · 가상 자료 전용 · 발송은 모의<br>
-  <a href="{{ url_for('dashboard') }}">대리인용 보기</a> · <a href="{{ url_for('mobile.home') }}">모바일 비서</a> · <a href="{{ url_for('approval_log') }}">승인 이력</a> · <a href="{{ url_for('sent') }}">발송 이력</a></footer>
+  <a href="{{ url_for('dashboard') }}">대리인용 보기</a> · <a href="{{ url_for('mobile.home') }}">모바일 비서</a> · <a href="{{ url_for('approval_log') }}">승인 이력</a> · <a href="{{ url_for('sent') }}">발송 이력</a>
+  {% if not config.PT_MODE %} · <a href="{{ url_for('ai_preferences', via='start' if request.endpoint == 'home_root' else none) }}">환경설정</a>{% endif %}</footer>
 </body>
 </html>

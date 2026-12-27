@@ -104,6 +104,8 @@ class Run:
     tokens_out: int = 0
     tokens_reasoning: int = 0
     cached_in: int = 0
+    cache_write_in: int = 0
+    retry_after: int = 0
     images: int = 0
     trace: list = field(default_factory=list)
     tries: list = field(default_factory=list)       # [{spec, eval}]
@@ -130,14 +132,24 @@ class Run:
             return n
 
         u = resp.get("usage") or {}
-        self.tokens_in += number(u, "input_tokens")
-        self.tokens_out += number(u, "output_tokens")
-        self.tokens_reasoning += number(u.get("output_tokens_details") or {}, "reasoning_tokens")
-        self.cached_in += number(u.get("input_tokens_details") or {}, "cached_tokens")
+        incoming = number(u, "input_tokens")
+        outgoing = number(u, "output_tokens")
+        reasoning = number(u.get("output_tokens_details") or {}, "reasoning_tokens")
+        details = u.get("input_tokens_details") or {}
+        cached = number(details, "cached_tokens")
+        written = number(details, "cache_write_tokens")
+        if cached + written > incoming or reasoning > outgoing:
+            raise ValueError("사용량 형식 오류 (세부 내역이 합계 초과)")
+        self.tokens_in += incoming
+        self.tokens_out += outgoing
+        self.tokens_reasoning += reasoning
+        self.cached_in += cached
+        self.cache_write_in += written
 
     def summary(self) -> dict:
         return {"file": self.file, "model": self.model, "turns": self.turns, "tool_calls": self.tool_calls,
                 "tokens_in": self.tokens_in, "tokens_out": self.tokens_out, "tokens_reasoning": self.tokens_reasoning,
+                "cached_in": self.cached_in, "cache_write_in": self.cache_write_in,
                 "images": self.images, "tries": len(self.tries), "stop": self.stop, "reason": self.reason,
                 "seconds": round(self.seconds, 1),
                 "n": (self.final_eval or {}).get("n", 0), "sums_ok": (self.final_eval or {}).get("sums_ok", 0),
@@ -235,6 +247,8 @@ def run_agent(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
         try:
             resp = transport(body)
         except Exception as e:
+            if isinstance(e, config.ProviderBusy):
+                run.retry_after = e.seconds
             run.stop = f"호출 실패: {type(e).__name__}: {str(e)[:200]}"
             break
         run.turns += 1

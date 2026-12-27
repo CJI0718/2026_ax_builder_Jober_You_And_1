@@ -131,16 +131,40 @@ def check(browser, base, shots, pt=False, story=False, history=None, backup=None
         with page.expect_navigation(timeout=30000):
             click("가상 거래처 불러오기")
         snap("queue-start")
+        assert "발송 전 확인 9건" in page.locator(".desk-summary").inner_text()
+        page.locator('[data-state="deferred"]').click()
+        assert page.locator(".client-row:visible").count() == 2
+        reasons = page.locator(".client-row:visible .deferred-reason").all_inner_texts()
+        assert sorted(reasons) == ["확정 4건 발송 전 확인 · 사무소 확정본 확인", "확정 5건 발송 전 확인 · 중복 내역 대조"]
+        assert "발송 전 확인 9건" in page.locator("#client-count").inner_text()
+        assert not page.locator(".client-row:visible .ready-link").count()
+        snap("queue-deferred")
         page.locator('[data-state="ready"]').click()
         assert "회사·귀속월 15개 · 발송 가능 47건" in page.locator("#client-count").inner_text()
         assert page.locator(".client-row:visible .ready-link").count() == 15
         page.locator("#client-find").fill("든든결정육점")
         assert "회사·귀속월 1개 · 발송 가능 1건" in page.locator("#client-count").inner_text()
+        period = page.locator(".client-row:visible").get_attribute("data-period")
+        page.locator("#client-period").select_option(period)
+        page.locator("#client-find").fill(period + " 든든결정육점")
+        assert page.locator(".client-row:visible").count() == 1
+        page.locator("#client-find").fill("없는거래처")
+        assert page.locator("#client-empty").is_visible()
+        page.locator("#client-clear").click()
+        assert page.locator(".client-row:visible").count() == page.locator(".client-row").count()
+        assert page.locator("#client-clear").is_disabled()
+        page.locator('[data-state="ready"]').click()
+        page.locator("#client-period").select_option(period)
+        page.locator("#client-find").fill("든든결정육점")
         snap("queue-filter")
         with page.expect_navigation(timeout=30000):
             page.locator(".client-row:visible .ready-link").click()
         page.locator(".pick:enabled").first.wait_for()
         assert page.locator(".pick:enabled").count() == 1, (page.url, page.locator("body").inner_text()[:500])
+        page.go_back()
+        page.locator("#client-period").wait_for()
+        assert page.locator("#client-period").input_value() == period
+        assert page.locator('[data-state="ready"]').get_attribute("aria-pressed") == "true"
         page.goto(base + "/admin")
         page.get_by_role("link", name="사무소 검토 7건").click()
         nav = page.locator(".agency-review")

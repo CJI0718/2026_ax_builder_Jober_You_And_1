@@ -40,6 +40,14 @@ def _vname(vid):
     return re.sub(r"[^A-Za-z0-9_]", "_", vid)
 
 
+def _view_keys(views):
+    """같은 길이의 한글 시트명이 밑줄로 치환되어 서로의 답을 덮지 않게 한다."""
+    keys = {v: _vname(v) for v in views}
+    if len(set(keys.values())) != len(keys) or any(len(k) > 54 for k in keys.values()):
+        return {v: f"view_{i}" for i, v in enumerate(views)}
+    return keys
+
+
 def _row_text(g, r):
     return "  ".join(f"({c}){str(v).replace(chr(10), '⏎')[:60]}" for c, v in g.row_values(r))
 
@@ -47,16 +55,17 @@ def _row_text(g, r):
 def structure_body(cfg, views):
     """보기마다 줄 수·시작 행 질문 + 어느 보기인가 질문."""
     parts, qs = [], []
+    keys = _view_keys(views)
     for vid, g in views.items():
         parts.append(V.show_raw(g, vid, 1, min(g.nrows, 45)))
         rows = [str(r) for r in range(1, min(g.nrows, 60) + 1)] or ["1"]
         if len(rows) < 2:
             rows.append("2")
-        qs.append({"type": "choice", "name": f"h__{_vname(vid)}",
+        qs.append({"type": "choice", "name": f"h__{keys[vid]}",
                    "instructions": f"보기 [{vid}]에서 직원 한 명의 자료가 차지하는 행 수(블록 높이)는? "
                                    "한 줄 1인 표면 1. 블록 사이 구분용 빈 줄이 있으면 그 줄도 센다.",
                    "choices": [{"value": h} for h in HEIGHTS]})
-        qs.append({"type": "choice", "name": f"r__{_vname(vid)}",
+        qs.append({"type": "choice", "name": f"r__{keys[vid]}",
                    "instructions": f"보기 [{vid}]에서 첫 번째 직원 블록이 시작하는 행 번호는? (헤더·제목 줄 다음, 첫 직원 자료의 첫 줄)",
                    "choices": [{"value": r} for r in rows]})
     if len(views) > 1:
@@ -80,11 +89,12 @@ def candidates(ans, views, k=2):
     """구조 후보 (보기, 높이, 시작 행) — 확률 곱 순. 코드가 찾은 반복 주기 높이도 섞는다 (모델 시작 행과 짝)."""
     vs = _top(ans, "view", 3) if len(views) > 1 else [(next(iter(views)), 1.0)]
     out = []
+    keys = _view_keys(views)
     for vid, pv in vs:
         if vid not in views:
             continue
-        for h, ph in _top(ans, f"h__{_vname(vid)}", k):
-            for r, pr in _top(ans, f"r__{_vname(vid)}", k):
+        for h, ph in _top(ans, f"h__{keys[vid]}", k):
+            for r, pr in _top(ans, f"r__{keys[vid]}", k):
                 out.append((pv * ph * pr, vid, int(h), int(r)))
         ids = id_starts(views[vid])
         if ids:         # 사번 모양으로 찾은 시작 행 — 간격이 불규칙한 표(소계가 낀 표)도 잡는다
@@ -93,11 +103,43 @@ def candidates(ans, views, k=2):
             if 2 <= h <= L.MAX_BLOCK:
                 out.append((pv * 0.9, vid, h, ids[0]))
         for h, first in periods(views[vid]).items():
-            tops = [int(r) for r, _ in _top(ans, f"r__{_vname(vid)}", k)] or [first]
+            tops = [int(r) for r, _ in _top(ans, f"r__{keys[vid]}", k)] or [first]
             for r in tops:
                 if not any(x[1:] == (vid, h, r) for x in out):
                     out.append((pv * 0.5, vid, h, r))       # 코드 후보: 보기 확률의 절반으로 순위
     return sorted(out, reverse=True)
+
+
+def row_structure(views):
+    """단일 표에서 이름·생일·금액 위치가 매 행 반복되면 구조 질문만 생략한다."""
+    if len(views) != 1:
+        return
+    vid, g = next(iter(views.items()))
+    if (g.kind not in ("xlsx", "xls", "xlsm", "csv") or g.transposed or g.hidden_rows
+            or g.hidden_cols or g.uncached or not 7 <= g.ncols <= 256):
+        return
+    from ..extract import _norm_birth, _is_name
+    from ..normalize import parse_amount, valid_birth
+    for header in range(1, min(g.nrows-2, 31)):
+        labels = [(c, str(v).strip()) for c, v in g.row_values(header)]
+        names = [c for c, v in labels if v in ("성명", "직원명", "사원명", "이름")]
+        births = [c for c, v in labels if v in ("생년월일", "생일")]
+        if len(names) != 1 or len(births) != 1 or len(labels) < 7:
+            continue
+        name, birth = names[0], births[0]
+        top, end, signature = header+1, header, None
+        for r in range(top, g.nrows+1):
+            values = g.row_values(r)
+            money = {c for c, v in values if c not in (name, birth) and parse_amount(v).value is not None}
+            if not money and not g.get(r, name) and not g.get(r, birth):
+                continue
+            if (r != end+1 or len(money) < 5 or (signature and money != signature)
+                    or not _is_name(g.get(r, name)) or not valid_birth(_norm_birth(g.get(r, birth)) or "")):
+                return
+            end, signature = r, money
+        if end-top >= 2:
+            return vid, top
+        return
 
 
 def periods(g, max_h=20):
@@ -381,9 +423,15 @@ def run_decisions(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
         return ans
 
     try:
-        st = call(structure_body(cfg, views), "구조")
+        if known := row_structure(views):
+            vid, top = known
+            options = [(1., vid, 1, top)]
+            run.trace.append({"turn": 0, "tool": "구조 확인", "view": vid, "first": top, "height": 1})
+        else:
+            st = call(structure_body(cfg, views), "구조")
+            options = candidates(st, views, k=3)
         tried = set()
-        for _, vid, h, top in candidates(st, views, k=3):
+        for _, vid, h, top in options:
             sib = siblings(views, vid)
             key = (tuple(sib), h, top)
             if key in tried:
@@ -408,6 +456,8 @@ def run_decisions(path: str, year: int = 2026, transport=None, cfg=None) -> Run:
                 run.final_spec, run.final_eval, run.stop = spec, ev, "검산 전원 통과"
                 break
     except Exception as e:
+        if isinstance(e, config.ProviderBusy):
+            run.retry_after = e.seconds
         run.stop = f"호출 실패: {type(e).__name__}: {str(e)[:200]}"
     if run.final_spec is None:
         b = run.best()

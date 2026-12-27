@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ res.file }}{% endblock %}
 {% block body %}
+{% include 'upload_notice.html' %}
 <p><a href="{{ url_for('dashboard') }}">← 대시보드</a></p>
 <h1>{{ res.file }}</h1>
 {% set method, why = reading(res) %}
@@ -25,6 +26,7 @@
 {% else %}
 <details class="card filever"><summary>고친 급여대장을 받았나요? — 새 버전으로 교체 · 이 파일 빼기</summary>
   <form action="{{ url_for('file_replace', key=key) }}" method="post" enctype="multipart/form-data" class="mini">
+    <input type="hidden" name="ai_at_open" value="{{ ai_choice() }}">
     <label class="btn small">새 버전 파일 고르기 <input type="file" name="file" accept=".xlsx,.xls,.csv,.pdf,.docx,.hwpx,.hwp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" hidden onchange="this.closest('form').querySelector('.fname').textContent=this.files[0]?.name||''"></label>
     <span class="fname small muted"></span>
     <input name="reason" placeholder="사유 (예: 세무사 확정본 회신)" size="26">
@@ -40,6 +42,9 @@
 <p class="small muted">확정 {{ s['확정'] }} = 자동 {{ how['자동'] }} · 위임 규칙 {{ how['위임 규칙'] }} · 담당자 확인 {{ how['담당자 확인'] }}</p>
 
 <details class="card"><summary>파일을 이렇게 읽었어요 (표 {{ res.tables|length }}개)</summary>
+{% if res.ai_provider and not config.PT_MODE %}
+<p class="small muted">이 파일의 판독 설정 · {{ ai_names[res.ai_provider] }}{% if res.ai_provider != ai_choice() %} · 현재 설정과 달라 외부 재요청을 하지 않아요.{% endif %}</p>
+{% endif %}
 <div class="tablebox"><table class="grid compact"><thead><tr><th>시트/페이지</th><th>배치</th><th>항목명 위치</th><th>귀속월</th><th>인원</th><th>비고</th></tr></thead>
 <tbody>{% for t in res.tables %}<tr><td>{{ t.sheet }}</td><td>{{ t.layout }}</td><td>{% if t.header_row %}{{ t.header_row }}{{ '열' if t.layout == '전치형' else '행' }}{% else %}—{% endif %}</td><td>{{ t.period or '—' }}</td><td>{{ t.n_records }}</td><td>{{ t.note }}</td></tr>{% endfor %}</tbody></table></div>
 {% for x in res.skipped %}<div class="muted small">· {{ 'AI 보조 실패 · 연결과 모델 설정을 확인해 주세요.' if '호출 실패' in x or 'LLM 보조 실패' in x else x }}</div>{% endfor %}

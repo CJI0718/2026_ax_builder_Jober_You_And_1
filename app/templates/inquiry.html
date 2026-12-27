@@ -31,8 +31,9 @@
   {% for it in inq['items'] %}
   <div class="qcard"><b>{{ it.label }}</b> · {{ it.who }}
     <div class="small q">{{ it.question }}</div>
-    <div class="small">{% for rid in it.rids %}<a href="{{ url_for('review_view', rid=rid) }}">검토 화면</a>{% if not loop.last %} · {% endif %}{% endfor %}
-      <span class="muted">— 회신을 받으면 검토 화면에서 금액을 고치거나 확인 처리하세요.</span></div></div>
+    <div class="small">{% if it.shared %}<a href="{{ url_for('review_view', rid=it.rids[0]) }}">{{ it.locs }} 원본 대조</a>
+      {% else %}{% for rid in it.rids %}<a href="{{ url_for('review_view', rid=rid) }}">검토 화면</a>{% if not loop.last %} · {% endif %}{% endfor %}{% endif %}
+      <span class="muted">{% if it.replace %}수정본을 받으면 파일 화면에서 새 버전으로 교체하세요.{% else %}회신을 받으면 검토 화면에서 금액을 고치거나 확인 처리하세요.{% endif %}</span></div></div>
   {% endfor %}
 </section>
 </div>

@@ -381,7 +381,7 @@ def mail_ingest(mst, m):
                 if new:
                     mst.data["uploads"].remove(n)
                     mst.data["upload_sha"].pop(n)
-                    os.remove(os.path.join(R.UPLOADS, n))
+                    R.ai_settings.remove_upload(R, os.path.join(R.UPLOADS, n))
                     R.load_all()
                 _keep_aside(n, data)
                 other.append(n)
@@ -964,6 +964,12 @@ def _current_choice(mst, action, args):
     summary = R._summary(company_recs(wp, period))
     if summary["scope"] or summary["repeated"] or R._locked_files(R._co_files(wp, period)):
         return False
+    if action in _CALC_ACTIONS:
+        if period in mst.data["sent"]:
+            return False
+        group = _calc_group(period, company_recs(wp, period),
+                            {x.get("rid") for x in open_alerts(mst, period)}, mst.data.get("asked", {}))
+        return bool(group) and args.get("rids") == [r.record_id for r in group]
     if action == "reply_pick":
         latest = next((r for r in reversed(mst.data.get("replies", [])) if r["key"] == args["key"]), None)
         return latest is not None and args.get("reply") == AR.digest(latest)
@@ -977,7 +983,6 @@ def _save_review(rec, **data):
 
 def ask_next(mst, wp, period, recs, bundled=False):
     """보류 하나를 골라 질문. 같은 '처음 보는 열'은 여러 직원이라도 한 번만 묻는다."""
-    from jober_payroll import suggest as SG
     carded = {x.get("rid") for x in open_alerts(mst, period)}          # 특이점 카드로 이미 묻는 행
     asked = mst.data.get("asked", {})
     if calc_card(mst, wp, period, recs, carded, asked):
@@ -989,13 +994,13 @@ def ask_next(mst, wp, period, recs, bundled=False):
               and not (bundled and (MI.office_question(r, q) or R.RV.classify(q).code == "block_layout"))]
         if not qs:
             continue
-        cands = SG.candidates_for(r)
+        cands = R.candidates_for(r)
         for q, e in cands.items():
             if q not in qs:
                 continue
             top = next((c for c in e["cands"] if c.get("number")), e["cands"][0] if e["cands"] else None)
             raw = e["raw"]
-            n = sum(1 for _, x in recs if any(v["raw"] == raw for v in SG.candidates_for(x).values()))
+            n = sum(1 for _, x in recs if any(v["raw"] == raw for v in R.candidates_for(x).values()))
             why = ""
             if top:
                 rs = [t for t, _ in top.get("reasons", [])]
@@ -1030,18 +1035,21 @@ def _calc_only(r):
     return r.status == Status.REVIEW and r.questions and all(R.RV.classify(q).code in R.RV.WAIVABLE for q in r.questions)
 
 
+_CALC_ACTIONS = {"send_anyway", "ask_office_many"}
+
+
+def _calc_group(period, recs, carded, asked):
+    return [r for _, r in recs if _calc_only(r) and r.record_id not in carded
+            and not any(_asked_key(period, r, q) in asked for q in r.questions)]
+
+
 def calc_card(mst, wp, period, recs, carded=(), asked=None):
-    """'계산방법 근거만 없음' 보류는 직원마다 묻지 않고 카드 하나로: 세무사에게 묻기 / 그냥 보내기(경고)."""
-    asked = asked or {}
-    group = [r for _, r in recs if _calc_only(r) and r.record_id not in carded
-             and _asked_key(period, r, r.questions[0]) not in asked]
+    """계산 근거만 빠진 직원들을 한 번에 보여 주고 월 전체의 상태를 함께 기록한다."""
+    group = _calc_group(period, recs, carded, asked or {})
     if not group:
         return False
-    items = sorted({i.name_raw for r in group for i in r.pay_items()
-                    for q in r.questions if q.startswith(f"{i.name_raw} ")})
-    names = ", ".join(r.employee.name for r in group[:5]) + (f" 외 {len(group) - 5}명" if len(group) > 5 else "")
-    rids = [r.record_id for r in group]
-    what = "·".join(items) or "시간 수당"
+    args = dict(_review_choice(group[0]), rids=[r.record_id for r in group])
+    topics = list(dict.fromkeys(R.RV.classify(q).label for r in group for q in r.questions))
     lines = []                                    # 누가 얼마 (원본 위치) — 사장님이 원본과 대조할 수 있게
     for r in group:
         for i in r.pay_items():
@@ -1049,15 +1057,74 @@ def calc_card(mst, wp, period, recs, carded=(), asked=None):
                 loc = MI._loc(i.amount.source)
                 lines.append(f"· {r.employee.name}{f'({r.employee.emp_no})' if r.employee.emp_no else ''} "
                              f"{i.name_raw} {AS.won(i.amount.value)}원" + (f" — {loc}" if loc else ""))
-    m = mst.say(f"{names} — {len(group)}명은 금액은 다 맞게 읽었는데, {what}을 몇 시간 일해서 받았는지가 급여대장에 없어요.\n"
-                f"세무사에게 물으면 직원별 시간을 받아 계산방법까지 적은 명세서로 보낼 수 있어요. "
-                f"다음 달부터 급여대장에 시간 열을 넣어 달라는 부탁도 같이 해요.\n"
-                + "\n".join(lines[:12]) + (f"\n· 외 {len(lines) - 12}건" if len(lines) > 12 else "")
-                + f"\n⚠️ {CALC_WARN}",
-                [chip("세무사에게 묻기", "ask_office_many", rids=rids, code="hours", wp=wp, period=period, dark=True),
-                 chip("그냥 보내기", "send_anyway", rids=rids, wp=wp, period=period)], kind="question")
+    names = ", ".join(r.employee.name for r in group[:5]) + (f" 외 {len(group)-5}명" if len(group)>5 else "")
+    detail = "\n".join(lines[:12]) + (f"\n· 외 {len(lines)-12}건" if len(lines)>12 else "") if lines else names
+    m = mst.say(f"{month_label(period)} · {len(group)}명 계산 근거 확인\n"
+                f"금액 합계는 맞아요. 세무사에게 다음 항목을 확인해 주세요.\n{' · '.join(topics)}\n"
+                f"{detail}\n\n⚠️ {CALC_WARN}\n여기서 계속해도 바로 발송되지 않아요.",
+                [chip("세무사에게 묻기", "ask_office_many", **args, dark=True),
+                 chip("계산방법 없이 계속", "send_anyway", **args)], kind="question")
     m["why"] = CALC_WHY
     return True
+
+
+def _resolve_calc(mst, action, args):
+    """같은 종류의 수당이 여럿이면 질문별로 처리하고, 실제 반영된 결과만 안내한다."""
+    if not _current_choice(mst, action, args):
+        mst.say("검토할 급여대장이 바뀌었어요. 최신 자료에서 다시 확인해 주세요.")
+        return
+    wp, period = args["wp"], args["period"]
+    ask = action == "ask_office_many"
+    done = 0
+    for rid in args["rids"]:
+        key, original = R.STATE["index"][rid]
+        by_code = {}
+        for q in original.questions:
+            by_code.setdefault(R.RV.classify(q).code, []).append(q)
+        if ask:
+            to, _ = OF.recipient(R.STORE, wp, R.STATE["results"][key].origin)
+            office = to["name"] if to else ""
+        saved = True
+        for code, questions in by_code.items():
+            for q in questions[:1] if ask else questions:
+                hit = R.STATE["index"].get(rid)
+                if (not hit or hit[1].file_sha != original.file_sha or hit[1].workplace != wp
+                        or R._pkey(hit[1]) != period or not _calc_only(hit[1]) or q not in hit[1].questions):
+                    saved = False
+                    break
+                if ask:
+                    saved = _save_review(hit[1], op="escalate", code=code, reason="모바일 비서에서 계산 근거 문의")
+                else:
+                    saved = _save_review(hit[1], op="ack", code=code, question=q,
+                                         reason="사장님이 누락 경고를 보고 계산방법 없이 계속하기로 선택")
+                if not saved:
+                    break
+            if not saved:
+                break
+            if ask:
+                for q in questions:
+                    mst.data.setdefault("asked", {})[_asked_key(period, original, q)] = dict(
+                        period=period, name=original.employee.name, birth=original.employee.birth or "",
+                        q=q, raw="", at=AS._now(), to=office, file=original.file)
+                R.STORE.record_inquiry(original.file, wp, "이메일", len(questions), "모바일 비서",
+                                       f"[{original.employee.name}] " + "\n".join(questions),
+                                       kind="보류 사유", to=office)
+        current = R.STATE["index"].get(rid)
+        if not saved or not current or (not ask and current[1].status != Status.CONFIRMED):
+            break
+        done += 1
+    total = len(args["rids"])
+    if done != total:
+        mst.say(f"{total}명 중 {done}명까지 처리했어요. 남은 항목은 직원별로 다시 확인해 주세요. "
+                "직원에게 발송된 명세서는 없어요.")
+    elif ask:
+        mst.say(f"{done}명의 계산 근거 문의를 기록했어요. 실제 메일은 보내지 않았어요. "
+                "답변을 확인하기 전까지 이 직원들의 명세서는 보류돼요.")
+    else:
+        mst.say(f"{done}명은 계산방법 없이 계속하도록 기록했어요. 아직 직원에게 발송하지 않았어요. "
+                "명세서 아래에 계산방법이 빠진 사유를 표시해요.")
+    if not ask or done != total:
+        review_period(mst, wp, period, fresh_mail=False)
 
 
 ANNUAL_WHY = ("남은 연차를 돈으로 준 거라면, 임금명세서에 계산방법(미사용 일수 × 1일 통상임금)을 꼭 적어야 해요 — "
@@ -1516,6 +1583,9 @@ def _merged_live(mst, al):
 
 
 def _live_q(mst, x):
+    if x.get("chips") and x["chips"][0]["action"] in _CALC_ACTIONS:
+        c = x["chips"][0]
+        return _current_choice(mst, c["action"], c["args"])
     if x.get("kind") == "reply":
         args = x["chips"][0].get("args", {})
         return args.get("key") in mst.data.get("asked", {}) and _current_choice(mst, "reply_pick", args)
@@ -2502,7 +2572,7 @@ def act():
     msg = next((x for x in mst.data["messages"] if x["id"] == mid), None)
     if mid and (not msg or (msg.get("used") and msg.get("kind") != "dispute")):
         return redirect(url_for("mobile.home"))
-    if a in {"pick_std", "annual_fixed", "reply_pick"}:
+    if a in {"pick_std", "annual_fixed", "reply_pick"} or a in _CALC_ACTIONS:
         if not msg or not any(c["action"] == a and c["args"] == args for c in msg["chips"]):
             return redirect(url_for("mobile.home"))
         if not _current_choice(mst, a, args):
@@ -3563,12 +3633,11 @@ def handle(mst, a, g, *, draft=None):
     elif a == "reserve_due":   # 시연 조작: 예약 시간이 됐다고 치기
         fire_reservations(mst, force=True)
     elif a == "pick_std":
-        from jober_payroll import suggest as SG
         rid = g["rid"]
         _, rec = R.STATE["index"][rid]
         wp, period = rec.workplace, R._pkey(rec)
         targets = [r for _, r in company_recs(wp, period) if r.status == Status.REVIEW
-                   and any(v["raw"] == g["raw"] and v["item_key"] == g["item"] for v in SG.candidates_for(r).values())]
+                   and any(v["raw"] == g["raw"] and v["item_key"] == g["item"] for v in R.candidates_for(r).values())]
         if not any(t.record_id == rid for t in targets):
             mst.say("지금 확인할 수당과 달라 적용하지 않았어요. 최신 급여대장을 확인해 주세요.")
             return
@@ -3583,39 +3652,8 @@ def handle(mst, a, g, *, draft=None):
         if g.get("rule"):
             mst.say(f"알겠어요. 다음 달부터 {wp}의 ‘{g['raw']}’ 열은 {g['std']}(으)로 처리할게요. 합계 검산은 매달 다시 해요.")
         review_period(mst, wp, period, fresh_mail=False)
-    elif a == "send_anyway":
-        n = 0
-        for rid in g["rids"]:
-            if rid not in R.STATE["index"]:
-                continue
-            _, rec = R.STATE["index"][rid]
-            for code in dict.fromkeys(R.RV.classify(q).code for q in rec.questions):
-                if code in R.RV.WAIVABLE:
-                    _internal(f"/review/{rid}/act", {"op": "ack", "code": code,
-                                                     "reason": "사장님이 법정 기재사항(계산방법) 경고를 보고 그냥 보내기로 결정"})
-            n += 1
-        R.load_all()
-        mst.say(f"알겠어요. {n}명은 계산방법 없이 보낼 수 있게 했어요. 명세서 아래에 ‘계산방법은 급여대장에 없어 적지 못함’이라고 남겨요. "
-                "다음 달에도 시간이 없으면 다시 여쭤볼게요.")
-        review_period(mst, g["wp"], g["period"], fresh_mail=False)
-    elif a == "ask_office_many":
-        to = None
-        for rid in g["rids"]:
-            if rid not in R.STATE["index"]:
-                continue
-            key, rec = R.STATE["index"][rid]
-            _internal(f"/review/{rid}/act", {"op": "escalate", "code": g.get("code"), "reason": "모바일 비서에서 사무소에 문의"})
-            to, _ = OF.recipient(R.STORE, rec.workplace, R.STATE["results"][key].origin)
-            if rec.questions:
-                mst.data.setdefault("asked", {})[_asked_key(R._pkey(rec), rec, rec.questions[0])] = {
-                    "period": R._pkey(rec), "name": rec.employee.name, "birth": rec.employee.birth or "", "q": rec.questions[0],
-                    "raw": "", "at": AS._now(), "to": to["name"] if to else "", "file": rec.file}
-            R.STORE.record_inquiry(rec.file, rec.workplace, "이메일", 1, "모바일 비서",
-                                   f"[{rec.employee.name}] {rec.questions[0] if rec.questions else ''}",
-                                   kind="보류 사유", to=to["name"] if to else "")
-        R.load_all()
-        mst.say(f"{to['name'] if to else '사무소'}에 {len(g['rids'])}명의 연장·야간·휴일 근로시간을 물어봤어요 (모의). "
-                "‘다음 달부터 급여대장에 시간 열을 넣어 주세요’도 같이 부탁했어요. 답이 오면 이어서 할게요. 그동안 이 직원들은 보내지 않아요.")
+    elif a in _CALC_ACTIONS:
+        _resolve_calc(mst, a, g)
     elif a == "ask_office":
         rid = g.get("rid")
         key, rec = R.STATE["index"].get(rid, (None, None)) if isinstance(rid, str) else (None, None)
@@ -4003,7 +4041,7 @@ def reset():
     for name in mst.data["uploads"]:
         p = os.path.join(R.UPLOADS, name)
         if _mobile_owned(mst, name):
-            os.remove(p)
+            R.ai_settings.remove_upload(R, p)
             removed.add(name)
     # PC 자료함에 남은 회사의 검토·발송 이력은 유지한다.
     shared = wp and any(os.path.isfile(R.STATE["paths"][k]) for k, r in R._co_records(wp, None))

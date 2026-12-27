@@ -70,6 +70,12 @@
     {% endfor %}
   </section>
 </div>
+{% if not config.PT_MODE %}
+<section class="card">
+  <h2>급여대장 판독 <span class="muted small">전체 회사 공통</span></h2>
+  <a href="{{ url_for('ai_preferences') }}">환경설정 · {{ ai_names[ai_choice()] }} →</a>
+</section>
+{% endif %}
 <section class="card">
   <h2>최근 승인 이력 <span class="muted small">이 회사</span></h2>
   {% for x in log %}<div class="small">{{ x.at[:16]|replace('T', ' ') }} · {{ x.by }} · <span class="tag">{{ x.event }}</span> {% if x.op %}{{ x.op|oplabel }} {{ describe(x.op, x.args) }}{% endif %}{% if x.name %} · {{ x.name }}{% endif %}{% if x.reason %} · “{{ x.reason }}”{% endif %}</div>{% else %}

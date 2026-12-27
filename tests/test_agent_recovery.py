@@ -127,3 +127,52 @@ def test_guess_is_not_reused_after_changing_model_or_year(sample):
         res = extract_file(path)
         s = assist.assist(path, res, year=year, transport=_script(spec, "실지급 누락"), cfg=config.Config(mode=mode))
         assert s["source"] == "모델" and res.records
+
+
+@pytest.mark.parametrize("mode", ["react", "decisions", "cascade"])
+def test_503_waits_only_for_same_unread_file_without_using_daily_cap(sample, tmp_path, mode, monkeypatch):
+    import shutil
+    path, _, _ = sample
+    monkeypatch.setattr(assist, "_COOLING", {})
+    clock = [100]
+    monkeypatch.setattr(assist, "time", type("Timer", (), {
+        "time":assist.time.time, "strftime":assist.time.strftime, "monotonic":lambda:clock[0]}))
+    calls = []
+    def busy(body):
+        calls.append(body["model"])
+        raise config.ProviderBusy("80")
+    cfg = config.Config(mode=mode, daily_files=4)
+    def check(source):
+        res = extract_file(str(source))
+        info = assist.assist(str(source),res,transport=busy,cfg=cfg)
+        assert not res.records and info["retry_after"]
+        return info
+    first = check(path)
+    assert first["retry_after"] == 80
+    n = 2 if mode == "cascade" else 1
+    assert len(calls) == n
+    clock[0] += 35
+    copy = tmp_path/"other-name.xlsx"
+    shutil.copyfile(path,copy)
+    again = check(copy)
+    assert again["source"] == "재시도 대기" and again["retry_after"] == 45
+    assert again["turns"] == 0 and assist._DAY["n"] == 1 and len(calls) == n
+    another, _ = workbook(tmp_path, case(random.Random(223),1),1,coded=True)
+    assert check(another)["retry_after"] == 80 and len(calls) == 2*n
+    clock[0] += 45
+    assert check(path)["retry_after"] == 80 and len(calls) == 3*n
+
+
+def test_503_is_safe_and_obeys_retry_after(monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+    def unavailable(req, **kw):
+        raise urllib.error.HTTPError("test",503,"sensitive-text",{"Retry-After":"125"},
+                                     io.BytesIO(b"sensitive-text"))
+    monkeypatch.setattr(config,"_key",lambda:"dummy")
+    monkeypatch.setattr(urllib.request,"urlopen",unavailable)
+    with pytest.raises(config.ProviderBusy) as err:
+        config.transport(config.Config())({"model":"test"})
+    assert err.value.seconds == 125 and "sensitive-text" not in str(err.value)
+    assert config.ProviderBusy("unknown").seconds == 60

@@ -25,18 +25,46 @@ class Pattern:
     header_row: int
 
 
+_CODE = r"[A-Za-z][A-Za-z0-9_\-]{1,15}"
+_DEFINITION = re.compile(
+    rf"(?:(?:항목|코드)\s+)?({_CODE})\s*(?:[:：=]\s*(.{{1,20}}?)|"
+    r"(?:은|는)\s+(.{1,20}?)(?:을|를)\s+(?:나타냅니다|의미합니다))\.?"
+)
+_MENTION = re.compile(rf"(?:(?:항목|코드)\s+)?({_CODE})\s*(?=[:：=]|은|는)")
+
+
+def _literal(meaning):
+    return H.how(meaning) == "사전" or meaning.replace(" ", "") in ("사원이름", "직원이름", "근로자이름")
+
+
 def legend(g):
-    """같은 코드가 두 번 등장하거나 뜻이 한글이 아니면 자동 연결하지 않는다."""
-    out, dup = {}, set()
+    """같은 시트의 두 칸 범례 또는 완결된 정의문. 취소·숨김·중복 설명은 근거에서 뺀다."""
+    out, counts = {}, Counter()
     for r in range(1, g.nrows + 1):
         vals = g.row_values(r)
-        if len(vals) == 2 and all(isinstance(v, str) for _, v in vals):
+        if len(vals) == 1 and isinstance(vals[0][1], str):
+            text = vals[0][1].strip()
+            match = _DEFINITION.fullmatch(text)
+            if not match:
+                # "F01은 식대가 아닙니다"처럼 확정할 수 없는 주석도 중복 여부에 포함한다.
+                if mention := _MENTION.match(text):
+                    counts[mention[1].casefold()] += 1
+                continue
+            code, meaning = match[1], (match[2] or match[3]).strip()
+        elif len(vals) == 2 and all(isinstance(v, str) for _, v in vals):
             code, meaning = (v.strip() for _, v in vals)
-            if re.fullmatch(r"[A-Za-z][A-Za-z0-9_\-]{1,15}", code) and re.search(r"[가-힣]", meaning) and len(meaning) <= 20:
-                if code in out:
-                    dup.add(code)
-                out[code] = meaning
-    return {k: v for k, v in out.items() if k not in dup}
+            if not re.fullmatch(_CODE, code):
+                continue
+        else:
+            continue
+        counts[code.casefold()] += 1
+        if (r in g.hidden_rows or any(c in g.hidden_cols or g.cell(r, c).strike
+                                     or g.cell(r, c).formula for c, _ in vals)):
+            continue
+        # 일반 헤더 사전은 괄호 내용을 지운다. '기본급(이전)'을 현행 범례로 쓰지 않는다.
+        if re.fullmatch(r"[가-힣][가-힣0-9 ]{0,19}", meaning) and _literal(meaning):
+            out[code] = meaning
+    return {k: v for k, v in out.items() if counts[k.casefold()] == 1}
 
 
 def _field(label, dr, col, hit):
@@ -63,20 +91,35 @@ def _covered(g, used, top):
 
 
 def _codes(g, vid):
+    from .period_columns import references
     codes = legend(g)
-    if len(codes) < 7:
+    if len(codes) < 5:
         return
     for h in range(1, min(30, g.nrows) + 1):
         names = [(c, str(v).strip()) for c, v in g.row_values(h)]
-        if len(names) < 7 or not all(label in codes for _, label in names):
+        if len(names) < 7 or sum(label in codes for _, label in names) < 5:
             continue
+        if h in g.hidden_rows or any(g.cell(h, c).strike or g.cell(h, c).formula for c, _ in names):
+            return
+        refs = references(g, h)
+        raw = dict(names)
+        # 동일 코드의 유일한 현재 열과 명시적인 전월·누계 접미어가 모두 있어야 한다.
+        for c, current in refs.items():
+            if (c in g.hidden_cols or current is None or raw.get(current) not in codes
+                    or not re.fullmatch(re.escape(raw[current]) + r"\s*[(（](?:전월|직전월|누계)[)）]", raw[c])):
+                return
         fields = []
         for c, label in names:
-            hit = H.lookup(codes[label])
-            if not hit or hit[0] not in _ROLES or (hit[0] != H.ID and H.how(codes[label]) != "사전"):
+            if c in refs:
+                continue
+            meaning = codes.get(label, label)
+            hit = H.lookup(meaning)
+            if (not hit or hit[0] not in _ROLES or not _literal(meaning)
+                    or (label not in codes and hit[0] != H.ID)
+                    or (label in codes and H.lookup(label) not in (None, hit))):
                 return
             fields.append(_field(label, 0, c, hit))
-        if not _complete(fields):
+        if not _complete(fields) or not set(refs.values()) <= {f["c"] for f in fields if f["role"] != H.ID}:
             return
         name_col = next(f["c"] for f in fields if f["std"] == "성명")
         starts = []
@@ -86,11 +129,15 @@ def _codes(g, vid):
                 break
             starts.append(r)
         used = {(r, f["c"]) for r in starts for f in fields}
+        used.update((r, c) for r in starts for c in refs)
         if len(starts) < 2 or not _covered(g, used, h + 1):
             return
         spec = {"views": [vid], "first_data_row": starts[0], "block_height": 1, "fields": fields}
-        return Pattern("코드 범례", spec, starts,
-                       f"원본 {g.sheet} {h}행의 코드 {len(fields)}개를 같은 시트의 범례와 대조함", h)
+        n = sum(f["label"] in codes for f in fields)
+        note = f"원본 {g.sheet} {h}행의 코드 {n}개를 같은 시트의 범례와 대조함"
+        if refs:
+            note += f" · 전월·누계 비교 열 {len(refs)}개 제외"
+        return Pattern("코드 범례", spec, starts, note, h)
 
 
 _START = re.compile(r"^[■●◆▶□\s]*(?:직원|성명|직원명|근로자명|사원명)\s*[:：]?$")

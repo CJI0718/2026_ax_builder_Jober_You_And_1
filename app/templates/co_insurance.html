@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}4대보험 맞춰보기 · {{ wp }}{% endblock %}
 {% block body %}
+{% with payroll_upload=false %}{% include 'upload_notice.html' %}{% endwith %}
 <h1>4대보험 맞춰보기 <span class="muted small">{{ wp }} · {{ period }}</span></h1>
 <p class="muted small">명세서 만들기보다 어려운 건 <b>공제한 금액이 공단 계산과 맞는지</b>예요. 요율표로 다시 계산해 보고, 공단 고지내역을 올리면 직원별로 맞춰 봐요.
   확인용이라 확정·보류 판정과 금액은 바꾸지 않아요.</p>

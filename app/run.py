@@ -36,6 +36,7 @@ from flask import (Flask, Response, abort, has_request_context, redirect, render
 from werkzeug.utils import secure_filename  # noqa: E402
 from werkzeug.routing import BaseConverter, ValidationError  # noqa: E402
 import worklist  # noqa: E402
+import ai_settings  # noqa: E402
 import file_scope  # noqa: E402
 import desk_roster  # noqa: E402
 
@@ -99,6 +100,15 @@ app.jinja_env.globals["audit_worst"] = _audit_worst
 STATE = {"results": {}, "index": {}, "processed_at": None, "paths": {}}
 STORE = RV.Store(REVIEW_DIR)
 PRELOAD_SAMPLES = "--samples" in sys.argv
+_web = sys.modules[__name__]
+
+
+def candidates_for(rec):
+    """과거의 별도 헤더 추천기에도 제목 전용 자료를 넘기지 않는다."""
+    key, _ = STATE["index"].get(rec.record_id, (None, None))
+    result = STATE["results"].get(key)
+    allow = bool(result and result.ai_provider == "openai" and ai_settings.current(_web) == "openai")
+    return SG.candidates_for(rec, allow_ai=allow)
 
 
 def _key(source, fname):
@@ -131,7 +141,7 @@ def load_all(prepared=None):
             if f.lower().endswith(SUPPORTED):
                 paths[_key("upload", f)] = os.path.join(UPLOADS, f)
     for k, p in paths.items():
-        results[k] = prepared[k] if prepared and k in prepared else process_file(p, STORE)
+        results[k] = prepared[k] if prepared and k in prepared else ai_settings.read_file(_web, p)
     finish(list(results.values()), STORE)
     STATE["file_scope"] = file_scope.pending(STORE, results)
     STATE["results"], STATE["paths"] = results, paths
@@ -225,15 +235,25 @@ def _inject():
 
 def _where():
     """올린 파일이 어디서 처리되는지 화면에 사실대로 적는다 (docs/24: 인터넷 서버에서도 '내 PC에서만'이라고 나오던 것)."""
-    from jober_payroll.llm.config import enabled
     if app.config.get("PT_MODE"):
         return "PT 모드 · 내 PC에서 처리 · 가상 자료 전용 · 외부 전송 없음"
-    place = "인터넷 시험 서버에서 처리 — 가상 데이터만 올려 주세요" if os.environ.get("JOBER_PASSWORD") else "내 PC에서 처리"
-    ai = "규칙이 못 읽는 표는 OpenAI로 보내요" if enabled() else "외부 전송 없음"
+    place = ("인터넷 시험 서버에서 처리 — 가상 데이터만 올려 주세요"
+             if app.config.get("HOSTED") or os.environ.get("JOBER_PASSWORD") else "내 PC에서 처리")
+    ai = upload_ai_notice() or "외부 전송 없음"
     return f"{place}, {ai}"
 
 
 app.jinja_env.globals["where_processed"] = _where
+
+
+@app.template_global()
+def upload_ai_notice():
+    choice = ai_settings.current(_web)
+    if choice == "openai":
+        return "자동 판독이 어려운 급여대장은 표 내용이 OpenAI로 전송될 수 있어요."
+    if choice != "off":
+        return "규칙으로 읽기 어려우면 승인된 열 제목만 OpenGateway로 보내요."
+    return ""
 
 
 def _ocr_blocked(path):
@@ -789,11 +809,10 @@ def dashboard():
     tot = {x: sum(r[x] for r in rows) for x in ("n", "확정", "보류", "제외")}
     allrecs = [r for res in STATE["results"].values() for r in res.records]
     log = read_log()
-    clients, counts = worklist.clients(STATE["results"], set(_locked_files(STATE["results"])), log,
-                                       STATE.get("repeated", ()), history_issue=bool(send_history().problem))
-    for client in clients:
-        client["scope"] = STATE.get("file_scope", {}).get((client["wp"], client["period"]))
     pending = STATE.get("file_scope", {})
+    clients, counts = worklist.clients(STATE["results"], set(_locked_files(STATE["results"])), log,
+                                       STATE.get("repeated", ()), history_issue=bool(send_history().problem),
+                                       pending=pending)
     counts["queue"] = len(worklist.review_queue(allrecs, pending))
     counts["office_queue"] = len(worklist.review_queue(allrecs, pending, office=True))
     return render_template("dashboard.html", rows=rows, tot=tot, processed_at=STATE["processed_at"],
@@ -812,6 +831,8 @@ def reset():
     """시연용: 올린 파일·발송 이력·저장 결과를 지우고 빈 상태로."""
     send_history().check()
     shutil.rmtree(UPLOADS, ignore_errors=True)
+    if not os.path.exists(UPLOADS):
+        shutil.rmtree(os.path.join(OUT, "ai", "files"), ignore_errors=True)
     shutil.rmtree(os.path.join(OUT, "결과"), ignore_errors=True)
     shutil.rmtree(REVIEW_DIR, ignore_errors=True)
     if os.path.exists(SEND_LOG):
@@ -964,7 +985,7 @@ def _drop(key):
     if key.startswith("upload:"):
         p = os.path.join(UPLOADS, key.split(":", 1)[1])
         if os.path.exists(p):
-            os.remove(p)
+            ai_settings.remove_upload(_web, p)
     else:
         STORE.hide_file(key)
 
@@ -1011,7 +1032,7 @@ def file_replace(key):
         staged = os.path.join(tmp, name)
         up.save(staged)
         try:
-            new = process_file(staged, STORE)
+            new = ai_settings.read_file(_web, staged)
         except Exception:
             return keep("수정본을 읽지 못했어요. 파일과 형식을 확인해 주세요.")
         if not new.records or new.errors:
@@ -1351,7 +1372,7 @@ def review_view(rid):
                            remaining=len(remaining), position=number, more=len(remaining) > int(bool(number)),
                            balance=worklist.check_amounts(rec),
                            legal=legal_checklist(rec), Status=Status, cands=_memo_cands(rec),
-                           std_cands=SG.candidates_for(rec), revision=_review_revision(rec),
+                           std_cands=candidates_for(rec), revision=_review_revision(rec),
                            can_remember=not rec.identity_conflicts and bool(valid_birth(rec.employee.birth, rec.period) or rec.employee.emp_no),
                            calc_items=[i for i in rec.pay_items() if i.amount.value],
                            msg=request.args.get("msg"), msgkind=request.args.get("k", ""),
@@ -1459,7 +1480,7 @@ def review_act(rid):
             RV.check_target(rec, key, pay_only=True)
             if std not in STD_ITEMS or STD_ITEMS[std].kind != "지급":
                 raise ValueError("표준 항목을 하나 골라 주세요.")
-            entry = next((e for e in SG.candidates_for(rec).values() if e["item_key"] == key), None)
+            entry = next((e for e in candidates_for(rec).values() if e["item_key"] == key), None)
             if entry is None:  # 사전으로 읽었지만 성격을 바꿀 수 있는 항목 (예: 연차미사용수당 → 고정 연차수당)
                 it = next((i for i in rec.items if f"{i.kind.value}:{i.name_raw}" == key), None)
                 if it is not None and it.name_std != std and RV.can_rechoose(it.name_std, std):
@@ -1669,6 +1690,7 @@ def settings(workplace):
 # 모바일 급여 비서 (/m · /e/<token>)
 import mobile as _mobile  # noqa: E402
 _mobile.register(sys.modules[__name__])
+ai_settings.register(_web)
 
 
 if __name__ == "__main__":

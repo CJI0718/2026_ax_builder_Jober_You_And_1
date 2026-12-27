@@ -122,6 +122,7 @@ MIN_COVERAGE = 0.9
 
 # 앱은 조치할 때마다 모든 파일을 다시 읽는다 → 못 푼 파일로 같은 호출을 반복하지 않게 이 프로세스 동안 기억한다
 _TRIED: dict = {}      # 파일·실행 조건 → (배치표, 평가, 중단 복구 여부). 디스크에 저장하지 않은 결과
+_COOLING: dict = {}    # 같은 내용의 파일을 다시 읽을 때만 적용하는 일시적 503 대기
 _DAY = {"date": "", "n": 0}
 
 
@@ -139,7 +140,51 @@ def _blocked(cfg) -> str | None:
 def _file_key(path, cfg, year):
     with open(path, "rb") as f:
         return (os.path.abspath(path), hashlib.file_digest(f, "sha256").digest(), year, cfg.mode,
-                cfg.model, cfg.decision_model, cfg.effort, cfg.dec_tries, cfg.replay)
+                cfg.model, cfg.decision_model, cfg.effort, cfg.dec_tries, cfg.replay, _review_enabled(cfg))
+
+
+def _review_enabled(cfg):
+    return cfg.review_labels and cfg.mode == "cascade" and not cfg.trust
+
+
+def _needs_labels(run):
+    """코드의 뜻을 추측하지 않는다. 검산이 끝난 한 줄 표의 자연어 제목만 추가 검토한다."""
+    if (not _ok(run.final_eval) or not run.final_spec or run.recovered
+            or not any(t.get("tool") == "구조 확인" for t in run.trace)):
+        return False
+    gaps = [f for f in run.final_spec["fields"] if f["role"] in ("pay", "ded") and not f.get("std")]
+    return bool(gaps) and all(re.search(r"[가-힣]{2,}|[A-Za-z]{2,}\s+[A-Za-z]{2,}", f.get("label", ""))
+                              and not re.search(r"정산|소급|증감|누계|전월", f["label"]) for f in gaps)
+
+
+def _complete_labels(original, proposal):
+    """두 배치가 같은 사람과 같은 원본 열을 가리킬 때만 빈 표준명을 보충한다."""
+    if (not proposal or len(original["views"]) != 1 or original["block_height"] != 1
+            or any(original.get(k) != proposal.get(k) for k in ("views", "block_height", "first_data_row"))):
+        return
+    for layout in (original, proposal):
+        if (layout.get("start_rows") or any(f.get("part") is not None or f["dr"] != 0 for f in layout["fields"])):
+            return
+        if len({f["c"] for f in layout["fields"]}) != len(layout["fields"]):
+            return
+    def relevant(spec):
+        return {f["c"]: f for f in spec["fields"] if f["role"] in ("id", "pay", "ded", "gross", "dedtot", "net")}
+    left, right = relevant(original), relevant(proposal)
+    if left.keys() != right.keys():
+        return
+    for col, f in left.items():
+        g = right[col]
+        if f["role"] != g["role"]:
+            return
+        if f["role"] in ("id", "pay", "ded") and (
+                not g.get("std") or (f.get("std") and f["std"] != g["std"])):
+            return
+    # 모든 좌표와 원문, 맥락 정보는 첫 배치를 유지한다. 두 번째 응답에서 표준명만 받는다.
+    fields = [{**f, "std": right[f["c"]]["std"]} if f["role"] in ("pay", "ded") and not f.get("std")
+              else f for f in original["fields"]]
+    keys = [(f["role"], f["std"]) for f in fields if f["role"] in ("pay","ded")]
+    if len(keys) == len(set(keys)):
+        return {**original, "fields": fields}
 
 
 def _ok(ev):
@@ -169,11 +214,13 @@ def _solve(path, year, transport, cfg, summary):
         from .decide import run_decisions
         run = run_decisions(path, year, transport=tr.get("decisions"), cfg=cfg)
         parts.append(("decisions", run))
-    if mode == "react" or (mode == "cascade" and not _good(run.final_eval)):
+    checking = _review_enabled(cfg) and _needs_labels(run)
+    if mode == "react" or (mode == "cascade" and (checking or not _good(run.final_eval))):
         from .agent import run_agent
         run = run_agent(path, year, transport=tr.get("responses"), cfg=cfg)
         parts.append(("react", run))
-    agg = {"turns": 0, "tool_calls": 0, "tokens_in": 0, "tokens_out": 0, "tokens_reasoning": 0, "images": 0, "tries": 0}
+    agg = dict(turns=0, tool_calls=0, tokens_in=0, tokens_out=0, tokens_reasoning=0,
+               cached_in=0, cache_write_in=0, images=0, tries=0)
     for _, r in parts:
         s = r.summary()
         for k in agg:
@@ -182,15 +229,29 @@ def _solve(path, year, transport, cfg, summary):
     # 마지막에 명시적으로 직원 표가 없다고 제출하면 앞선 미완성 후보도 채택하지 않는다.
     opt_out = parts[-1][0] == "react" and run.stop == "제출" and run.final_spec is None
     best = parts[-1] if opt_out else max(parts, key=lambda x: rank(x[1].final_eval))
+    if checking:
+        # 추가 확인만 요청한 경우, 대조 실패나 응답 장애가 이미 읽은 직원을 지우지 않게 한다.
+        best = parts[0]
+        prior, other = parts[0][1], parts[1][1]
+        summary["label_review"] = "원래 배치 유지"
+        if _ok(other.final_eval) and not other.recovered:
+            completed = _complete_labels(prior.final_spec, other.final_spec)
+            if completed:
+                ev = L.evaluate(completed, V.views(path), year)
+                if _ok(ev) and ev["n"] == prior.final_eval["n"]:
+                    other.final_spec, other.final_eval = completed, ev
+                    best = parts[1]
+                    summary["label_review"] = "같은 원본 열의 빈 항목명 보완"
     run = best[1]
     last = run.summary()
     summary.update(source="모델", **agg, stop=" → ".join(f"{n}: {r.stop}" for n, r in parts), reason=last.get("reason", ""),
                    seconds=round(sum(r.seconds for _, r in parts), 1), solved_by=best[0],
-                   steps=[{"by": n, **{k: v for k, v in r.summary().items() if k not in ("file",)},
-                           "cached_in": getattr(r, "cached_in", 0)} for n, r in parts])
+                   steps=[{"by": n, **{k: v for k, v in r.summary().items() if k != "file"}} for n, r in parts])
     if len(parts) > 1:      # 기록에는 두 단계 모두 남긴다
         run.trace = [{"by": n, **t} for n, r in parts for t in r.trace]
         run.tries = [{"by": n, **t} for n, r in parts for t in r.tries]
+    if not (run.final_eval or {}).get("n") and (delay := max(r.retry_after for _, r in parts)):
+        summary["retry_after"] = delay
     return run, run.final_spec, run.final_eval
 
 
@@ -199,10 +260,17 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
     why = trigger(res)
     if why is None:                  # 규칙 엔진이 문제없이 읽은 파일은 손대지 않는다
         return None
+    if cfg.provider != "openai":
+        if cfg.provider in config.GATEWAY_MODELS:
+            from .titles import assist_titles
+            return assist_titles(path, res, year, cfg, why)
+        return None
     views = V.views(path)
     if not views:
         return None
     fp = fingerprint(path)
+    if _review_enabled(cfg):
+        fp += "-label-review"
     t0 = time.time()
     summary = {"file": os.path.basename(path), "fingerprint": fp, "model": cfg.model, "trigger": why,
                "rule_n": len(res.records), "at": time.strftime("%Y-%m-%d %H:%M:%S")}
@@ -217,15 +285,34 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
             spec, ev = None, None    # 캐시가 안 맞으면 새로 시도
     if spec is None:
         key = _file_key(path, cfg, year)
+        cooldown = key[1:]  # 같은 파일을 이름만 바꿔 올린 경우에도 중복 호출 방지
+        if cfg.cache and not cfg.replay and _COOLING:
+            import math
+            now = time.monotonic()
+            for previous, until in list(_COOLING.items()):
+                if until <= now:
+                    _COOLING.pop(previous, None)
+            wait = math.ceil(_COOLING.get(cooldown, now) - now)
+            if wait > 0:
+                summary.update(source="재시도 대기", turns=0, tool_calls=0, tokens_in=0, tokens_out=0,
+                               retry_after=wait, added=0, adopted=False)
+                res.llm = summary
+                res.skipped.append("AI 서비스 일시 지연으로 같은 파일의 자동 재요청을 잠시 멈췄어요.")
+                return summary
         if cfg.cache and key in _TRIED:
             spec, ev, interrupted = _TRIED[key]
             summary.update(source="앞선 시도", turns=0, tool_calls=0, tokens_in=0, tokens_out=0, stop="앞서 시도한 결과")
+        elif cfg.cache_only:
+            res.skipped.append("LLM 보조: 설정이 바뀌어 이전 파일의 외부 재요청을 생략했어요.")
+            return None
         else:
             stop = _blocked(cfg)
             if stop:
                 res.skipped.append(f"LLM 보조: {stop}")
                 return None
             run, spec, ev = _solve(path, year, transport, cfg, summary)
+            if cfg.cache and not cfg.replay and summary.get("retry_after"):
+                _COOLING[cooldown] = time.monotonic() + summary["retry_after"]
             interrupted = run.recovered
             if cfg.cache and (interrupted or (not _ok(ev) and "호출 실패" not in summary.get("stop", ""))):
                 _TRIED[key] = (spec, ev, interrupted)
@@ -233,6 +320,8 @@ def assist(path: str, res, year: int = 2026, transport=None, cfg=None, log_dir=N
     added = 0
     if spec and ev and ev.get("ok") and ev.get("n"):
         ap = L.apply(spec, views, year)
+        summary["unclassified"] = sum(f["role"] in ("pay", "ded") and not f.get("std")
+                                      for f in spec["fields"])
         if why == "구조 의심" and not _better(res.records, ev, ap.records):
             res.skipped.append("LLM 보조: 배치표 결과가 규칙 엔진보다 낫지 않아 규칙 결과 유지")
             summary["adopted"] = False
