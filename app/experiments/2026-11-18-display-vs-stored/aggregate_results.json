@@ -1,0 +1,115 @@
+{
+  "total": 36,
+  "methods": {
+    "label_only": {
+      "wrong": 16,
+      "valid_wrong": 4,
+      "correct": 16,
+      "valid_correct": 12,
+      "ambiguous_wrong": 8,
+      "held": 4,
+      "ambiguous_held": 4,
+      "ambiguous_correct": 4,
+      "lossy_wrong": 4
+    },
+    "representation": {
+      "correct": 16,
+      "valid_correct": 16,
+      "held": 20,
+      "ambiguous_held": 16,
+      "lossy_held": 4
+    }
+  },
+  "cases": {
+    "xlsx_display_thousands": {
+      "label_only": {
+        "wrong": 4,
+        "valid_wrong": 4
+      },
+      "representation": {
+        "correct": 4,
+        "valid_correct": 4
+      }
+    },
+    "xlsx_grouping_won": {
+      "label_only": {
+        "correct": 4,
+        "valid_correct": 4
+      },
+      "representation": {
+        "correct": 4,
+        "valid_correct": 4
+      }
+    },
+    "xlsx_stored_thousands": {
+      "label_only": {
+        "correct": 4,
+        "valid_correct": 4
+      },
+      "representation": {
+        "correct": 4,
+        "valid_correct": 4
+      }
+    },
+    "csv_exact_display_thousands": {
+      "label_only": {
+        "correct": 4,
+        "valid_correct": 4
+      },
+      "representation": {
+        "correct": 4,
+        "valid_correct": 4
+      }
+    },
+    "xlsx_scale_no_basis": {
+      "label_only": {
+        "wrong": 4,
+        "ambiguous_wrong": 4
+      },
+      "representation": {
+        "held": 4,
+        "ambiguous_held": 4
+      }
+    },
+    "xlsx_scale_no_unit": {
+      "label_only": {
+        "held": 4,
+        "ambiguous_held": 4
+      },
+      "representation": {
+        "held": 4,
+        "ambiguous_held": 4
+      }
+    },
+    "xlsx_explicit_conflict": {
+      "label_only": {
+        "correct": 4,
+        "ambiguous_correct": 4
+      },
+      "representation": {
+        "held": 4,
+        "ambiguous_held": 4
+      }
+    },
+    "xlsx_unsupported_format": {
+      "label_only": {
+        "wrong": 4,
+        "ambiguous_wrong": 4
+      },
+      "representation": {
+        "held": 4,
+        "ambiguous_held": 4
+      }
+    },
+    "csv_rounded_export": {
+      "label_only": {
+        "wrong": 4,
+        "lossy_wrong": 4
+      },
+      "representation": {
+        "held": 4,
+        "lossy_held": 4
+      }
+    }
+  }
+}

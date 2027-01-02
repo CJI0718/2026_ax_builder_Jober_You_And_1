@@ -1,0 +1,155 @@
+{
+  "experiment": "unit-locator-integration",
+  "known_layout_expected": 24,
+  "clean_original": {
+    "legacy": {
+      "expected": 24,
+      "candidates": 20,
+      "accepted": 20,
+      "correct": 20,
+      "wrong_accepted": 0,
+      "old_subset_expected": 20,
+      "old_subset_accepted": 20,
+      "suffix_subset_expected": 4,
+      "suffix_subset_accepted": 0,
+      "exact_column_tuple": 20
+    },
+    "integrated": {
+      "expected": 24,
+      "candidates": 24,
+      "accepted": 4,
+      "correct": 4,
+      "wrong_accepted": 0,
+      "old_subset_expected": 20,
+      "old_subset_accepted": 0,
+      "suffix_subset_expected": 4,
+      "suffix_subset_accepted": 4,
+      "exact_column_tuple": 4
+    }
+  },
+  "synthetic_unit_metadata_added": {
+    "legacy": {
+      "expected": 24,
+      "candidates": 20,
+      "accepted": 20,
+      "correct": 20,
+      "wrong_accepted": 0,
+      "old_subset_expected": 20,
+      "old_subset_accepted": 20,
+      "suffix_subset_expected": 4,
+      "suffix_subset_accepted": 0,
+      "exact_column_tuple": 20
+    },
+    "integrated": {
+      "expected": 24,
+      "candidates": 24,
+      "accepted": 24,
+      "correct": 24,
+      "wrong_accepted": 0,
+      "old_subset_expected": 20,
+      "old_subset_accepted": 20,
+      "suffix_subset_expected": 4,
+      "suffix_subset_accepted": 4,
+      "exact_column_tuple": 24
+    }
+  },
+  "legitimate_table_thousands_transform": {
+    "legacy": {
+      "expected": 24,
+      "candidates": 24,
+      "accepted": 24,
+      "correct": 0,
+      "wrong_accepted": 24,
+      "old_subset_expected": 20,
+      "old_subset_accepted": 20,
+      "suffix_subset_expected": 4,
+      "suffix_subset_accepted": 4,
+      "exact_column_tuple": 24
+    },
+    "integrated": {
+      "expected": 24,
+      "candidates": 24,
+      "accepted": 24,
+      "correct": 24,
+      "wrong_accepted": 0,
+      "old_subset_expected": 20,
+      "old_subset_accepted": 20,
+      "suffix_subset_expected": 4,
+      "suffix_subset_accepted": 4,
+      "exact_column_tuple": 24
+    }
+  },
+  "safety_mutations": {
+    "single_net_error": {
+      "batches": 24,
+      "records_per_batch": 24,
+      "metadata_condition": "synthetic shared base-unit annotation added first",
+      "methods": {
+        "legacy": {
+          "accepted": 460,
+          "correct": 460,
+          "wrong_accepted": 0,
+          "accepted_conflicting_unit_records": 0,
+          "batches_with_wrong_accept": 0
+        },
+        "integrated": {
+          "accepted": 552,
+          "correct": 552,
+          "wrong_accepted": 0,
+          "accepted_conflicting_unit_records": 0,
+          "batches_with_wrong_accept": 0
+        }
+      }
+    },
+    "consistent_scale_error": {
+      "batches": 24,
+      "records_per_batch": 24,
+      "metadata_condition": "synthetic shared base-unit annotation added first",
+      "methods": {
+        "legacy": {
+          "accepted": 480,
+          "correct": 460,
+          "wrong_accepted": 20,
+          "accepted_conflicting_unit_records": 0,
+          "batches_with_wrong_accept": 20
+        },
+        "integrated": {
+          "accepted": 576,
+          "correct": 552,
+          "wrong_accepted": 24,
+          "accepted_conflicting_unit_records": 0,
+          "batches_with_wrong_accept": 24
+        }
+      }
+    },
+    "conflicting_unit": {
+      "batches": 6,
+      "records_per_batch": 24,
+      "metadata_condition": "synthetic shared base-unit annotation added first",
+      "methods": {
+        "legacy": {
+          "accepted": 120,
+          "correct": 120,
+          "wrong_accepted": 0,
+          "accepted_conflicting_unit_records": 20,
+          "batches_with_wrong_accept": 0
+        },
+        "integrated": {
+          "accepted": 120,
+          "correct": 120,
+          "wrong_accepted": 0,
+          "accepted_conflicting_unit_records": 0,
+          "batches_with_wrong_accept": 0
+        }
+      }
+    }
+  },
+  "limits": [
+    "Known layouts, frozen manual source reference, no unseen-source validation.",
+    "Candidate generator scans headers, not oracle coordinates. Oracle remains evaluator-only.",
+    "Bare numeric cells have no recognized explicit unit evidence under this detector. Do not infer actual unit absence or silently default to base units.",
+    "Added unit metadata is a controlled synthetic assumption, not observed original evidence.",
+    "Same-source agreement and arithmetic cannot establish business correctness.",
+    "No values, identities, source filenames, private paths or raw hashes in aggregate publication."
+  ]
+}

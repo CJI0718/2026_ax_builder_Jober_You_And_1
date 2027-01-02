@@ -1,0 +1,12 @@
+test_consistent_scale_error_remains_possible (__main__.SyntheticIntegration.test_consistent_scale_error_remains_possible) ... ok
+test_duplicate_header_is_ambiguous (__main__.SyntheticIntegration.test_duplicate_header_is_ambiguous) ... ok
+test_native_without_unit_is_review (__main__.SyntheticIntegration.test_native_without_unit_is_review) ... ok
+test_single_amount_error_is_rejected (__main__.SyntheticIntegration.test_single_amount_error_is_rejected) ... ok
+test_suffix_recovers_candidate (__main__.SyntheticIntegration.test_suffix_recovers_candidate) ... ok
+test_table_unit_changes_emitted_values_not_only_check (__main__.SyntheticIntegration.test_table_unit_changes_emitted_values_not_only_check) ... ok
+test_unit_conflict_abstains (__main__.SyntheticIntegration.test_unit_conflict_abstains) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.000s
+
+OK
